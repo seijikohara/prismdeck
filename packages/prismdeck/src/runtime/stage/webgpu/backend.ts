@@ -6,9 +6,10 @@
  * resolves: the deck's background into rgba8unorm targets; compositing, the hero slab and the
  * hero glyph into the canvas and into rgba8unorm targets; the glyph's distance field; the
  * rgba8unorm mip chains; and the cards' faces and backs into the canvas and the fade of their
- * rgba8unorm targets across the bleed (`cards.ts`). A draw or a mip chain whose pipeline is
- * still building (a target format the still frame does not use, right after `createTarget`)
- * is left out of its frame.
+ * rgba8unorm targets across the bleed (`cards.ts`). The screen-space transitions' pipelines
+ * (`effects/transitions/transition.ts`) build once the still frame's are built, so no slide
+ * waits for them. A draw or a mip chain whose pipeline is still building (a target format the
+ * still frame does not use, right after `createTarget`; a transition) is left out of its frame.
  * A glyph's distance field, built once per upload, goes in a command buffer of its own,
  * submitted before the frame's. Targets hold their top in row 0, like the element snapshots,
  * so a composite reads both alike.
@@ -34,6 +35,7 @@ import type {
   UnavailableDraw,
 } from '../backend.ts';
 import type { BackgroundId } from '../../../deck-data.ts';
+import { type ScreenTransitionId, TransitionPass } from '../../effects/transitions/transition.ts';
 import { PassGuard } from '../pass-guard.ts';
 import type { TexelSize } from '../texels.ts';
 import { BackgroundPass, backgroundKey } from './background.ts';
@@ -69,6 +71,7 @@ interface DeviceState {
   readonly background: BackgroundPass;
   readonly hero: HeroPass;
   readonly cards: CardsPass;
+  readonly transitions: TransitionPass;
   readonly mips: MipGenerator;
   readonly timer: GpuTimer | null;
 }
@@ -101,6 +104,7 @@ function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
     background: new BackgroundPass(device, pipelines, uniforms, inputs.background),
     hero: new HeroPass(device, pipelines, uniforms, inputs.store, inputs.retire),
     cards: new CardsPass(gpu, pipelines, uniforms),
+    transitions: new TransitionPass(device, pipelines, uniforms, gpu.format),
     mips: new MipGenerator(device, pipelines),
     timer: gpu.timestamps ? new GpuTimer(device) : null,
   };
@@ -213,6 +217,12 @@ class WebgpuBackend implements StageBackend {
       this.#destroyNow(state.gpu.device);
       throw error;
     });
+    this.ready.then(
+      () => {
+        this.#buildTransitions(state);
+      },
+      () => undefined,
+    );
   }
 
   onLost(callback: () => void): void {
@@ -315,6 +325,18 @@ class WebgpuBackend implements StageBackend {
     this.#retireTexture(target.texture);
   }
 
+  transitionReady(id: ScreenTransitionId): boolean {
+    return this.#state?.transitions.ready(id) ?? false;
+  }
+
+  prepareTransition(from: Target, to: Target): void {
+    this.#passes.outside('prepareTransition');
+    const state = this.#current();
+    this.#own(from);
+    this.#own(to);
+    state.transitions.prepare(from.texture, to.texture);
+  }
+
   frame(record: (frame: FrameRecorder) => void): void {
     const state = this.#state;
     if (state === null) {
@@ -345,6 +367,16 @@ class WebgpuBackend implements StageBackend {
         }
       }
     }
+  }
+
+  /**
+   * Builds the screen-space transitions' pipelines of `state`, after its still frame's. A
+   * failed build goes to `onError`, as any pipeline the stage asked for.
+   */
+  #buildTransitions(state: DeviceState): void {
+    state.transitions.build().catch((error: unknown) => {
+      this.#reportFrom(state.gpu.device, error);
+    });
   }
 
   /** What every device's passes share. */
@@ -478,6 +510,7 @@ class WebgpuBackend implements StageBackend {
         return false;
       }
       this.#state = state;
+      this.#buildTransitions(state);
       return true;
     } catch (error) {
       this.#discard(gpu);
@@ -521,7 +554,7 @@ class WebgpuBackend implements StageBackend {
             ...(timestampWrites === undefined ? {} : { timestampWrites }),
           });
           try {
-            draw(this.#passRecorder(state, pass, format, size));
+            draw(this.#passRecorder(state, pass, format, size, target === 'canvas'));
           } finally {
             pass.end();
           }
@@ -554,12 +587,13 @@ class WebgpuBackend implements StageBackend {
     };
   }
 
-  /** The recorder of one pass into a target of `format` and `size` texels. */
+  /** The recorder of one pass into a target of `format` and `size` texels, or the canvas. */
   #passRecorder(
     state: DeviceState,
     pass: GPURenderPassEncoder,
     format: GPUTextureFormat,
     size: TexelSize,
+    canvas: boolean,
   ): PassRecorder {
     return {
       composite: (source, box, uv, css, options = {}) => {
@@ -581,7 +615,12 @@ class WebgpuBackend implements StageBackend {
       cards: (draws, css) => {
         state.cards.draw(pass, format, draws, css);
       },
-      transition: unavailable,
+      transition: (id, uniforms) => {
+        if (!canvas) {
+          throw new Error('A transition draws into the canvas only');
+        }
+        state.transitions.draw(pass, id, uniforms);
+      },
       effect: unavailable,
     };
   }

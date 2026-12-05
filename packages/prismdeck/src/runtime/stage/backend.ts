@@ -7,6 +7,7 @@
  *
  * Textures and targets hold their top in row 0. Colors are premultiplied by alpha.
  */
+import type { ScreenTransitionId } from '../effects/transitions/transition.ts';
 import type { AccentUniforms } from './accent-uniforms.ts';
 import type { PointerPosition } from './background-motion.ts';
 import type { GlyphFrame, SlabFrame } from './hero-effects.ts';
@@ -96,6 +97,19 @@ export interface StageBackend {
   deleteTarget(target: Target): void;
   /** Records one frame into one command encoder and submits it once; draws nothing while lost. */
   frame(record: (frame: FrameRecorder) => void): void;
+  /**
+   * Whether the pipeline of screen-space transition `id` is built, so that a move can draw it
+   * (`PassRecorder.transition`). The pipelines build after the still frame's; false until then
+   * and while the device is lost.
+   */
+  transitionReady(id: ScreenTransitionId): boolean;
+  /**
+   * Readies the transitions to read the views `from` (the view left) and `to` (the view moved
+   * to), two targets made by `createTarget`, before a move's first frame: the draws of
+   * `PassRecorder.transition` after it read them, and a frame makes no GPU object for them.
+   * Only outside a pass; throws while the device is lost and for a target it did not make.
+   */
+  prepareTransition(from: Target, to: Target): void;
   /**
    * Adds `callback`, called once each time the device is lost, unless `dispose()` destroyed it.
    * The targets and element textures go with the device.
@@ -191,6 +205,12 @@ export interface PassRecorder {
    * built yet.
    */
   cards(draws: readonly CardDraw[], css: CssSize): void;
-  readonly transition: UnavailableDraw;
+  /**
+   * Draws screen-space transition `id` over all of the canvas with `uniforms`
+   * (`transitionUniforms`), mixing the views of the last `prepareTransition`, and replacing
+   * what the canvas holds. Only into the canvas: a pass into a target throws. Draws nothing
+   * while the pipeline is not built yet or no views are prepared.
+   */
+  transition(id: ScreenTransitionId, uniforms: Float32Array): void;
   readonly effect: UnavailableDraw;
 }

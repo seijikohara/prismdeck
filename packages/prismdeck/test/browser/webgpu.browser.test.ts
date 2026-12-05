@@ -3,10 +3,15 @@
  * upload of HTML in Canvas with its premultiplied rounding and its error for a plain element,
  * a device destroyed inside a `paint` handler, and the stage backend's shaders compiled and
  * drawn on the device: compositing, the backgrounds under their luminance cap, the hero
- * effects, and the cards of the spatial deck.
+ * effects, the cards of the spatial deck, and the screen-space transitions.
  */
 import { type TestContext, onTestFinished } from 'vitest';
 import { BACKGROUND_IDS, type BackgroundId } from '../../src/deck-data.ts';
+import {
+  SCREEN_TRANSITION_IDS,
+  type SideColors,
+  transitionUniforms,
+} from '../../src/runtime/effects/transitions/transition.ts';
 import { type AccentUniforms, accentUniforms } from '../../src/runtime/stage/accent-uniforms.ts';
 import type { Box, StageBackend } from '../../src/runtime/stage/backend.ts';
 import { CENTER } from '../../src/runtime/stage/background-motion.ts';
@@ -455,5 +460,71 @@ test('the stage backend fades a card target across its bleed and draws faces and
     Math.abs((drawn[index] ?? 0) - channel * CARD_BACK_ALPHA * CHANNEL_MAX),
   );
   expect(Math.max(...off)).toBeLessThanOrEqual(PLATE_TOLERANCE);
+  expect(errors).toEqual([]);
+});
+
+/** The canvas of the transition test, and its views, in CSS px and texels alike. */
+const TRANSITION_STAGE = { width: 64, height: 36 };
+/** The views of the transition test: the view left is red, the view moved to blue. */
+const VIEW_LEFT = [1, 0, 0, 1] as const;
+const VIEW_ARRIVING = [0, 0, 1, 1] as const;
+const TRANSITION_COLORS: SideColors = {
+  from: { a: MAGENTA, b: [0, 1, 1], spectrum: false },
+  to: { a: [1, 1, 0], b: [0, 1, 0], spectrum: true },
+};
+/** Longest wait for the transitions' pipelines, which build after the still frame's. */
+const TRANSITION_BUILD_TIMEOUT_MS = 10_000;
+
+test('the stage backend draws every transition from the view left at 0 to the view moved to at 1', async (context) => {
+  const canvas = mountCanvas(TRANSITION_STAGE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  await vi.waitFor(
+    () => {
+      expect(SCREEN_TRANSITION_IDS.every((id) => backend.transitionReady(id))).toBe(true);
+    },
+    { timeout: TRANSITION_BUILD_TIMEOUT_MS },
+  );
+  const from = backend.createTarget(TRANSITION_STAGE);
+  const to = backend.createTarget(TRANSITION_STAGE);
+  backend.frame((frame) => {
+    frame.pass(from, { clear: VIEW_LEFT }, () => undefined);
+    frame.pass(to, { clear: VIEW_ARRIVING }, () => undefined);
+  });
+  backend.prepareTransition(from, to);
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const center = { x: TRANSITION_STAGE.width / 2, y: TRANSITION_STAGE.height / 2 };
+  const shown = new Map<string, number[][]>();
+  for (const id of SCREEN_TRANSITION_IDS) {
+    const reads: number[][] = [];
+    shown.set(id, reads);
+    for (const progress of [0, 0.5, 1]) {
+      backend.frame((frame) => {
+        frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+          pass.transition(id, transitionUniforms(id, progress, TRANSITION_COLORS, 0.5, canvas));
+        });
+      });
+      // oxlint-disable-next-line no-await-in-loop -- each frame is read before the next
+      const texels = await readTexels(device, gpuContext.getCurrentTexture());
+      reads.push(rgbaOf(texelAt(texels, TRANSITION_STAGE.width, center.x, center.y), format));
+    }
+  }
+  // At 0 the view left, at 1 the view moved to, opaque in between.
+  expect(
+    SCREEN_TRANSITION_IDS.map((id) => {
+      const [start, middle, end] = shown.get(id) ?? [];
+      return { id, start, end, opaque: middle?.[3] === CHANNEL_MAX };
+    }),
+  ).toEqual(
+    SCREEN_TRANSITION_IDS.map((id) => ({
+      id,
+      start: [255, 0, 0, 255],
+      end: [0, 0, 255, 255],
+      opaque: true,
+    })),
+  );
   expect(errors).toEqual([]);
 });

@@ -10,6 +10,10 @@ import type { StageBackend } from '../../../src/runtime/stage/backend.ts';
 import type { AccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
 import { CENTER } from '../../../src/runtime/stage/background-motion.ts';
 import { type CardDraw, cardFrame } from '../../../src/runtime/stage/space/card-pass.ts';
+import {
+  SCREEN_TRANSITION_IDS,
+  transitionUniforms,
+} from '../../../src/runtime/effects/transitions/transition.ts';
 import { createWebgpuBackend, stillFrameKeys } from '../../../src/runtime/stage/webgpu/backend.ts';
 import type { Gpu } from '../../../src/runtime/stage/webgpu/device.ts';
 
@@ -251,14 +255,15 @@ test('throws from the draws of later passes, and from outside-only calls inside 
   const thrown: string[] = [];
   backend.frame((frame) => {
     frame.pass('canvas', 'keep', (pass) => {
-      for (const draw of [pass.transition, pass.effect]) {
-        try {
-          draw();
-        } catch (error) {
-          thrown.push(String(error));
-        }
+      try {
+        pass.effect();
+      } catch (error) {
+        thrown.push(String(error));
       }
       expect(() => backend.createTarget({ width: 8, height: 8 })).toThrow('createTarget()');
+      expect(() => {
+        backend.prepareTransition(target, target);
+      }).toThrow('prepareTransition()');
       expect(() => {
         frame.generateMips(target);
       }).toThrow('generateMips()');
@@ -270,7 +275,71 @@ test('throws from the draws of later passes, and from outside-only calls inside 
       }).toThrow('another pass');
     });
   });
-  expect(thrown).toEqual(Array.from({ length: 2 }, () => 'Error: not available'));
+  expect(thrown).toEqual(['Error: not available']);
+});
+
+test('builds the transitions after the still frame and draws one from the prepared views', async () => {
+  const { gpu, calls } = fakeGpu({ holdBuilds: true });
+  const { backend } = await backendOn(gpu);
+  calls.finishBuilds();
+  await backend.ready;
+  expect(calls.builds).toHaveLength(STILL_FRAME_PIPELINES + SCREEN_TRANSITION_IDS.length);
+  expect(
+    calls.builds.slice(STILL_FRAME_PIPELINES).map(({ descriptor }) => descriptor.label),
+  ).toEqual(
+    SCREEN_TRANSITION_IDS.map((id) => `transition ${id} (replace|${FAKE_CANVAS_FORMAT}|none)`),
+  );
+  expect(backend.transitionReady('neon-burn')).toBe(false);
+  calls.finishBuilds();
+  await vi.waitFor(() => {
+    expect(SCREEN_TRANSITION_IDS.every((id) => backend.transitionReady(id))).toBe(true);
+  });
+
+  const from = backend.createTarget({ width: 16, height: 9 });
+  const to = backend.createTarget({ width: 16, height: 9 });
+  backend.prepareTransition(from, to);
+  const colors = {
+    from: { a: [1, 0, 0], b: [0, 1, 0], spectrum: false },
+    to: { a: [0, 0, 1], b: [1, 1, 1], spectrum: false },
+  } as const;
+  const uniforms = transitionUniforms('scanline-wipe', 0.5, colors, 0.25, CSS);
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.pass('canvas', { clear: BLACK }, (pass) => {
+      pass.transition('scanline-wipe', uniforms);
+    });
+    frame.pass(from, 'keep', (pass) => {
+      expect(() => {
+        pass.transition('scanline-wipe', uniforms);
+      }).toThrow('into the canvas only');
+    });
+  });
+  expect(drawLines(calls, start)).toEqual([
+    'texture canvas',
+    'render prismdeck canvas into canvas clear',
+    `  pipeline transition scanline-wipe (replace|${FAKE_CANVAS_FORMAT}|none)`,
+    '  draw 3',
+    'end',
+    'render prismdeck target into prismdeck target 16×9@0 load',
+    'end',
+    'submit 1',
+  ]);
+  const pushed = calls.writes.findLast(({ buffer }) => buffer === 'prismdeck uniforms');
+  expect(pushed?.data).toEqual([...uniforms]);
+});
+
+test('no transition is ready while the device is lost', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend, onLost } = await backendOn(gpu, null);
+  await backend.ready;
+  await vi.waitFor(() => {
+    expect(backend.transitionReady('glitch-slit')).toBe(true);
+  });
+  calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  expect(backend.transitionReady('glitch-slit')).toBe(false);
 });
 
 test('draws the cards into the canvas in the order given', async () => {

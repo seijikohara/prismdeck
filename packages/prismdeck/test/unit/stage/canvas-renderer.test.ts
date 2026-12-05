@@ -6,12 +6,14 @@
  * paints by hand, only a painted element has a snapshot to upload, and the canvas lays out at
  * 1920×1080 CSS px. Animation frames run in later tasks, FRAME_MS apart, so a move ends within
  * a few frames. Web fonts have loaded unless a test says otherwise, and the prefetch of the
- * deck's font subsets never settles, so no thumbnail is captured.
+ * deck's font subsets never settles, so no thumbnail is captured. The screen-space transitions'
+ * pipelines are not built unless a test says otherwise.
  */
 import { makeDeck } from '../deck/decks.ts';
 import { VARIANTS, type DeckData, type Variant } from '../../../src/deck-data.ts';
 import { type DevParams, parseDevParams } from '../../../src/runtime/deck/params.ts';
 import { DRAWABLE } from '../../../src/runtime/detect.ts';
+import type { ScreenTransitionId } from '../../../src/runtime/effects/transitions/transition.ts';
 import { stepElements } from '../../../src/runtime/dom/slide-dom.ts';
 import type {
   ElementTextureStore,
@@ -171,8 +173,15 @@ function installFonts(loading: boolean): FakeFonts {
 // ---------- Stage backend ----------
 
 interface RecordedDraw {
-  readonly kind: 'composite' | 'background' | 'slab' | 'glyph' | 'cards';
+  readonly kind: 'composite' | 'background' | 'slab' | 'glyph' | 'cards' | 'transition';
   readonly source?: unknown;
+  /** The faces of the cards drawn and their transforms, copied as the draw was recorded. */
+  readonly cards?: readonly CardFace[];
+}
+
+interface CardFace {
+  readonly face: GPUTexture;
+  readonly transform: readonly number[];
 }
 
 interface RecordedPass {
@@ -193,6 +202,9 @@ function unavailable(): never {
   throw new Error('not available');
 }
 
+/** Whether the fake backend has built the screen-space transitions' pipelines. */
+let transitionsReady = false;
+
 /** A pass recorder that notes each draw of `pass`. */
 function passRecorder(pass: RecordedPass): PassRecorder {
   return {
@@ -209,9 +221,17 @@ function passRecorder(pass: RecordedPass): PassRecorder {
       pass.draws.push({ kind: 'glyph' });
     },
     cards(draws) {
-      pass.draws.push({ kind: 'cards', source: draws });
+      pass.draws.push({
+        kind: 'cards',
+        source: draws,
+        cards: draws.flatMap((draw) =>
+          draw.kind === 'face' ? [{ face: draw.face, transform: [...draw.view.transform] }] : [],
+        ),
+      });
     },
-    transition: unavailable,
+    transition(id, uniforms) {
+      pass.draws.push({ kind: 'transition', source: { id, progress: uniforms[0] } });
+    },
     effect: unavailable,
   };
 }
@@ -276,11 +296,14 @@ function fakeBackend() {
   const backend = {
     ready: Promise.resolve(),
     store,
-    createTarget(size: { readonly width: number; readonly height: number }): Target {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a tag, never drawn
-      return { texture: { label: 'target' } as unknown as GPUTexture, ...size };
-    },
+    createTarget: vi.fn<(size: { readonly width: number; readonly height: number }) => Target>(
+      (size) =>
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a tag, never drawn
+        ({ texture: { label: 'target' } as unknown as GPUTexture, ...size }),
+    ),
     deleteTarget: vi.fn<(target: Target) => void>(),
+    transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
+    prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
     frame(record: (frame: FrameRecorder) => void) {
       const frame: RecordedFrame = { passes: [] };
       frames.push(frame);
@@ -316,8 +339,12 @@ type FakeBackend = ReturnType<typeof fakeBackend>;
  * without one.
  */
 function lastFrameView(backend: FakeBackend): ViewState | null {
-  const canvasPass = backend.frames.at(-1)?.passes.find((pass) => pass.target === 'canvas');
-  for (const draw of canvasPass?.draws ?? []) {
+  return passView(backend.frames.at(-1)?.passes.find((pass) => pass.target === 'canvas'));
+}
+
+/** The view `pass` drew, from the step it composited; null without one. */
+function passView(pass: RecordedPass | undefined): ViewState | null {
+  for (const draw of pass?.draws ?? []) {
     const element: unknown =
       draw.kind === 'composite' ? Reflect.get(Object(draw.source), 'element') : null;
     const root =
@@ -336,6 +363,11 @@ function lastFrameView(backend: FakeBackend): ViewState | null {
 /** Whether a frame drew cards in perspective, as a move does. */
 function drewCards(frame: RecordedFrame): boolean {
   return frame.passes.some((pass) => pass.draws.some((draw) => draw.kind === 'cards'));
+}
+
+/** Whether a frame drew a screen-space transition. */
+function drewTransition(frame: RecordedFrame): boolean {
+  return frame.passes.some((pass) => pass.draws.some((draw) => draw.kind === 'transition'));
 }
 
 // ---------- Mounting ----------
@@ -405,6 +437,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 beforeEach(() => {
   painted.clear();
   autoPaint = true;
+  transitionsReady = false;
   requestedChanges = [];
   installFonts(false);
   requestPaintSpy = vi.fn<(this: HTMLCanvasElement) => void>(requestPaint);
@@ -552,6 +585,70 @@ test('leaving the overview toward a neighbor slide flies overview-leave to that 
   expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('overview-leave');
   expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
   expect(lastFrameView(backend)).toEqual(view(3));
+});
+
+test('a move whose pipeline is not built flies the swoop camera instead', async () => {
+  const { renderer, canvas, backend } = await mounted({ params: { transition: 'neon-burn' } });
+  const framesBefore = backend.frames.length;
+  await renderer.show(view(1), 'page');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('neon-burn');
+  const frames = backend.frames.slice(framesBefore);
+  expect(frames.some(drewTransition)).toBe(false);
+  expect(backend.backend.prepareTransition).not.toHaveBeenCalled();
+  // The camera flies: the card left, which the move's first frame draws alone, lands
+  // elsewhere on the screen from frame to frame.
+  const faces = frames
+    .flatMap((frame) => frame.passes.flatMap((pass) => pass.draws))
+    .flatMap((draw) => draw.cards ?? []);
+  const left = faces.filter(({ face }) => face === faces[0]?.face);
+  expect(left.length).toBeGreaterThan(1);
+  expect(new Set(left.map(({ transform }) => transform.join())).size).toBeGreaterThan(1);
+  expect(lastFrameView(backend)).toEqual(view(1));
+});
+
+test('a screen-space move draws both views over the live background and mixes them on the canvas', async () => {
+  transitionsReady = true;
+  const { renderer, canvas, backend } = await mounted({
+    params: { transition: 'glitch-slit', freeze: 0.5 },
+  });
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewTransition).length).toBeGreaterThan(2);
+  });
+  const { createTarget, prepareTransition } = backend.backend;
+  const targetsMade = createTarget.mock.calls.length;
+  const moveFrames = backend.frames.filter(drewTransition).length;
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewTransition).length).toBeGreaterThan(moveFrames + 2);
+  });
+  // Frames make no targets and ready nothing: the move readied its two views as it started.
+  expect(createTarget.mock.calls.length).toBe(targetsMade);
+  expect(prepareTransition).toHaveBeenCalledTimes(1);
+  const [from, to] = prepareTransition.mock.calls[0] ?? [];
+
+  const frame = backend.frames.findLast(drewTransition);
+  const passes = frame?.passes ?? [];
+  const [background, fromView, backgroundAgain, toView, onCanvas] = passes;
+  expect(passes).toHaveLength(5);
+  expect(background?.draws.map(({ kind }) => kind)).toEqual(['background']);
+  expect(backgroundAgain?.target).toBe(background?.target);
+  expect(fromView?.target).toBe(from);
+  expect(fromView?.draws[0]).toEqual({ kind: 'composite', source: background?.target });
+  expect(passView(fromView)).toEqual(view(0));
+  expect(toView?.target).toBe(to);
+  expect(passView(toView)).toEqual(view(2));
+  expect(onCanvas?.target).toBe('canvas');
+  expect(onCanvas?.draws).toEqual([
+    { kind: 'transition', source: { id: 'glitch-slit', progress: 0.5 } },
+  ]);
+  expect(backend.frames.some(drewCards)).toBe(false);
+  expect(canvas.getAttribute(TRANSITION_ATTRIBUTE)).toBe('glitch-slit');
+
+  // The move ends on its destination, at rest.
+  setHidden(true);
+  await done;
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(lastFrameView(backend)).toEqual(view(2));
 });
 
 test('a hidden document ends the running move at its destination', async () => {

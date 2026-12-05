@@ -17,14 +17,18 @@
  * Every step card of every slide stands in one 3D space (`space/arrangement.ts`), and a change
  * of view moves the camera from one card to the other (`space/flight-controller.ts`): within a
  * slide `step-descend`, a change of variant `card-flip`, into an `end` slide `grand-tour`,
- * otherwise a page move picked from the slide's `effect` (`moveForStep`, `pickPage`). Every
- * page move flies the camera on the `swoop` arc of `particles`; the six screen-space
- * transitions fly it as a stand-in while the backend cannot draw them. A move starts once the
- * slide it flies to has been painted, uploaded and its web fonts have settled, in a task after
- * the frame that follows that paint, so no frame of it uploads anything. During a move, and in
- * the overview, the frame draws the background in the colors on the way, then every card back
- * to front: the live cards from card targets composed from their slides, the others from
- * thumbnails (`space/thumbnails.ts`). The overview (`O`) flies out to the deck's overview
+ * otherwise a page move picked from the slide's `effect` (`moveForStep`, `pickPage`).
+ * `particles` flies the camera on the `swoop` arc. The six screen-space transitions
+ * (`effects/transitions/transition.ts`) hold the camera on the card it leaves: each frame
+ * draws the view left and the view moved to, each over the live background, into two targets
+ * of `transitionFrameSize`, and the backend's transition pass mixes them onto the canvas; the
+ * camera cuts to the destination as the move ends. A screen-space move whose pipeline is not
+ * built yet as it starts flies the `swoop` arc instead. A move starts once the slide it moves
+ * to has been painted, uploaded and its web fonts have settled, in a task after the frame that
+ * follows that paint, so no frame of it uploads anything. During a move that flies the camera,
+ * and in the overview, the frame draws the background in the colors on the way, then every
+ * card back to front: the live cards from card targets composed from their slides, the others
+ * from thumbnails (`space/thumbnails.ts`). The overview (`O`) flies out to the deck's overview
  * camera with `overview-enter` and back in with `overview-leave`; pointer input does not reach
  * the slide during a move and in the overview.
  *
@@ -52,6 +56,13 @@ import { createPicker, initialSeed, mulberry32 } from '../deck/picker.ts';
 import type { Position } from '../deck/position.ts';
 import { CANVAS_MODE_MIN_HEIGHT, CANVAS_MODE_MIN_WIDTH, DRAWABLE } from '../detect.ts';
 import { deckCharacters, prefetchFonts } from '../dom/fonts.ts';
+import {
+  type ScreenTransitionId,
+  type SideColor,
+  type SideColors,
+  isScreenTransitionId,
+  transitionUniforms,
+} from '../effects/transitions/transition.ts';
 import { report } from '../report.ts';
 import { type AccentUniforms, accentUniforms, mixAccentUniforms } from './accent-uniforms.ts';
 import type {
@@ -84,6 +95,7 @@ import { type DeckSpace, arrange } from './space/arrangement.ts';
 import {
   type CardDraw,
   type CardFrame,
+  type CardTargetPair,
   CardTargets,
   type DeckCamera,
   type DrawnCard,
@@ -217,7 +229,10 @@ const GLYPH_IGNITION_SHARE = 0.4;
 const FULL_GLYPH_LEVEL = 1;
 /** The step card that carries the hero effect. */
 const HERO_STEP = 0;
-/** The page move whose camera flies the swoop arc, which every page move flies. */
+/**
+ * The page move whose camera flies the swoop arc: `particles`, and a screen-space move whose
+ * transition cannot draw yet.
+ */
 const SWOOP_MOVE: PageMoveId = 'particles';
 /** The energy of a card at rest: no glow, no back plate. */
 const REST_ENERGY = 0;
@@ -287,11 +302,24 @@ interface MoveEnd {
   readonly pose: Pose;
 }
 
+/** A page move drawn in screen space: its transition, its two views and its sides' colors. */
+interface ScreenMove {
+  readonly id: ScreenTransitionId;
+  /** The targets the view left (`from`) and the view moved to (`to`) are drawn into. */
+  readonly views: CardTargetPair;
+  readonly colors: SideColors;
+}
+
 /** A move that runs: what its frames draw, while FlightController keeps its clock. */
 interface RunningMove {
   readonly id: MoveId;
-  /** The move whose camera path the camera flies: `id`, or SWOOP_MOVE for a page move. */
+  /**
+   * The move whose camera path the camera flies: `id`, or SWOOP_MOVE for a page move that
+   * flies the camera rather than draw a transition in screen space.
+   */
   readonly camera: MoveId;
+  /** The transition the move draws in screen space; null for a move that flies the camera. */
+  readonly screen: ScreenMove | null;
   /** The card left; null for a move out of the overview. */
   readonly from: MoveEnd | null;
   /** The card flown to; null for a move into the overview. */
@@ -321,11 +349,19 @@ function moveDurationMs(move: MoveId): number {
 }
 
 /**
- * The move whose camera path `move` flies: every page move flies the swoop arc of
- * SWOOP_MOVE, the screen-space transitions as a stand-in until the backend draws them.
+ * The move whose camera path `move` flies when it flies the camera: every page move flies the
+ * swoop arc of SWOOP_MOVE, a screen-space move only while its transition cannot draw.
  */
 function cameraMoveOf(move: MoveId): MoveId {
   return isPageMoveId(move) ? SWOOP_MOVE : move;
+}
+
+/** The colors a side of a transition glows with: its slide gradient and spectrum flag. */
+function sideColorOf(slide: {
+  readonly gradient: EffectColors;
+  readonly layer: PageLayer;
+}): SideColor {
+  return { a: slide.gradient.a, b: slide.gradient.b, spectrum: slide.layer.slide.spectrum };
 }
 
 /** The brightness of the glyph flown to at progress `t` of a move of `durationMs`. */
@@ -400,6 +436,8 @@ export class CanvasRenderer implements Renderer {
   readonly #flights: FlightController;
   readonly #background = new BackgroundMotion();
   readonly #cardTargets = new CardTargets();
+  /** The targets of a screen-space move's two views, read at one texel per pixel. */
+  readonly #viewTargets = new CardTargets({ mipmaps: false });
   /** The storage every frame's camera is made on. */
   readonly #cameraStorage = deckCameraStorage();
   #deck: DeckData;
@@ -456,6 +494,11 @@ export class CanvasRenderer implements Renderer {
   #frameCards: readonly CardDraw[] | null = null;
   #frameGlyphLevel = FULL_GLYPH_LEVEL;
   #frameAccent: AccentUniforms | null = null;
+  /** The end of a screen-space move whose view the pass being recorded draws. */
+  #frameView: MoveEnd | null = null;
+  /** The transition the canvas pass of a screen-space move draws, and its uniform block. */
+  #frameTransition: ScreenTransitionId | null = null;
+  #frameTransitionUniforms: Float32Array | null = null;
   #slabPointer: PointerPosition = CENTER;
   /** When the current slide showed; its glyph flickers on from then. */
   #presentedAtMs = 0;
@@ -672,11 +715,13 @@ export class CanvasRenderer implements Renderer {
     const backend = this.#backend;
     if (backend !== null && !this.#lost) {
       this.#cardTargets.release(backend);
+      this.#viewTargets.release(backend);
       if (this.#backgroundTarget !== null) {
         backend.deleteTarget(this.#backgroundTarget);
       }
     }
     this.#cardTargets.reset();
+    this.#viewTargets.reset();
     this.#backgroundTarget = null;
     backend?.dispose();
     this.#backend = null;
@@ -1136,10 +1181,12 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * Starts `id` from the card `from` (null: the overview) to the card `to` (null: the
-   * overview), with the page move `pick` picked ahead; resolves once it ends on `to`. The live
-   * cards' targets are made before the move's first frame. A throw while they are made fails
-   * the stage once the move has started, so the move ends as it would then. Where no move can
-   * be drawn, the destination shows at once.
+   * overview), with the page move `pick` picked ahead; resolves once it ends on `to`. A
+   * screen-space move whose transition the backend can draw holds the camera and draws its
+   * two views; any other move flies the camera. The targets a move draws into, and for a
+   * screen-space move the transition's bind group, are made before its first frame. A throw
+   * while they are made fails the stage once the move has started, so the move ends as it
+   * would then. Where no move can be drawn, the destination shows at once.
    */
   #fly(id: MoveId, from: MoveEnd | null, to: MoveEnd | null, pick?: PageMovePick): Promise<void> {
     this.#flights.finish();
@@ -1165,9 +1212,20 @@ export class CanvasRenderer implements Renderer {
     });
     const fromPose = from?.pose ?? space.overview;
     const toPose = to?.pose ?? space.overview;
+    let failure: { readonly error: unknown } | null = null;
+    let screen: ScreenMove | null = null;
+    try {
+      screen = this.#readyScreenMove(backend, id, from, to);
+      if (screen === null) {
+        this.#cardTargets.get(backend, this.#liveCardFrame().target);
+      }
+    } catch (error) {
+      failure = { error };
+    }
     this.#move = {
       id,
-      camera: cameraMoveOf(id),
+      camera: screen === null ? cameraMoveOf(id) : id,
+      screen,
       from,
       to,
       fromPose,
@@ -1182,18 +1240,32 @@ export class CanvasRenderer implements Renderer {
     this.#sample = null;
     canvas.setAttribute(TRANSITION_ATTRIBUTE, id);
     canvas.setAttribute(LAST_TRANSITION_ATTRIBUTE, id);
-    let failure: { readonly error: unknown } | null = null;
-    try {
-      this.#cardTargets.get(backend, this.#liveCardFrame().target);
-    } catch (error) {
-      failure = { error };
-    }
     this.#flights.start(id, fromPose, toPose, pick);
     if (failure !== null) {
       this.#failOnThrow(failure.error);
     }
     this.#requestFrame();
     return ended;
+  }
+
+  /**
+   * The screen-space move of `id` from `from` to `to`, its views' targets made at
+   * `transitionFrameSize` and the backend readied to read them; null for a move between other
+   * ends than two cards, for a move that is not screen-space, and while the backend cannot
+   * draw its transition yet. Throws when a target cannot be made.
+   */
+  #readyScreenMove(
+    backend: StageBackend,
+    id: MoveId,
+    from: MoveEnd | null,
+    to: MoveEnd | null,
+  ): ScreenMove | null {
+    if (from === null || to === null || !isScreenTransitionId(id) || !backend.transitionReady(id)) {
+      return null;
+    }
+    const views = this.#viewTargets.get(backend, transitionFrameSize(this.#backing, this.#css));
+    backend.prepareTransition(views.from, views.to);
+    return { id, views, colors: { from: sideColorOf(from.slide), to: sideColorOf(to.slide) } };
   }
 
   /**
@@ -1263,7 +1335,10 @@ export class CanvasRenderer implements Renderer {
     this.#syncGeometry(slide);
   }
 
-  /** The camera of `move` at `sample`: the controller's, or the swoop arc for a page move. */
+  /**
+   * The camera of `move` at `sample`: the controller's, or the swoop arc for a screen-space
+   * move that flies the camera because its transition could not draw as it started.
+   */
   #cameraPose(move: RunningMove, sample: FlightFrame): Pose {
     return move.camera === move.id
       ? sample.camera
@@ -1468,6 +1543,7 @@ export class CanvasRenderer implements Renderer {
     this.#stopFrames();
     this.#backgroundTarget = null;
     this.#cardTargets.reset();
+    this.#viewTargets.reset();
     this.#overviewCard = null;
     this.#thumbnails.lose();
     this.#restoreRemainingMs = CONTEXT_RESTORE_TIMEOUT_MS;
@@ -1642,7 +1718,11 @@ export class CanvasRenderer implements Renderer {
     const move = this.#move;
     const sample = this.#sample;
     if (move !== null && sample !== null) {
-      this.#recordMove(frame, backend, move, sample);
+      if (move.screen === null) {
+        this.#recordMove(frame, backend, move, sample);
+      } else {
+        this.#recordScreenMove(frame, backend, move, move.screen, sample);
+      }
     } else if (this.#overview) {
       this.#recordOverview(frame, backend);
     } else {
@@ -1726,6 +1806,97 @@ export class CanvasRenderer implements Renderer {
         : mixAccentUniforms(move.accents.from, move.accents.to, travel);
     this.#recordCanvas(frame, backend, accent, drawsOf(cards));
   }
+
+  /**
+   * A frame of the screen-space `move` at `sample`: the view left, its glyph lit as at rest,
+   * and the view moved to, its glyph flickering on, each over the live background in its
+   * slide's colors, into the move's two targets; then the transition mixes them onto the
+   * canvas.
+   */
+  #recordScreenMove(
+    frame: FrameRecorder,
+    backend: StageBackend,
+    move: RunningMove,
+    screen: ScreenMove,
+    sample: FlightFrame,
+  ): void {
+    const { from, to } = move;
+    if (from === null || to === null) {
+      return;
+    }
+    const shown = this.#background.accentAt(this.#frameNow);
+    const level = this.#glyphLevel(this.#frameNow);
+    const toLevel = to.slide === this.#current ? level : ignitionLevel(sample.t, move.durationMs);
+    this.#recordView(frame, backend, screen.views.from, from, move.accents?.from ?? shown, level);
+    this.#recordView(frame, backend, screen.views.to, to, move.accents?.to ?? shown, toLevel);
+    this.#frameTransition = screen.id;
+    this.#frameTransitionUniforms = transitionUniforms(
+      screen.id,
+      sample.t,
+      screen.colors,
+      move.seed,
+      this.#backing,
+    );
+    frame.pass('canvas', CLEAR_BLACK, this.#drawTransitionPass);
+    this.#frameTransition = null;
+    this.#frameTransitionUniforms = null;
+  }
+
+  /**
+   * Records the view of `end` as a still frame shows it into `target`: the background in
+   * `accent` (black without one), scaled up, and the step over it, its glyph at `glyphLevel`.
+   */
+  #recordView(
+    frame: FrameRecorder,
+    backend: StageBackend,
+    target: Target,
+    end: MoveEnd,
+    accent: AccentUniforms | null,
+    glyphLevel: number,
+  ): void {
+    let background: Target | null = null;
+    if (accent !== null) {
+      background = this.#backgroundTargetOf(backend);
+      this.#frameAccent = accent;
+      frame.pass(background, CLEAR_BLACK, this.#drawBackgroundPass);
+    }
+    this.#frameBackground = background;
+    this.#frameView = end;
+    this.#frameGlyphLevel = glyphLevel;
+    frame.pass(target, CLEAR_BLACK, this.#drawViewPass);
+    this.#frameBackground = null;
+    this.#frameView = null;
+    this.#frameAccent = null;
+  }
+
+  readonly #drawViewPass = (pass: PassRecorder): void => {
+    const background = this.#frameBackground;
+    if (background !== null) {
+      pass.composite(background, this.#stageBox, FULL_UV, this.#css);
+    }
+    const end = this.#frameView;
+    if (end !== null) {
+      const { slide } = end;
+      this.#drawSlide(
+        pass,
+        slide.layer,
+        end.step,
+        slide.hero,
+        slide.gradient,
+        null,
+        null,
+        this.#frameGlyphLevel,
+      );
+    }
+  };
+
+  readonly #drawTransitionPass = (pass: PassRecorder): void => {
+    const id = this.#frameTransition;
+    const uniforms = this.#frameTransitionUniforms;
+    if (id !== null && uniforms !== null) {
+      pass.transition(id, uniforms);
+    }
+  };
 
   /**
    * The overview at rest: every card in full, back to front, the current card from its slide
