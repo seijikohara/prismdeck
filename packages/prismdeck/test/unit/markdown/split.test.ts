@@ -26,6 +26,21 @@ test('gives the first slide the headmatter as its frontmatter', () => {
   expect(slides[0]?.frontmatter).toEqual(headmatter);
 });
 
+test('reads a headmatter that starts with a blank line', () => {
+  const { headmatter, slides } = splitSlides('---\n\ntitle: A\n---\n# One\n', 'slides.md');
+  expect(headmatter).toEqual({ title: 'A' });
+  expect(slides.map((s) => s.body)).toEqual(['# One\n']);
+});
+
+test('reads a headmatter that starts with a YAML comment', () => {
+  const { headmatter, slides } = splitSlides(
+    '---\n# deck settings\ntitle: A\n---\n# One\n',
+    'slides.md',
+  );
+  expect(headmatter).toEqual({ title: 'A' });
+  expect(slides.map((s) => s.body)).toEqual(['# One\n']);
+});
+
 test('returns an empty headmatter when the file does not start with ---', () => {
   const { headmatter, slides } = splitSlides('# One\n---\n# Two\n', 'slides.md');
   expect(headmatter).toEqual({});

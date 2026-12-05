@@ -5,7 +5,10 @@ import { MarkdownScanner, splitLines, type SourceLine } from './scan.ts';
 
 /** One slide of `slides.md` before rendering. */
 export interface RawSlide {
-  /** The slide's YAML frontmatter; the first slide carries the headmatter. */
+  /**
+   * The slide's YAML frontmatter. The slide that follows the headmatter carries the headmatter, and
+   * that slide is dropped when its body is blank, so deck keys come from `SplitSlides.headmatter`.
+   */
   readonly frontmatter: Readonly<Record<string, unknown>>;
   /** The Markdown after the frontmatter, notes and step markers included. */
   readonly body: string;
@@ -97,9 +100,32 @@ function parseFrontmatter(
 }
 
 /**
- * Reads the frontmatter that starts at `index`, the line after a separator: the line must match
- * {@link KEY_LINE_PATTERN}, and the frontmatter runs up to the next separator line. Without a
- * closing separator, the lines are body text.
+ * Reads the YAML that starts at `index` and runs up to the next separator line, which may be the
+ * line at `index` itself. Without a closing separator, the lines are body text.
+ */
+function readEnclosedYaml(
+  text: string,
+  lines: readonly SourceLine[],
+  index: number,
+  file: string,
+): Frontmatter | null {
+  const first = lines[index];
+  if (first === undefined) {
+    return null;
+  }
+  const closing = lines.findIndex((line, at) => at >= index && isSeparator(line));
+  const closingLine = lines[closing];
+  if (closingLine === undefined) {
+    return null;
+  }
+  const yamlText = text.slice(first.start, closingLine.start);
+  return { value: parseFrontmatter(yamlText, file, lineNumber(index)), bodyIndex: closing + 1 };
+}
+
+/**
+ * Reads the frontmatter that starts at `index`, the line after a separator that is not the opening
+ * line of the file: the line must match {@link KEY_LINE_PATTERN}, and the frontmatter runs up to the
+ * next separator line. Without a closing separator, the lines are body text.
  */
 function readFrontmatter(
   text: string,
@@ -111,13 +137,7 @@ function readFrontmatter(
   if (first === undefined || !KEY_LINE_PATTERN.test(first.text)) {
     return null;
   }
-  const closing = lines.findIndex((line, at) => at > index && isSeparator(line));
-  const closingLine = lines[closing];
-  if (closingLine === undefined) {
-    return null;
-  }
-  const yamlText = text.slice(first.start, closingLine.start);
-  return { value: parseFrontmatter(yamlText, file, lineNumber(index)), bodyIndex: closing + 1 };
+  return readEnclosedYaml(text, lines, index, file);
 }
 
 /**
@@ -125,8 +145,11 @@ function readFrontmatter(
  *
  * - A leading UTF-8 byte order mark is removed and CRLF line endings become LF.
  * - A `---` line separates slides, except inside fenced code or an HTML comment.
- * - When the line after a separator is a YAML key, the lines up to the next `---` are the slide's
- *   frontmatter. The frontmatter of the slide that the file opens with is the headmatter.
+ * - When the file opens with `---`, the lines up to the next `---` are the headmatter, whatever its
+ *   first line holds: blank lines and YAML comments are allowed. Without a closing `---`, the lines
+ *   are body text.
+ * - When the line after any later separator is a YAML key, the lines up to the next `---` are the
+ *   slide's frontmatter.
  * - A slide without frontmatter of its own and with a whitespace-only body is dropped; the
  *   headmatter does not count as frontmatter of its own.
  *
@@ -144,7 +167,8 @@ export function splitSlides(source: string, file: string): SplitSlides {
   let afterSeparator = opensWithSeparator;
   let isFirst = true;
   while (sourceIndex <= lines.length) {
-    const frontmatter = afterSeparator ? readFrontmatter(text, lines, sourceIndex, file) : null;
+    const readYaml = isFirst ? readEnclosedYaml : readFrontmatter;
+    const frontmatter = afterSeparator ? readYaml(text, lines, sourceIndex, file) : null;
     const bodyIndex = frontmatter?.bodyIndex ?? sourceIndex;
     const scanner = new MarkdownScanner();
     let endIndex = bodyIndex;
