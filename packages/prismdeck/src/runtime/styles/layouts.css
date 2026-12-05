@@ -463,7 +463,7 @@
   color: var(--text);
 }
 
-.cover-title :is(p, ul, ol, blockquote) {
+.cover-title :is(p:not(.wordmark), ul, ol, blockquote) {
   margin-top: calc(var(--u) * 2.2);
   font-size: calc(var(--u) * 1.6);
   line-height: 1.5;
@@ -830,7 +830,7 @@
     font-size: clamp(28px, 7.6cqw, 52px);
   }
 
-  .cover-title :is(p, ul, ol, blockquote) {
+  .cover-title :is(p:not(.wordmark), ul, ol, blockquote) {
     font-size: 15px;
   }
 
