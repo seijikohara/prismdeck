@@ -7,7 +7,13 @@
  * Step HTML and the slab HTML come from the compiler and are inserted as HTML: authors are
  * trusted. Titles and glyphs are inserted as text.
  */
-import type { DeckData, SlideData, SlideLayout, Variant } from '../../deck-data.ts';
+import {
+  type DeckData,
+  type SlideData,
+  type SlideLayout,
+  type Variant,
+  stepCount,
+} from '../../deck-data.ts';
 import { spectrumGradient } from '../theme.ts';
 
 type Child = Node | string;
@@ -206,8 +212,9 @@ export function renderSlide(slide: SlideData, deck: DeckData, variant: Variant):
     root.append(bodyStep(slide, variant, offset + 2, withHtml('div', 'body-content', html)));
   });
   if (slide.layout === 'end' && slide.recap) {
+    // The recap card is the last of the slide's step cards (stepCount).
     root.append(
-      bodyStep(slide, variant, slide.steps.length + 1, h('div', 'body-content', [recap(deck)])),
+      bodyStep(slide, variant, stepCount(slide), h('div', 'body-content', [recap(deck)])),
     );
   }
   setStep(root, 0);

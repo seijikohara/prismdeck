@@ -15,7 +15,12 @@ import {
   THUMBNAIL_SIZE,
 } from '../../../src/runtime/stage/constants.ts';
 import type { PageLayer } from '../../../src/runtime/stage/page-layer.ts';
-import { type DeckSpace, deckPerspectivePx } from '../../../src/runtime/stage/space/arrangement.ts';
+import type { DeckData } from '../../../src/deck-data.ts';
+import {
+  type DeckSpace,
+  arrange,
+  deckPerspectivePx,
+} from '../../../src/runtime/stage/space/arrangement.ts';
 import {
   cardFrame,
   deckCamera,
@@ -133,7 +138,16 @@ interface Harness {
   studioReady: boolean;
 }
 
-function harness(resting: ViewState | null = KEYNOTE_ON_MIDDLE): Harness {
+/** The deck a harness captures and its cards on the stage. */
+interface HarnessDeck {
+  readonly deck: DeckData;
+  readonly space: DeckSpace;
+}
+
+function harness(
+  resting: ViewState | null = KEYNOTE_ON_MIDDLE,
+  { deck, space }: HarnessDeck = { deck: DECK, space: LINE_SPACE },
+): Harness {
   const canvas = document.createElement('canvas');
   document.body.append(canvas);
   const studio = {
@@ -159,9 +173,9 @@ function harness(resting: ViewState | null = KEYNOTE_ON_MIDDLE): Harness {
     resting,
     studioReady: true,
     thumbnails: new Thumbnails({
-      deck: DECK,
+      deck,
       resting: () => state.resting,
-      space: () => LINE_SPACE,
+      space: () => space,
       stage: () => STAGE,
       studio: () => (state.studioReady ? studio : null),
       compose: composer,
@@ -392,6 +406,25 @@ describe('thumbnailCards and thumbnailDraws', () => {
 });
 
 describe('Thumbnails', () => {
+  test('captures the recap card of an end slide like every other step card', () => {
+    const deck = makeDeck([
+      { layout: 'cover' },
+      { steps: 2 },
+      { layout: 'end', steps: 1, recap: true },
+    ]);
+    const space = arrange('constellation', deck.slides, STAGE);
+    const recapCard = { slide: 2, step: 1 };
+    expect(captureOrder(space, cardPose(space, { slide: 0, step: 0 }))).toContainEqual(recapCard);
+    const h = harness({ slide: 0, step: 0, variant: 'keynote' }, { deck, space });
+    expect(h.thumbnails.total).toBe(5);
+    h.thumbnails.start();
+    const order = captureAll(h);
+    expect(order).toHaveLength(5);
+    expect(order).toContainEqual(recapCard);
+    expect(h.thumbnails.texture(recapCard.slide, recapCard.step)).not.toBeNull();
+    expect(h.canvas.getAttribute(THUMBNAILS_ATTRIBUTE)).toBe('5/5');
+  });
+
   test('captures nothing until the deck fonts have been prefetched', () => {
     const h = harness();
     expect(h.thumbnails.total).toBe(CARDS);

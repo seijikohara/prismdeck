@@ -13,6 +13,7 @@ export interface SlideSpec {
   readonly steps?: number;
   readonly layout?: SlideLayout;
   readonly effect?: EffectChoice;
+  readonly recap?: boolean;
 }
 
 const SETTINGS: DeckSettings = {
@@ -37,7 +38,7 @@ function slideOf(spec: SlideSpec, index: number): SlideData {
     spectrum: false,
     glyph: null,
     slabHtml: null,
-    recap: false,
+    recap: spec.recap ?? false,
     steps: Array.from({ length: steps }, (_, step) => `<p>Step ${step + 1}</p>`),
   };
 }

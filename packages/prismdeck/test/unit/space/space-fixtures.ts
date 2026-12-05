@@ -15,7 +15,7 @@ import {
 } from '../../../src/runtime/stage/space/math.ts';
 
 /** The parts of a slide that the arrangements read. */
-export type SpaceSlide = Pick<SlideData, 'layout' | 'steps'>;
+export type SpaceSlide = Pick<SlideData, 'layout' | 'recap' | 'steps'>;
 
 const STAGE_HEIGHT = 1080;
 
@@ -25,7 +25,11 @@ export function stage(aspect: number): CssSize {
 }
 
 function slide(layout: SlideLayout, steps: number): SpaceSlide {
-  return { layout, steps: Array.from({ length: steps }, (_, step) => `<p>${step}</p>`) };
+  return {
+    layout,
+    recap: false,
+    steps: Array.from({ length: steps }, (_, step) => `<p>${step}</p>`),
+  };
 }
 
 /**

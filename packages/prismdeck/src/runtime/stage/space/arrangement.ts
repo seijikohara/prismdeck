@@ -34,7 +34,7 @@
  *
  * The overview camera frames every card of every stack.
  */
-import type { SlideData, SpaceId } from '../../../deck-data.ts';
+import { type SlideData, type SpaceId, stepCount } from '../../../deck-data.ts';
 import type { CssSize } from '../backend.ts';
 import { CAMERA_NEAR_W, DECK_PERSPECTIVE, STEP_GAP } from '../constants.ts';
 import {
@@ -58,7 +58,7 @@ export interface DeckSpace {
 }
 
 /** The parts of a slide that an arrangement reads. */
-type SpaceSlide = Pick<SlideData, 'layout' | 'steps'>;
+type SpaceSlide = Pick<SlideData, 'layout' | 'recap' | 'steps'>;
 
 /** The deck camera's perspective distance in CSS px on `stage`. */
 export function deckPerspectivePx(stage: CssSize): number {
@@ -436,7 +436,7 @@ export function arrange(id: SpaceId, slides: readonly SpaceSlide[], stage: CssSi
   if (slides.length === 0) {
     throw new RangeError('a deck space needs one slide or more');
   }
-  const empty = slides.findIndex((slide) => slide.steps.length === 0);
+  const empty = slides.findIndex((slide) => stepCount(slide) === 0);
   if (empty !== -1) {
     throw new RangeError(`slide ${empty} has no steps`);
   }
@@ -450,7 +450,7 @@ export function arrange(id: SpaceId, slides: readonly SpaceSlide[], stage: CssSi
     const slide = slides[index];
     return slide === undefined ? [] : [slide];
   });
-  const pathSteps = pathSlides.map((slide) => slide.steps.length);
+  const pathSteps = pathSlides.map(stepCount);
   const layout =
     id === 'ring'
       ? ring(

@@ -1,3 +1,4 @@
+import { stepCount } from '../../../src/deck-data.ts';
 import {
   clampPosition,
   followSlide,
@@ -19,6 +20,31 @@ test('walks steps then slides, and opens a previous slide at its last step', () 
   expect(prev({ slide: 1, step: 1 }, deck)).toEqual({ slide: 1, step: 0 });
   expect(next({ slide: 2, step: 0 }, deck)).toBeNull();
   expect(prev({ slide: 0, step: 0 }, deck)).toBeNull();
+});
+
+/** A deck that ends on an `end` slide of one step with a recap card after it. */
+const recapDeck = makeDeck([{ steps: 2 }, { layout: 'end', steps: 1, recap: true }]);
+
+test('counts the recap card of an end slide as one more step, and only there', () => {
+  const [, end] = recapDeck.slides;
+  expect(end === undefined ? 0 : stepCount(end)).toBe(2);
+  expect(stepCount({ layout: 'end', recap: false, steps: ['a'] })).toBe(1);
+  expect(stepCount({ layout: 'default', recap: true, steps: ['a', 'b'] })).toBe(2);
+  expect(stepCount({ layout: 'cover', recap: true, steps: ['a'] })).toBe(1);
+});
+
+test('→ reaches the recap card, which has a hash of its own', () => {
+  const recapCard = { slide: 1, step: 1 };
+  expect(next({ slide: 1, step: 0 }, recapDeck)).toEqual(recapCard);
+  expect(next(recapCard, recapDeck)).toBeNull();
+  expect(prev(recapCard, recapDeck)).toEqual({ slide: 1, step: 0 });
+  expect(toHash(recapCard)).toBe('#/2/2');
+  expect(parseHash('#/2/2', recapDeck)).toEqual(recapCard);
+  expect(parseHash('#/2/3', recapDeck)).toEqual({ slide: 1, step: 0 });
+  expect(clampPosition({ slide: 1, step: 9 }, recapDeck)).toEqual(recapCard);
+  const noRecap = makeDeck([{ steps: 2 }, { layout: 'end', steps: 1 }]);
+  expect(next({ slide: 1, step: 0 }, noRecap)).toBeNull();
+  expect(parseHash('#/2/2', noRecap)).toEqual({ slide: 1, step: 0 });
 });
 
 test('formats and parses 1-based hashes', () => {

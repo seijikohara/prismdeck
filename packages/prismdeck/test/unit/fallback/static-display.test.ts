@@ -54,6 +54,24 @@ test('scrolls to the card of each view it shows', async () => {
   expect(scrolled).toEqual([card(root, 1, 1), card(root, 2, 1), card(root, 2, 2)]);
 });
 
+test('shows the recap card of an end slide as its last step and scrolls to it', async () => {
+  const root = document.createElement('div');
+  document.body.replaceChildren(root);
+  const scrolled: Element[] = [];
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function record(
+    this: HTMLElement,
+  ) {
+    scrolled.push(this);
+  });
+  const recapDeck = makeDeck([{ steps: 1 }, { layout: 'end', steps: 1, recap: true }]);
+  const display = new StaticDisplay(root, recapDeck);
+  await display.mount(at(1, 1));
+  const recapCard = card(root, 2, 2);
+  expect(recapCard?.querySelector('ul.recap')).not.toBeNull();
+  expect(recapCard instanceof HTMLElement && recapCard.inert).toBe(false);
+  expect(scrolled).toEqual([recapCard]);
+});
+
 test('renders the slides again in the variant of the view', async () => {
   const { root, display } = setup();
   await display.mount(at(0));

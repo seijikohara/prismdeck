@@ -28,7 +28,7 @@
  * (`resize`); after a change of variant, each card as the captures reach it, its thumbnail in
  * the other variant drawn until then.
  */
-import type { DeckData, Variant } from '../../../deck-data.ts';
+import { type DeckData, type Variant, stepCount } from '../../../deck-data.ts';
 import type { Position } from '../../deck/position.ts';
 import type { Box, CssSize, ElementTextureStore, PassRecorder, Target } from '../backend.ts';
 import {
@@ -157,7 +157,7 @@ export interface ThumbnailSet {
   texture(slide: number, step: number): GPUTexture | null;
   /** Cards captured in the current variant. */
   readonly done: number;
-  /** Cards of the deck: every step of every slide. */
+  /** Cards of the deck: every step card of every slide (stepCount), recap cards included. */
   readonly total: number;
 }
 
@@ -307,7 +307,7 @@ export class Thumbnails implements ThumbnailSet {
 
   constructor(options: ThumbnailsOptions) {
     this.#options = options;
-    this.total = options.deck.slides.reduce((count, slide) => count + slide.steps.length, 0);
+    this.total = options.deck.slides.reduce((count, slide) => count + stepCount(slide), 0);
   }
 
   get done(): number {

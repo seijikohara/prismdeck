@@ -8,7 +8,7 @@
  * from it. A deck update waits for the running change, replaces the pending request, and
  * shows the new deck at the view that follows the latest requested one.
  */
-import type { DeckData } from '../../deck-data.ts';
+import { type DeckData, stepCount } from '../../deck-data.ts';
 import { report } from '../report.ts';
 import type { Renderer, TransitionKind, ViewState } from '../stage/types.ts';
 import { followSlide } from './position.ts';
@@ -239,7 +239,7 @@ export class Navigator {
     if (slide === undefined || !Number.isInteger(view.slide)) {
       throw new RangeError(`slide index ${view.slide} is outside the deck`);
     }
-    if (!Number.isInteger(view.step) || view.step < 0 || view.step >= slide.steps.length) {
+    if (!Number.isInteger(view.step) || view.step < 0 || view.step >= stepCount(slide)) {
       throw new RangeError(`slide ${view.slide + 1} has no step index ${view.step}`);
     }
   }

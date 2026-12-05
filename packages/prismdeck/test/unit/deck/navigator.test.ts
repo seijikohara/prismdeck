@@ -216,6 +216,24 @@ test('runs a request made after the queue drains at once', async () => {
   expect(navigator.current).toEqual(monolith);
 });
 
+test('shows the recap card of an end slide as one more step', async () => {
+  const renderer = new FakeRenderer();
+  const recapDeck = makeDeck([{ steps: 1 }, { layout: 'end', steps: 1, recap: true }]);
+  const navigator = new Navigator({
+    renderer,
+    deck: recapDeck,
+    initial: at(1),
+    onChange: () => {},
+  });
+  const recapCard = next(at(1), recapDeck);
+  expect(recapCard).toEqual({ slide: 1, step: 1 });
+  navigator.request(at(1, 1), 'step');
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(1, 1));
+  expect(() => navigator.request(at(1, 2), 'step')).toThrow(RangeError);
+});
+
 test('rejects a view outside the deck without calling the renderer', () => {
   const { renderer, navigator } = setup();
   expect(() => navigator.request(at(4), 'page')).toThrow(RangeError);

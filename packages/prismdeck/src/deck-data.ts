@@ -1,6 +1,6 @@
 /**
- * Types and id lists shared by the build (compiler, Vite plugin) and the
- * browser runtime. This module has no imports, so both sides can load it.
+ * Types, id lists and helpers of the deck data shared by the build (compiler,
+ * Vite plugin) and the browser runtime. This module has no imports, so both sides can load it.
  */
 
 /** The page moves a slide can enter with, in their canonical order. */
@@ -84,9 +84,18 @@ export interface SlideData {
   readonly spectrum: boolean;
   readonly glyph: string | null;
   readonly slabHtml: string | null;
+  /** On an `end` slide, whether a recap card follows its steps (stepCount). */
   readonly recap: boolean;
   /** The HTML of each step, in order. */
   readonly steps: readonly string[];
+}
+
+/**
+ * The step cards of `slide`, which are its positions: one per step, and on an `end` slide with
+ * `recap` one more, the recap card after its steps.
+ */
+export function stepCount(slide: Pick<SlideData, 'layout' | 'recap' | 'steps'>): number {
+  return slide.steps.length + (slide.layout === 'end' && slide.recap ? 1 : 0);
 }
 
 /** The compiled deck that the runtime mounts. */

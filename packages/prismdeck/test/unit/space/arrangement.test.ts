@@ -66,7 +66,7 @@ function deckWith(tall: number, steps: number): SpaceSlide[] {
   const slide = slides[tall];
   if (slide !== undefined) {
     slides[tall] = {
-      layout: slide.layout,
+      ...slide,
       steps: Array.from({ length: steps }, (_, step) => `<p>${step}</p>`),
     };
   }
@@ -305,9 +305,32 @@ test.each(SPACE_IDS)('the %s scales with the stage height', (id: SpaceId) => {
   expect(found).toEqual([]);
 });
 
+/** `slide` with a recap card asked for. */
+function recapped(slide: SpaceSlide): SpaceSlide {
+  return { ...slide, recap: true };
+}
+
+test.each(SPACE_IDS)('%s stacks the recap card of an end slide under its steps', (id) => {
+  const slides = deckOf(5, [2]);
+  const end = slides.length - 1;
+  const without = arrange(id, slides, WIDE);
+  const withRecap = arrange(
+    id,
+    slides.map((slide, index) => (index === end ? recapped(slide) : slide)),
+    WIDE,
+  );
+  expect(without.cards[end]).toHaveLength(2);
+  expect(withRecap.cards[end]).toHaveLength(3);
+  // A recap flag on any other slide adds no card.
+  const elsewhere = arrange(id, slides.map(recapped), WIDE);
+  expect(elsewhere.cards.map((stack) => stack.length)).toEqual([2, 2, 2, 2, 3]);
+});
+
 test('rejects a deck without slides and a slide without steps', () => {
   expect(() => arrange('constellation', [], WIDE)).toThrow(RangeError);
-  expect(() => arrange('ring', [{ layout: 'default', steps: [] }], WIDE)).toThrow(RangeError);
+  expect(() => arrange('ring', [{ layout: 'default', recap: false, steps: [] }], WIDE)).toThrow(
+    RangeError,
+  );
 });
 
 test('measures the deck perspective in stage heights', () => {
