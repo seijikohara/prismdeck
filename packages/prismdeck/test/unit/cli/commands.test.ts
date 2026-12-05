@@ -257,6 +257,21 @@ test(
 );
 
 test(
+  'prints a syntax error in deck.config.ts without a stack and exits 1',
+  async () => {
+    const cwd = await tempDirectory({
+      'slides.md': '# Title\n',
+      'deck.config.ts': 'export default { seed: 1,, };\n',
+    });
+    const run = await runBuiltCli(['build'], cwd);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('deck.config.ts could not be loaded: [PARSE_ERROR]');
+    expect(run.stderr).not.toMatch(STACK_LINE);
+  },
+  CLI_TIMEOUT_MS,
+);
+
+test(
   'prints a compile error without a stack and exits 1',
   async () => {
     const run = await runBuiltCli(['build'], await tempDirectory({ 'slides.md': '' }));

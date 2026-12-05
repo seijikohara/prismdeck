@@ -91,3 +91,29 @@ test(
   },
   LOAD_TIMEOUT_MS,
 );
+
+test(
+  'reports a syntax error as a configuration error with the bundler message',
+  async () => {
+    const root = await deckDirectory({ 'deck.config.ts': 'export default { seed: 1,, };\n' });
+    const loading = loadDeckConfig(root);
+    await expect(loading).rejects.toBeInstanceOf(ConfigError);
+    await expect(loading).rejects.toThrow('deck.config.ts could not be loaded: [PARSE_ERROR]');
+  },
+  LOAD_TIMEOUT_MS,
+);
+
+test(
+  'reports an import that does not resolve as a configuration error',
+  async () => {
+    const root = await deckDirectory({
+      'deck.config.ts': "import { seed } from './missing';\nexport default { seed };\n",
+    });
+    const loading = loadDeckConfig(root);
+    await expect(loading).rejects.toBeInstanceOf(ConfigError);
+    await expect(loading).rejects.toThrow(
+      "deck.config.ts could not be loaded: [UNRESOLVED_IMPORT] Could not resolve './missing'",
+    );
+  },
+  LOAD_TIMEOUT_MS,
+);

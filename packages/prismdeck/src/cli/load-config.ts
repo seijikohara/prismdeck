@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { loadConfigFromFile, normalizePath } from 'vite';
 
 import type { PrismdeckConfig } from '../config/define.ts';
-import { CONFIG_FILE, validateConfig } from '../config/validate.ts';
+import { CONFIG_FILE, ConfigError, validateConfig } from '../config/validate.ts';
 
 /** A loaded `deck.config.ts`. */
 export interface LoadedConfig {
@@ -27,6 +27,8 @@ const WRAPPER_FILE = 'deck-config-wrapper.mjs';
 const TEMP_PREFIX = 'prismdeck-config-';
 /** The environment that the loader passes to a function export, which the wrapper never is. */
 const LOAD_ENV = { command: 'serve', mode: 'development' } as const;
+/** The start of the message of a configuration that the bundler fails to load. */
+const LOAD_FAILURE = 'could not be loaded:';
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -47,8 +49,40 @@ function wrapperSource(file: string): string {
 }
 
 /**
+ * The messages that `error` consists of. The bundler aggregates the errors of a build into one
+ * error with an `errors` array, and an error can wrap another as its `cause`.
+ */
+function errorMessages(error: unknown): string[] {
+  if (!(error instanceof Error)) {
+    return [String(error)];
+  }
+  const nested: unknown = Reflect.get(error, 'errors');
+  if (Array.isArray(nested) && nested.length > 0) {
+    return nested.flatMap((inner: unknown) => errorMessages(inner));
+  }
+  const message = error.message.trim();
+  return error.cause === undefined ? [message] : [message, ...errorMessages(error.cause)];
+}
+
+/**
+ * The configuration error for a `deck.config.ts` that the bundler fails to load, such as one
+ * with a syntax error or an import that does not resolve. It carries the bundler's messages,
+ * so the CLI prints them without a stack trace (spec §6).
+ */
+function loadError(error: unknown): ConfigError {
+  return new ConfigError(
+    errorMessages(error).map((message) => ({
+      source: CONFIG_FILE,
+      path: '',
+      message: `${LOAD_FAILURE} ${message}`,
+    })),
+  );
+}
+
+/**
  * Loads and validates `deck.config.ts` in `root`. Returns an empty configuration when the file
- * does not exist; throws a `ConfigError` for an invalid configuration.
+ * does not exist; throws a `ConfigError` for an invalid configuration and for a file that the
+ * bundler fails to load.
  */
 export async function loadDeckConfig(root: string): Promise<LoadedConfig> {
   const file = normalizePath(join(await realpath(root), CONFIG_FILE));
@@ -60,7 +94,16 @@ export async function loadDeckConfig(root: string): Promise<LoadedConfig> {
   try {
     const wrapper = join(directory, WRAPPER_FILE);
     await writeFile(wrapper, wrapperSource(file));
-    const loaded = await loadConfigFromFile(LOAD_ENV, wrapper, root, 'silent', undefined, 'bundle');
+    const loaded = await loadConfigFromFile(
+      LOAD_ENV,
+      wrapper,
+      root,
+      'silent',
+      undefined,
+      'bundle',
+    ).catch((error: unknown) => {
+      throw loadError(error);
+    });
     const namespace: unknown =
       loaded === null ? undefined : Reflect.get(loaded.config, NAMESPACE_KEY);
     const exported: unknown =
