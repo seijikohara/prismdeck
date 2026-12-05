@@ -4,8 +4,9 @@
  * 'canvas'), cleared or kept, and each draw takes the pipeline of its blend and the pass's
  * format from the device's PipelineCache. The still frame's pipelines (compositing into the
  * canvas and into rgba8unorm targets, and the rgba8unorm mip chains) are built before `ready`
- * resolves. Targets hold their top in row 0, like the element snapshots, so a composite reads
- * both alike.
+ * resolves; a draw or a mip chain whose pipeline is still building (a target format the still
+ * frame does not use, right after `createTarget`) is left out of its frame. Targets hold their
+ * top in row 0, like the element snapshots, so a composite reads both alike.
  *
  * A lost device (`device.lost`, unless the backend destroyed it) takes the pipelines, the
  * targets and the element textures with it: drawing stops and `onLost` callbacks run.
@@ -75,7 +76,7 @@ function createState(gpu: Gpu): DeviceState {
     gpu,
     pipelines,
     uniforms,
-    composite: new CompositePass(device, pipelines, uniforms, [gpu.format, LDR_FORMAT]),
+    composite: new CompositePass(device, pipelines, uniforms),
     mips: new MipGenerator(device, pipelines),
     timer: gpu.timestamps ? new GpuTimer(device) : null,
   };
@@ -115,6 +116,11 @@ class WebgpuBackend implements StageBackend {
   readonly ready: Promise<void>;
   readonly store: ElementTextureStore;
   readonly #canvas: HTMLCanvasElement;
+  /**
+   * The canvas's 'webgpu' context, kept past a lost device so that `dispose()` unconfigures it.
+   * A canvas has one context of a kind, so every device of the backend configures this one.
+   */
+  readonly #context: GPUCanvasContext;
   /** Null while the device is lost and once disposed. */
   #state: DeviceState | null = null;
   /** The targets given out on the device drawn with now; a lost device forgets them. */
@@ -137,6 +143,7 @@ class WebgpuBackend implements StageBackend {
   /** Throws when the device's objects cannot be made; the device is destroyed then. */
   constructor(canvas: HTMLCanvasElement, gpu: Gpu, options: WebgpuBackendOptions) {
     this.#canvas = canvas;
+    this.#context = gpu.context;
     this.#lostCallbacks.push(options.onLost);
     this.#errorCallbacks.push(options.onError);
     this.store = gpuElementTextures(
@@ -197,17 +204,18 @@ class WebgpuBackend implements StageBackend {
     this.#state = null;
     this.#targets.clear();
     this.store.reset();
-    if (state === null) {
-      this.#retirement.flush();
-      return;
+    const device = state?.gpu.device ?? null;
+    if (device !== null) {
+      this.#destroyed.add(device);
     }
-    const { device, context } = state.gpu;
-    this.#destroyed.add(device);
     // A task of its own: dispose may run inside a `paint` event (a failing paint hands over).
+    // Without a device (lost, or `ready` failed) the canvas may still hold its configuration.
+    // A restore in progress unconfigures what it configured itself (#discard).
+    const context = this.#context;
     setTimeout(() => {
       this.#retirement.flush();
       context.unconfigure();
-      device.destroy();
+      device?.destroy();
     }, 0);
   }
 
@@ -241,7 +249,7 @@ class WebgpuBackend implements StageBackend {
       );
     }
     // A format the still frame does not draw into gets its pipelines here; until they are
-    // built, compositing into it or filling its chain throws rather than draw nothing.
+    // built, compositing into it or filling its chain draws nothing.
     const format = targetFormat(texelFormat);
     const keys = mipmaps ? [compositeKey(format), mipsKey(format)] : [compositeKey(format)];
     for (const key of keys) {
@@ -327,6 +335,18 @@ class WebgpuBackend implements StageBackend {
     gpu.device.queue.submit([encoder.finish()]);
   }
 
+  /**
+   * Drops the device of a restore that failed or arrived after `dispose()`: the device goes at
+   * once, and after `dispose()` the canvas it configured is unconfigured. Only outside a `paint`
+   * event.
+   */
+  #discard(gpu: Gpu): void {
+    if (this.#disposed) {
+      gpu.context.unconfigure();
+    }
+    this.#destroyNow(gpu.device);
+  }
+
   /** Destroys `device` now, its loss expected. Only outside a `paint` event. */
   #destroyNow(device: GPUDevice): void {
     this.#destroyed.add(device);
@@ -387,7 +407,7 @@ class WebgpuBackend implements StageBackend {
       return false;
     }
     if (this.#disposed) {
-      this.#destroyNow(gpu.device);
+      this.#discard(gpu);
       return false;
     }
     this.#candidate = gpu.device;
@@ -396,7 +416,7 @@ class WebgpuBackend implements StageBackend {
       const state = createState(gpu);
       await buildStillFrame(state);
       if (this.#disposed) {
-        this.#destroyNow(gpu.device);
+        this.#discard(gpu);
         return false;
       }
       if (this.#lost.has(gpu.device)) {
@@ -405,7 +425,7 @@ class WebgpuBackend implements StageBackend {
       this.#state = state;
       return true;
     } catch (error) {
-      this.#destroyNow(gpu.device);
+      this.#discard(gpu);
       throw error;
     }
   }

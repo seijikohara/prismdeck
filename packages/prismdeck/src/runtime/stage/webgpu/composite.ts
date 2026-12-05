@@ -54,23 +54,15 @@ export class CompositePass {
   readonly #device: GPUDevice;
   readonly #pipelines: PipelineCache;
   readonly #uniforms: UniformRing;
-  /** The formats whose pipeline the backend builds before the first slide shows. */
-  readonly #stillFormats: ReadonlySet<GPUTextureFormat>;
   readonly #frameGroup: GPUBindGroup;
   readonly #textureGroups = new WeakMap<GPUTexture, GPUBindGroup>();
   /** The block of the draw being recorded; `writeBuffer` copies it at once. */
   readonly #block = new Float32Array(BLOCK_FLOATS);
 
-  constructor(
-    device: GPUDevice,
-    pipelines: PipelineCache,
-    uniforms: UniformRing,
-    stillFormats: readonly GPUTextureFormat[],
-  ) {
+  constructor(device: GPUDevice, pipelines: PipelineCache, uniforms: UniformRing) {
     this.#device = device;
     this.#pipelines = pipelines;
     this.#uniforms = uniforms;
-    this.#stillFormats = new Set(stillFormats);
     this.#frameGroup = device.createBindGroup({
       label: 'prismdeck composite frame',
       layout: pipelines.bindGroupLayout(COMPOSITE_PROGRAM, 0),
@@ -83,10 +75,10 @@ export class CompositePass {
 
   /**
    * Draws `texture` into `box` of `pass`, a pass into a target of `format` and `css` CSS px;
-   * `uv` is the texture coordinate of the box's far corner. Returns whether it drew: nothing
-   * while the pipeline of a still-frame format is not built yet. A format whose pipeline is
-   * missing and that is not a still-frame format throws, naming the format, rather than draw
-   * nothing.
+   * `uv` is the texture coordinate of the box's far corner. Returns whether it drew: nothing,
+   * and no uniform block pushed, while the pipeline for `format` is not built yet, whatever the
+   * format. The frame goes on without the draw, and the draws of later frames appear once the
+   * build finishes.
    */
   draw(
     pass: GPURenderPassEncoder,
@@ -99,9 +91,6 @@ export class CompositePass {
   ): boolean {
     const pipeline = this.#pipelines.get(compositeKey(format));
     if (pipeline === null) {
-      if (!this.#stillFormats.has(format)) {
-        throw new Error(`No composite pipeline is built for ${format}`);
-      }
       return false;
     }
     const block = this.#block;

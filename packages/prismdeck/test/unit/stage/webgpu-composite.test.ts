@@ -31,7 +31,7 @@ async function compositeOf(built: boolean) {
   }
   const uniforms = new UniformRing(fake.gpu.device, 4 * 256);
   uniforms.begin();
-  const pass = new CompositePass(fake.gpu.device, pipelines, uniforms, STILL_FORMATS);
+  const pass = new CompositePass(fake.gpu.device, pipelines, uniforms);
   const texture = fake.gpu.device.createTexture({
     label: 'snapshot',
     size: [300, 200],
@@ -68,11 +68,11 @@ test('draws nothing while the pipeline of a still frame format is not built', as
   expect(calls.log).toEqual([]);
 });
 
-test('throws for a format no pass composites into, naming it, rather than draw nothing', async () => {
-  const { pass, texture, recorder } = await compositeOf(false);
-  expect(() => pass.draw(recorder, 'rgba16float', texture, BOX, { u: 1, v: 1 }, CSS)).toThrow(
-    'rgba16float',
-  );
+test('draws nothing, without throwing, for a format whose pipeline was never built', async () => {
+  const { pass, texture, recorder, calls } = await compositeOf(true);
+  expect(pass.draw(recorder, 'rgba16float', texture, BOX, { u: 1, v: 1 }, CSS)).toBe(false);
+  expect(calls.log).toEqual([]);
+  expect(calls.writes).toEqual([]);
 });
 
 test('joins the stage quad and the composite shader', () => {

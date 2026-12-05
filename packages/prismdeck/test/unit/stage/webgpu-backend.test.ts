@@ -1,4 +1,5 @@
 import {
+  FAKE_CANVAS_FORMAT,
   type FakeCalls,
   fakeCanvas,
   fakeGpu,
@@ -152,6 +153,49 @@ test('composites a target into another target, and fills a target’s mip chain'
   );
 });
 
+test('leaves out the draws into an hdr target until its pipelines are built', async () => {
+  const { gpu, calls } = fakeGpu({ holdBuilds: true });
+  const { backend, onError } = await backendOn(gpu);
+  calls.finishBuilds();
+  await backend.ready;
+  const source = texture(gpu);
+  const hdr = backend.createTarget({ width: 64, height: 32 }, { format: 'hdr', mipmaps: true });
+  /** One frame that composites `source` into `hdr` and fills its chain. */
+  const drawIntoHdr = (): void => {
+    backend.frame((frame) => {
+      frame.pass(hdr, { clear: BLACK }, (pass) => {
+        pass.composite(source, BOX, WHOLE, CSS);
+      });
+      frame.generateMips(hdr);
+    });
+  };
+
+  const building = calls.log.length;
+  expect(drawIntoHdr).not.toThrow();
+  expect(drawLines(calls, building)).toEqual([
+    'render prismdeck target into prismdeck target 64×32@0 clear',
+    'end',
+    'submit 1',
+  ]);
+
+  calls.finishBuilds();
+  await vi.waitFor(() => {
+    const built = calls.log.length;
+    drawIntoHdr();
+    expect(drawLines(calls, built)).toContain('  pipeline composite (over|rgba16float|none)');
+  });
+  const start = calls.log.length;
+  drawIntoHdr();
+  expect(drawLines(calls, start).slice(0, 4)).toEqual([
+    'render prismdeck target into prismdeck target 64×32@0 clear',
+    '  pipeline composite (over|rgba16float|none)',
+    '  draw 4',
+    'end',
+  ]);
+  expect(drawLines(calls, start)).toContain('  pipeline mips (replace|rgba16float|none)');
+  expect(onError).not.toHaveBeenCalled();
+});
+
 test('throws from the draws of later passes, and from outside-only calls inside a pass', async () => {
   const { gpu } = fakeGpu();
   const { backend } = await backendOn(gpu);
@@ -257,4 +301,65 @@ test('dispose destroys the device in a separate task', async () => {
   const start = calls.log.length;
   drawFrame(backend, texture(gpu));
   expect(drawLines(calls, start)).toEqual(['texture snapshot']);
+});
+
+test('dispose after a lost device unconfigures the canvas in a separate task', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend, onLost } = await backendOn(gpu);
+  await backend.ready;
+  calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  vi.useFakeTimers();
+  const start = calls.log.length;
+  backend.dispose();
+  expect(drawLines(calls, start)).toEqual([]);
+  vi.runAllTimers();
+  expect(drawLines(calls, start)).toEqual(['unconfigure']);
+});
+
+/** Lets the task that `dispose()` leaves run. */
+async function nextTask(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test.each([
+  ['asks for a device', false],
+  ['builds the pipelines', true],
+])('dispose while a restore %s leaves the canvas unconfigured', async (_, holdBuilds) => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second', holdBuilds });
+  const { backend, onLost } = await backendOn(first.gpu);
+  await backend.ready;
+  first.calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  // The restore's adapter arrives when the test hands it over.
+  const adapter = Promise.withResolvers<GPUAdapter>();
+  vi.stubGlobal('navigator', {
+    gpu: {
+      requestAdapter: () => adapter.promise,
+      getPreferredCanvasFormat: () => FAKE_CANVAS_FORMAT,
+    },
+  });
+  const restored = backend.restore();
+  if (holdBuilds) {
+    adapter.resolve(second.gpu.adapter);
+    await vi.waitUntil(() => second.calls.builds.length === 3);
+    backend.dispose();
+    await nextTask();
+    second.calls.finishBuilds();
+  } else {
+    backend.dispose();
+    await nextTask();
+    adapter.resolve(second.gpu.adapter);
+  }
+  await expect(restored).resolves.toBe(false);
+  // The canvas context is the first GPU's fake, so its log holds every configuration.
+  const { log } = first.calls;
+  expect(log).toContain('configure second');
+  expect(log.lastIndexOf('unconfigure')).toBeGreaterThan(log.lastIndexOf('configure second'));
+  expect(second.calls.log.at(-1)).toBe('destroy second');
 });

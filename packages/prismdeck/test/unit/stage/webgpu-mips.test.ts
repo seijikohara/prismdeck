@@ -105,9 +105,8 @@ test('draws nothing for a texture of one level, or while the rgba8unorm pipeline
   }
 });
 
-test('throws for a chain of another format whose pipeline is not built, naming the format', async () => {
-  const { gpu, generator } = await generatorOf(true);
-  expect(() => {
-    generator.generate(gpu.device.createCommandEncoder(), textureOf(gpu.device, 4, 'rgba16float'));
-  }).toThrow('rgba16float');
+test('draws nothing, without throwing, for a chain of a format whose pipeline is not built', async () => {
+  const { gpu, calls, generator } = await generatorOf(true);
+  generator.generate(gpu.device.createCommandEncoder(), textureOf(gpu.device, 4, 'rgba16float'));
+  expect(calls.log.filter((line) => line.startsWith('render'))).toEqual([]);
 });

@@ -7,7 +7,6 @@ import { FULLSCREEN_VERTICES, TRANSPARENT, linearClampSampler } from './common.t
 import type { PipelineCache, PipelineKey, StageProgram } from './pipelines.ts';
 import FULLSCREEN from './shaders/fullscreen.wgsl?raw';
 import MIPS from './shaders/mips.wgsl?raw';
-import { LDR_FORMAT } from './textures.ts';
 
 export const MIPS_PROGRAM: StageProgram = {
   label: 'mips',
@@ -51,10 +50,9 @@ export class MipGenerator {
 
   /**
    * Records the passes that draw levels 1 and up of `texture` from level 0 into `encoder`,
-   * each timed by `timestamps` when given. Draws nothing while the pipeline for an rgba8unorm
-   * texture is not built (the backend builds it before the first frame). A texture of another
-   * format whose pipeline is missing throws, naming the format, rather than leave its chain
-   * empty.
+   * each timed by `timestamps` when given. Draws nothing while the pipeline for the texture's
+   * format is not built yet, whatever the format: the chain keeps what it held, and a later
+   * call fills it once the build finishes.
    */
   generate(
     encoder: GPUCommandEncoder,
@@ -66,9 +64,6 @@ export class MipGenerator {
     }
     const pipeline = this.#pipelines.get(mipsKey(texture.format));
     if (pipeline === null) {
-      if (texture.format !== LDR_FORMAT) {
-        throw new Error(`No mip pipeline is built for ${texture.format}`);
-      }
       return;
     }
     const chain = this.#chainOf(texture);
