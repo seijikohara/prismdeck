@@ -1,4 +1,5 @@
 import { defineConfig, type UserConfig } from 'tsdown';
+import { rawPlugin } from './build/raw-plugin.ts';
 
 const config: UserConfig = defineConfig({
   entry: {
@@ -13,6 +14,8 @@ const config: UserConfig = defineConfig({
   // built-in modules, so they stay imports.
   deps: { neverBundle: [/^node:/] },
   dts: true,
+  // The runtime imports its WGSL shaders as `*.wgsl?raw` strings.
+  plugins: [rawPlugin()],
   // The Vite plugin imports the runtime style sheets by path from dist/runtime/styles/.
   copy: [{ from: 'src/runtime/styles/*.css', to: 'dist/runtime/styles' }],
 });

@@ -5,5 +5,5 @@
     "lib": ["es2024", "dom"],
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src", "test", "*.config.ts", "package.json"]
+  "include": ["src", "test", "build", "*.config.ts", "package.json"]
 }
