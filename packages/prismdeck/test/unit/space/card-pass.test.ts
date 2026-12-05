@@ -12,6 +12,7 @@ import {
   cardDraws,
   cardFrame,
   deckCamera,
+  deckCameraStorage,
   liveCardOpacities,
   liveCards,
   nearFade,
@@ -27,6 +28,7 @@ import {
   NO_TURN,
   type Pose,
   type Vec3,
+  cameraView,
   composePose,
 } from '../../../src/runtime/stage/space/math.ts';
 import type { TexelSize } from '../../../src/runtime/stage/texels.ts';
@@ -187,6 +189,26 @@ describe('viewCard', () => {
   test('writes the transform into the matrix it is given', () => {
     const out = new Float32Array(16);
     expect(viewCard(deckCamera(CAMERA, STAGE), CAMERA, undefined, out)?.transform).toBe(out);
+  });
+
+  test('a camera made on reused storage writes each frame into the same matrices', () => {
+    const storage = deckCameraStorage();
+    const first = deckCamera(CAMERA, STAGE, storage);
+    const near = viewCard(first, seen([0, 0, 0]));
+    const far = viewCard(first, seen([300, 0, -2 * PERSPECTIVE_PX]));
+    const fresh = deckCamera(CAMERA, STAGE);
+    // The views of one frame keep matrices of their own, equal to a fresh camera's.
+    expect(near?.transform).not.toBe(far?.transform);
+    expect([...(near?.transform ?? [])]).toEqual([
+      ...(viewCard(fresh, seen([0, 0, 0]))?.transform ?? []),
+    ]);
+
+    const second = deckCamera(seen([50, 0, 0]), STAGE, storage);
+    expect(second.projection).toBe(first.projection);
+    expect(second.view).toBe(first.view);
+    // The next frame starts over with the first matrix.
+    expect(viewCard(second, CAMERA)?.transform).toBe(near?.transform);
+    expect([...second.view.inverse]).toEqual([...cameraView(seen([50, 0, 0])).inverse]);
   });
 });
 

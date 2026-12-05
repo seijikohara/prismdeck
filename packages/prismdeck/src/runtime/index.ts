@@ -22,6 +22,7 @@ import { chooseMode, detectEnvironment, type ModeEnvironment } from './detect.ts
 import { showNotice } from './fallback/notice.ts';
 import { StaticDisplay } from './fallback/static-display.ts';
 import { report } from './report.ts';
+import { createCanvasRenderer } from './stage/canvas-renderer.ts';
 import { FailoverRenderer } from './stage/failover-renderer.ts';
 import type { CanvasRendererFactory, Renderer, ViewState } from './stage/types.ts';
 import { toggleFullscreen } from './ui/fullscreen.ts';
@@ -70,7 +71,7 @@ export interface MountDeckOptions {
   readonly view?: Window;
   /** What the browser offers; `detectEnvironment(view)` by default. */
   readonly environment?: ModeEnvironment;
-  /** Creates the canvas mode's renderer; without it, the canvas mode shows the static display. */
+  /** Creates the canvas mode's renderer; `createCanvasRenderer` of the stage by default. */
   readonly createCanvasRenderer?: CanvasRendererFactory;
 }
 
@@ -181,9 +182,9 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
   root.append(stage);
 
   const staticDisplay = (): Renderer => new StaticDisplay(stage, deck);
-  const factory = options.createCanvasRenderer;
+  const factory = options.createCanvasRenderer ?? createCanvasRenderer;
   const renderer: Renderer =
-    mode === 'canvas' && factory !== undefined
+    mode === 'canvas'
       ? new FailoverRenderer({
           primary: (fail) =>
             factory({ deck, root: stage, view, params: parseDevParams(params), fail }),

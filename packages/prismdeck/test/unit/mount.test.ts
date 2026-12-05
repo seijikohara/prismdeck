@@ -8,6 +8,30 @@ import { FallbackRequested } from '../../src/runtime/stage/failover-renderer.ts'
 import type { Renderer, TransitionKind, ViewState } from '../../src/runtime/stage/types.ts';
 import { deckOf, makeDeck } from './deck/decks.ts';
 
+/**
+ * The default canvas renderer factory: happy-dom has no WebGPU, so it asks for the static
+ * display while it creates its renderer, as on a viewport too small for the canvas mode.
+ */
+const defaultFactory = vi.hoisted(() => ({ calls: [] as unknown[] }));
+
+vi.mock('../../src/runtime/stage/canvas-renderer.ts', async () => {
+  const { FallbackRequested: Requested } =
+    await import('../../src/runtime/stage/failover-renderer.ts');
+  const createCanvasRenderer: CanvasRendererFactory = (args) => {
+    defaultFactory.calls.push(args);
+    args.fail(new Requested('no WebGPU in happy-dom'));
+    return {
+      mode: 'canvas',
+      mount: () => Promise.resolve(),
+      show: () => Promise.resolve(),
+      setOverview: () => Promise.resolve(),
+      updateDeck: () => Promise.resolve(),
+      dispose: () => undefined,
+    };
+  };
+  return { createCanvasRenderer };
+});
+
 /** A supported browser with a viewport large enough for the canvas mode. */
 const CANVAS_ENVIRONMENT: ModeEnvironment = {
   htmlInCanvas: true,
@@ -337,8 +361,15 @@ test('shows the static display under ?mode=fallback', () => {
   expect(root.querySelector('.static-display')).not.toBeNull();
 });
 
-test('falls back to the static display in the canvas mode without a canvas renderer', () => {
-  expect(mount().querySelector('.static-display')).not.toBeNull();
+test('the canvas mode uses the canvas renderer of the stage by default', async () => {
+  defaultFactory.calls.length = 0;
+  const shown = mount();
+  expect(defaultFactory.calls).toEqual([
+    expect.objectContaining({ deck, root: shown.querySelector('.deck-stage'), view: window }),
+  ]);
+  // The default renderer asked for the static display (see the mock above).
+  await settle();
+  expect(shown.querySelector('.static-display')).not.toBeNull();
 });
 
 test('hands the canvas renderer factory the deck, the stage root and the URL parameters', async () => {

@@ -40,6 +40,7 @@ import {
   type Mat4,
   type Pose,
   type Vec3,
+  NO_TURN,
   cameraView,
   cardTransform,
   screenProjection,
@@ -47,6 +48,9 @@ import {
 
 /** Any move the camera can make. */
 type MoveId = PageMoveId | FixedMoveId;
+
+/** The pose a camera's storage starts from, before its first frame writes it. */
+const ORIGIN: Pose = { position: [0, 0, 0], rotation: NO_TURN, scale: 1 };
 
 /** The unit square a card's transform maps onto the stage: the stage rectangle of a card. */
 const UNIT_BOX: Box = { x: 0, y: 0, width: 1, height: 1 };
@@ -72,6 +76,8 @@ const HANDOVER_TRAVEL = 0.5;
 
 /** Corners of the unit square, for the depths of a card's quad. */
 const CORNERS = 4;
+/** Floats of a 4×4 matrix. */
+const MAT4_FLOATS = 16;
 /** The center of the unit square on either axis. */
 const SQUARE_CENTER = 0.5;
 /** Entries of a column-major 4×4 matrix's translation column. */
@@ -152,6 +158,43 @@ export function cardFrame(stage: CssSize, density: number): CardFrame {
   };
 }
 
+/** What a camera made every frame writes into, so that a frame allocates no matrix. */
+export interface DeckCameraStorage {
+  readonly projection: Mat4;
+  readonly view: CameraView;
+  /** The matrices that viewCard writes the cards of one frame into, reused frame after frame. */
+  readonly matrices: {
+    /** Frees every matrix for the next frame: the views of the frame before are void then. */
+    reset(): void;
+    /** A matrix no card of this frame uses yet; made only when every kept one is in use. */
+    next(): Mat4;
+  };
+}
+
+/** Storage for deckCamera, kept by a renderer across frames. */
+export function deckCameraStorage(): DeckCameraStorage {
+  const matrices: Mat4[] = [];
+  let used = 0;
+  return {
+    projection: new Float32Array(MAT4_FLOATS),
+    view: cameraView(ORIGIN),
+    matrices: {
+      reset() {
+        used = 0;
+      },
+      next() {
+        let matrix = matrices[used];
+        if (matrix === undefined) {
+          matrix = new Float32Array(MAT4_FLOATS);
+          matrices.push(matrix);
+        }
+        used += 1;
+        return matrix;
+      },
+    },
+  };
+}
+
 /** A camera of the deck on a stage, prepared once per frame for viewCard. */
 export interface DeckCamera {
   readonly pose: Pose;
@@ -162,16 +205,37 @@ export interface DeckCamera {
   readonly projection: Mat4;
   /** cameraView of the pose, shared by every card of the frame. */
   readonly view: CameraView;
+  /**
+   * The matrices viewCard writes each card's transform into when no matrix is given; without
+   * them, it makes a matrix per card.
+   */
+  readonly matrices?: DeckCameraStorage['matrices'];
 }
 
-export function deckCamera(pose: Pose, stage: CssSize): DeckCamera {
+/**
+ * The camera at `pose` on `stage`. With `storage`, the camera writes its projection and view
+ * into it and hands viewCard its matrices, freed for this frame: the camera and the card views
+ * of the frame before are void then.
+ */
+export function deckCamera(pose: Pose, stage: CssSize, storage?: DeckCameraStorage): DeckCamera {
   const perspectivePx = deckPerspectivePx(stage);
+  if (storage === undefined) {
+    return {
+      pose,
+      stage,
+      perspectivePx,
+      projection: screenProjection(stage, perspectivePx),
+      view: cameraView(pose),
+    };
+  }
+  storage.matrices.reset();
   return {
     pose,
     stage,
     perspectivePx,
-    projection: screenProjection(stage, perspectivePx),
-    view: cameraView(pose),
+    projection: screenProjection(stage, perspectivePx, storage.projection),
+    view: cameraView(pose, storage.view),
+    matrices: storage.matrices,
   };
 }
 
@@ -196,14 +260,15 @@ function depthAt(transform: Mat4, x: number, y: number): number {
  * The card at `card` (the size of the stage) as `camera` sees it, drawn over `drawn` (a box of
  * its unit square: the stage rectangle, or that grown by the bleed); null when a corner of
  * `drawn` lies nearer the eye than CAMERA_NEAR_W, or behind it. The depth is that of the stage
- * rectangle's center. The transform goes into `transform` when given, so a caller that keeps
- * one matrix per card allocates no matrix per frame.
+ * rectangle's center. The transform goes into `transform` when given, else into the next of
+ * the camera's matrices when it has them, so a caller that keeps one matrix per card, or a
+ * camera on reused storage, allocates no matrix per frame.
  */
 export function viewCard(
   camera: DeckCamera,
   card: Pose,
   drawn: Box = UNIT_BOX,
-  transform?: Mat4,
+  transform: Mat4 | undefined = camera.matrices?.next(),
 ): CardView | null {
   const matrix = cardTransform(
     camera.projection,

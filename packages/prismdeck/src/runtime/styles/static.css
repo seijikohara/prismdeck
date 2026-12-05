@@ -21,6 +21,19 @@
   position: relative;
 }
 
+/*
+ * The stage canvas of the canvas mode covers the viewport. The fixed stage sets the canvas to
+ * 1920×1080 CSS px inline and scales it into the viewport (canvas-renderer.ts).
+ */
+.stage-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* ---------- Header ---------- */
 
 .deck-header {
