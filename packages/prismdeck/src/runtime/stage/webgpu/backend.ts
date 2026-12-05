@@ -26,15 +26,17 @@
  * queries (`timer.ts`).
  */
 import type {
+  EffectHost,
+  EffectState,
   ElementTextureStore,
   FrameRecorder,
   PassRecorder,
   StageBackend,
   Target,
   TargetOptions,
-  UnavailableDraw,
 } from '../backend.ts';
 import type { BackgroundId } from '../../../deck-data.ts';
+import { type EffectFrame, GpuEffectHost } from '../../effects/matter/host.ts';
 import { type ScreenTransitionId, TransitionPass } from '../../effects/transitions/transition.ts';
 import { PassGuard } from '../pass-guard.ts';
 import type { TexelSize } from '../texels.ts';
@@ -72,6 +74,7 @@ interface DeviceState {
   readonly hero: HeroPass;
   readonly cards: CardsPass;
   readonly transitions: TransitionPass;
+  readonly effects: GpuEffectHost;
   readonly mips: MipGenerator;
   readonly timer: GpuTimer | null;
 }
@@ -87,6 +90,8 @@ interface StateInputs {
   readonly store: ElementTextureStore;
   readonly background: BackgroundId;
   readonly retire: (texture: GPUTexture) => void;
+  /** Hands an error the device of the state reports later to the `onError` callbacks. */
+  readonly report: (device: GPUDevice, error: unknown) => void;
 }
 
 function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
@@ -96,6 +101,7 @@ function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
     device,
     UNIFORM_BLOCKS_PER_FRAME * device.limits.minUniformBufferOffsetAlignment,
   );
+  const cards = new CardsPass(gpu, pipelines, uniforms);
   return {
     gpu,
     pipelines,
@@ -103,8 +109,11 @@ function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
     composite: new CompositePass(device, pipelines, uniforms),
     background: new BackgroundPass(device, pipelines, uniforms, inputs.background),
     hero: new HeroPass(device, pipelines, uniforms, inputs.store, inputs.retire),
-    cards: new CardsPass(gpu, pipelines, uniforms),
+    cards,
     transitions: new TransitionPass(device, pipelines, uniforms, gpu.format),
+    effects: new GpuEffectHost(gpu, pipelines, uniforms, cards, inputs.retire, (error) => {
+      inputs.report(device, error);
+    }),
     mips: new MipGenerator(device, pipelines),
     timer: gpu.timestamps ? new GpuTimer(device) : null,
   };
@@ -138,11 +147,6 @@ async function buildStillFrame(state: DeviceState, background: BackgroundId): Pr
 function isTarget(source: GPUTexture | Target): source is Target {
   return 'texture' in source;
 }
-
-/** The draws of passes the backend does not offer yet. */
-const unavailable: UnavailableDraw = () => {
-  throw new Error('not available');
-};
 
 /**
  * The WebGPU backend of the stage `canvas`. Resolves null without an adapter. Rejects without
@@ -224,6 +228,21 @@ class WebgpuBackend implements StageBackend {
       () => undefined,
     );
   }
+
+  readonly effects: EffectHost = {
+    ready: (id) => this.#state?.effects.ready(id) ?? false,
+    prepare: (state) => {
+      this.#passes.outside('effects.prepare');
+      if (this.#recording) {
+        throw new Error('An effect is prepared outside a frame: it submits on its own');
+      }
+      this.#ownEffectTargets(state);
+      this.#current().effects.prepare(state);
+    },
+    release: () => {
+      this.#state?.effects.release();
+    },
+  };
 
   onLost(callback: () => void): void {
     this.#lostCallbacks.push(callback);
@@ -370,18 +389,33 @@ class WebgpuBackend implements StageBackend {
   }
 
   /**
-   * Builds the screen-space transitions' pipelines of `state`, after its still frame's. A
-   * failed build goes to `onError`, as any pipeline the stage asked for.
+   * Builds the screen-space transitions' and the effects' pipelines of `state`, after its still
+   * frame's. A failed build goes to `onError`, as any pipeline the stage asked for.
    */
   #buildTransitions(state: DeviceState): void {
-    state.transitions.build().catch((error: unknown) => {
-      this.#reportFrom(state.gpu.device, error);
-    });
+    for (const build of [state.transitions.build(), state.effects.build()]) {
+      build.catch((error: unknown) => {
+        this.#reportFrom(state.gpu.device, error);
+      });
+    }
   }
 
   /** What every device's passes share. */
   #stateInputs(): StateInputs {
-    return { store: this.store, background: this.#background, retire: this.#retireTexture };
+    return {
+      store: this.store,
+      background: this.#background,
+      retire: this.#retireTexture,
+      report: (device, error) => {
+        this.#reportFrom(device, error);
+      },
+    };
+  }
+
+  /** Checks that the card targets an effect's `state` names are this backend's. */
+  #ownEffectTargets(state: EffectState): void {
+    this.#own(state.from);
+    this.#own(state.to);
   }
 
   /** The device's objects; throws while the device is lost. */
@@ -525,6 +559,8 @@ class WebgpuBackend implements StageBackend {
     timed: TimedFrame | null,
   ): FrameRecorder {
     const guard = this.#passes;
+    /** The effect this frame recorded, whose layer and cells its canvas pass uses. */
+    let effect: EffectFrame | null = null;
     return {
       pass: (target, load, draw) => {
         guard.pass(() => {
@@ -554,7 +590,7 @@ class WebgpuBackend implements StageBackend {
             ...(timestampWrites === undefined ? {} : { timestampWrites }),
           });
           try {
-            draw(this.#passRecorder(state, pass, format, size, target === 'canvas'));
+            draw(this.#passRecorder(state, pass, format, size, target === 'canvas', effect));
           } finally {
             pass.end();
           }
@@ -584,16 +620,24 @@ class WebgpuBackend implements StageBackend {
           pass.end();
         }
       },
+      effect: (t) => {
+        guard.outside('effect');
+        effect = state.effects.record(encoder, t);
+      },
     };
   }
 
-  /** The recorder of one pass into a target of `format` and `size` texels, or the canvas. */
+  /**
+   * The recorder of one pass into a target of `format` and `size` texels, or the canvas, in a
+   * frame that recorded `effect` (FrameRecorder.effect) or none.
+   */
   #passRecorder(
     state: DeviceState,
     pass: GPURenderPassEncoder,
     format: GPUTextureFormat,
     size: TexelSize,
     canvas: boolean,
+    effect: EffectFrame | null,
   ): PassRecorder {
     return {
       composite: (source, box, uv, css, options = {}) => {
@@ -621,7 +665,20 @@ class WebgpuBackend implements StageBackend {
         }
         state.transitions.draw(pass, id, uniforms);
       },
-      effect: unavailable,
+      effect: (tone, draws, css) => {
+        if (!canvas) {
+          throw new Error('An effect layer composites into the canvas only');
+        }
+        if (effect === null) {
+          throw new Error(
+            'PassRecorder.effect() needs FrameRecorder.effect() earlier in the frame',
+          );
+        }
+        // Each card twice, a fragment once: behind the layer's particles, then before them.
+        state.cards.draw(pass, format, draws, css, { effect: effect.cards, side: 'behind' });
+        effect.composite(pass, format, size, tone);
+        state.cards.draw(pass, format, draws, css, { effect: effect.cards, side: 'front' });
+      },
     };
   }
 }

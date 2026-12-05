@@ -485,7 +485,7 @@ describe('CardsPass', () => {
     ]);
     const groups = [
       { group: 'card masked face frame', entries: 3 },
-      { group: 'card masked face texture', entries: 1 },
+      { group: 'card face texture', entries: 1 },
       { group: 'card cell map', entries: 1 },
     ];
     expect(draws).toEqual([
@@ -516,7 +516,7 @@ describe('CardsPass', () => {
         { pipeline: 'card split face' },
         [
           { group: 'card split face frame', entries: 3 },
-          { group: 'card split face texture', entries: 1 },
+          { group: 'card face texture', entries: 1 },
         ],
       ],
     ]);
@@ -542,18 +542,51 @@ describe('CardsPass', () => {
       pass.draw(recorder, CANVAS_FORMAT, frame, STAGE, { effect: EFFECT, side });
     }
     const first = made.slice(constructed);
+    // A face's texture group is the face program's, which every face program can bind.
     expect(first).toEqual([
       'card masked face frame',
-      'card masked face texture',
+      'card face texture',
       'card cell map',
       'card split face frame',
-      'card split face texture',
+      'card face texture',
       'card split back frame',
     ]);
     for (const side of ['behind', 'front'] as const) {
       pass.draw(recorder, CANVAS_FORMAT, frame, STAGE, { effect: EFFECT, side });
     }
     expect(made.slice(constructed)).toEqual(first);
+  });
+
+  test('makes the groups of a layer’s depth and cells as a move is prepared, none in its frames', () => {
+    const { pass, recorder, made } = fakes();
+    const face = {
+      kind: 'face',
+      face: faceOf('from'),
+      view: viewOf(1),
+      box: BOX,
+      opacity: 1,
+      glow: GLOW,
+    } as const;
+    const frame: CardDraw[] = [
+      face,
+      { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW },
+    ];
+    // The faces were drawn outside a layer before: their texture groups exist.
+    pass.draw(recorder, CANVAS_FORMAT, frame, STAGE);
+    const before = made.length;
+    pass.prepareLayer(EFFECT);
+    expect(made.slice(before)).toEqual([
+      'card masked face frame',
+      'card split face frame',
+      'card split back frame',
+      'card cell map',
+    ]);
+    const prepared = made.length;
+    const masked: CardDraw = { ...face, mask: 'from' };
+    for (const side of ['behind', 'front'] as const) {
+      pass.draw(recorder, CANVAS_FORMAT, [masked, ...frame], STAGE, { effect: EFFECT, side });
+    }
+    expect(made.length).toBe(prepared);
   });
 
   test('throws for a masked face outside an effect layer, or a draw among one without its pipeline', () => {

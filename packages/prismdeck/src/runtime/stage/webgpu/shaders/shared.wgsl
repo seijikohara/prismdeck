@@ -1,6 +1,8 @@
-// The constants and hashes the background shaders (bg-common.wgsl) and the screen-space
-// transitions (effects/transitions/shaders/transition-head.wgsl) share. webgpu/background.ts
-// and effects/transitions/transition.ts join this file ahead of their heads.
+// The constants and hashes the background shaders (bg-common.wgsl), the screen-space
+// transitions (effects/transitions/shaders/transition-head.wgsl) and the particles effect
+// (effects/matter/shaders/matter-common.wgsl) share. webgpu/background.ts,
+// effects/transitions/transition.ts and effects/matter/particles.ts join this file ahead of
+// their heads.
 
 const TAU: f32 = 6.28318530718;
 // The BT.709 weights of R, G and B. Their dot product with linear RGB is relative luminance;
@@ -48,4 +50,36 @@ fn hash22(p: vec2f) -> vec2f {
   var p3 = fract(p.xyx * vec3f(0.1031, 0.1030, 0.0973));
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// ---------- Integer hashes ----------
+
+// Hashes in u32 arithmetic, which the CPU reproduces exactly (effects/matter/particle-cells.ts
+// pcgHash, latticeHash), so a value worked out from them on the GPU matches its CPU reference.
+// The constants are PCG_DEFAULT_MULTIPLIER_32 and PCG_DEFAULT_INCREMENT_32 and the output
+// permutation pcg_output_rxs_m_xs_32_32 of the PCG library by Melissa O'Neill,
+// https://github.com/imneme/pcg-c (Copyright 2014-2019 Melissa O'Neill and the PCG Project
+// contributors; Apache License 2.0 or MIT License).
+const PCG_MULTIPLIER: u32 = 747796405u;
+const PCG_INCREMENT: u32 = 2891336453u;
+const PCG_OUTPUT_MULTIPLIER: u32 = 277803737u;
+// The largest u32, which pcgUnit divides by.
+const U32_MAX: f32 = 4294967295.0;
+
+// One round of the PCG generator's step and output permutation, applied to `n`.
+fn pcgHash(n: u32) -> u32 {
+  let state = n * PCG_MULTIPLIER + PCG_INCREMENT;
+  let word = ((state >> ((state >> 28u) + 4u)) ^ state) * PCG_OUTPUT_MULTIPLIER;
+  return (word >> 22u) ^ word;
+}
+
+// pcgHash of `n` scaled to 0..1.
+fn pcgUnit(n: u32) -> f32 {
+  return f32(pcgHash(n)) / U32_MAX;
+}
+
+// The hash of a whole lattice corner, its coordinates taken as u32 bit patterns.
+fn latticeHash(corner: vec2i) -> u32 {
+  let key = bitcast<vec2u>(corner);
+  return pcgHash(key.x + pcgHash(key.y));
 }

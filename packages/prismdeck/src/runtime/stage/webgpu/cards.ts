@@ -17,7 +17,10 @@
  * matter by the layer's depth (`shaders/card-layer.wgsl`). A live card's face carries a mask
  * there (`CardDraw.mask`) and is read through the effect's cell map (`shaders/card-mask.wgsl`),
  * which hides the cells that are not on that card at the move's progress. The effect builds
- * those pipelines (effectCardKeys) before it draws.
+ * those pipelines (effectCardKeys) before it draws, and makes their bind groups of the layer's
+ * depth and of its cell map as a move is prepared (prepareLayer), so the move's frames make
+ * none. Every face program reads its card target through bind group layouts of equal entries,
+ * which WebGPU treats as group-equivalent, so a face's texture group serves them all.
  */
 import type { CssSize } from '../backend.ts';
 import {
@@ -489,7 +492,9 @@ export class CardsPass {
     const { program } = key;
     this.#bind(pass, pipeline, this.#layerFrameGroupOf(program, effect.depth), block);
     if (draw.kind === 'face') {
-      pass.setBindGroup(1, this.#textureGroupOf(program, 1, draw.face));
+      // The face program's group: group-equivalent with this program's, and made already for
+      // a card drawn outside a layer.
+      pass.setBindGroup(1, this.#textureGroupOf(CARD_FACE_PROGRAM, 1, draw.face));
       if (draw.mask !== undefined) {
         pass.setBindGroup(
           CELL_MAP_GROUP,
@@ -498,6 +503,22 @@ export class CardsPass {
       }
     }
     pass.draw(QUAD_VERTICES);
+  }
+
+  /**
+   * Makes the bind groups the cards drawn among the layer of `effect` read, so the frames of a
+   * move make none: the frame group of each kind with the layer's depth, and the group of the
+   * cell map.
+   */
+  prepareLayer(effect: CardEffect): void {
+    for (const program of [
+      CARD_MASKED_FACE_PROGRAM,
+      CARD_SPLIT_FACE_PROGRAM,
+      CARD_SPLIT_BACK_PROGRAM,
+    ]) {
+      this.#layerFrameGroupOf(program, effect.depth);
+    }
+    this.#textureGroupOf(CARD_MASKED_FACE_PROGRAM, CELL_MAP_GROUP, effect.cells, CELL_MAP_LABEL);
   }
 
   /** Pushes `block` and binds `pipeline` and `group` at the block's dynamic offset. */

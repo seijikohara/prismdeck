@@ -1,7 +1,9 @@
 /**
  * The render pipelines of one device, built asynchronously (`createRenderPipelineAsync`) and
- * looked up by shader program × blend × target format × depth. A pass draws only with a
- * pipeline that is built already, and a draw whose pipeline is not built draws nothing: the
+ * looked up by shader program × blend × target format × depth, and the compute pipelines of
+ * the page moves' effects (`createComputePipelineAsync`), looked up by program × entry point.
+ * A pass draws only with a pipeline that is built already, and a draw whose pipeline is not
+ * built draws nothing: the
  * backend builds the still frame's pipelines before the first slide shows (`ready`), so no
  * frame waits for a compile. A restored device builds its pipelines anew in a cache of its own.
  */
@@ -23,6 +25,17 @@ export interface StageProgram {
   readonly groups: () => readonly (readonly GPUBindGroupLayoutEntry[])[];
 }
 
+/**
+ * A WGSL compute program of the stage: its entry points share its bind groups (one pipeline
+ * layout), each built into a pipeline of its own. One object per program, as StageProgram.
+ */
+export interface ComputeProgram {
+  readonly label: string;
+  readonly code: string;
+  /** The entries of each bind group, in group order, read when first needed (StageProgram). */
+  readonly groups: () => readonly (readonly GPUBindGroupLayoutEntry[])[];
+}
+
 /** How a draw combines its premultiplied color with its target; 'replace' writes it as it is. */
 export type PipelineBlend = 'replace' | 'over' | 'multiply' | 'additive';
 
@@ -31,8 +44,14 @@ export interface PipelineKey {
   readonly blend: PipelineBlend;
   /** The format of the pass's color target. */
   readonly format: GPUTextureFormat;
-  /** The pass's depth format, or null without depth. With depth, draws test 'less' and write. */
+  /**
+   * The pass's depth format, or null without depth. With depth, draws test 'less' and write
+   * their depth, unless `depthWrite` is false: light that adds up hides nothing behind it.
+   */
   readonly depth: GPUTextureFormat | null;
+  readonly depthWrite?: boolean;
+  /** False for a draw that writes the depth alone: no channel of the color is written. */
+  readonly colorWrite?: boolean;
 }
 
 const BLEND_STATES: Readonly<Record<PipelineBlend, GPUBlendState | undefined>> = {
@@ -53,6 +72,11 @@ const BLEND_STATES: Readonly<Record<PipelineBlend, GPUBlendState | undefined>> =
 };
 
 const DEPTH_COMPARE: GPUCompareFunction = 'less';
+/** The GPUColorWrite flags of no channel. */
+const NO_COLOR_WRITE = 0;
+
+/** The shader and bind groups of a program, render or compute. */
+type ProgramSource = Pick<StageProgram, 'label' | 'code' | 'groups'>;
 
 /** What the cache made of a program once: its module, bind group layouts and pipeline layout. */
 interface ProgramObjects {
@@ -62,20 +86,43 @@ interface ProgramObjects {
 }
 
 /** A pipeline being built or built. */
-interface Entry {
-  readonly build: Promise<GPURenderPipeline>;
-  pipeline: GPURenderPipeline | null;
+interface Entry<Pipeline> {
+  readonly build: Promise<Pipeline>;
+  pipeline: Pipeline | null;
 }
 
 function variantKey(key: PipelineKey): string {
-  return `${key.blend}|${key.format}|${key.depth ?? 'none'}`;
+  const depthWrite = key.depth !== null && key.depthWrite === false ? '|no-depth-write' : '';
+  const colorWrite = key.colorWrite === false ? '|no-color-write' : '';
+  return `${key.blend}|${key.format}|${key.depth ?? 'none'}${depthWrite}${colorWrite}`;
+}
+
+/** Starts `build` into an entry of `variants` named `name`, forgotten again when it fails. */
+function entryOf<Pipeline>(
+  variants: Map<string, Entry<Pipeline>>,
+  name: string,
+  build: Promise<Pipeline>,
+): Entry<Pipeline> {
+  const entry: Entry<Pipeline> = { build, pipeline: null };
+  variants.set(name, entry);
+  build.then(
+    (pipeline) => {
+      entry.pipeline = pipeline;
+    },
+    () => {
+      variants.delete(name);
+    },
+  );
+  return entry;
 }
 
 export class PipelineCache {
   readonly #device: GPUDevice;
-  readonly #programs = new Map<StageProgram, ProgramObjects>();
+  readonly #programs = new Map<ProgramSource, ProgramObjects>();
   /** Per program, the pipelines by variantKey. */
-  readonly #entries = new Map<StageProgram, Map<string, Entry>>();
+  readonly #entries = new Map<StageProgram, Map<string, Entry<GPURenderPipeline>>>();
+  /** Per compute program, the pipelines by entry point. */
+  readonly #computeEntries = new Map<ComputeProgram, Map<string, Entry<GPUComputePipeline>>>();
 
   constructor(device: GPUDevice) {
     this.#device = device;
@@ -105,7 +152,13 @@ export class PipelineCache {
       fragment: {
         module: objects.module,
         entryPoint: key.program.fragmentEntry,
-        targets: [{ format: key.format, ...(blend === undefined ? {} : { blend }) }],
+        targets: [
+          {
+            format: key.format,
+            ...(blend === undefined ? {} : { blend }),
+            ...(key.colorWrite === false ? { writeMask: NO_COLOR_WRITE } : {}),
+          },
+        ],
       },
       primitive: { topology: key.program.topology },
       ...(key.depth === null
@@ -113,23 +166,36 @@ export class PipelineCache {
         : {
             depthStencil: {
               format: key.depth,
-              depthWriteEnabled: true,
+              depthWriteEnabled: key.depthWrite !== false,
               depthCompare: DEPTH_COMPARE,
             },
           }),
     });
-    const entry: Entry = { build, pipeline: null };
-    variants.set(name, entry);
-    const forget = variants;
-    build.then(
-      (pipeline) => {
-        entry.pipeline = pipeline;
-      },
-      () => {
-        forget.delete(name);
-      },
-    );
-    return build;
+    return entryOf(variants, name, build).build;
+  }
+
+  /**
+   * Starts building entry point `entryPoint` of compute program `program`, once; resolves
+   * with it, or rejects with the error of a failed build, which the cache forgets so that it
+   * can be asked for again.
+   */
+  buildCompute(program: ComputeProgram, entryPoint: string): Promise<GPUComputePipeline> {
+    let variants = this.#computeEntries.get(program);
+    if (variants === undefined) {
+      variants = new Map();
+      this.#computeEntries.set(program, variants);
+    }
+    const existing = variants.get(entryPoint);
+    if (existing !== undefined) {
+      return existing.build;
+    }
+    const objects = this.#objectsOf(program);
+    const build = this.#device.createComputePipelineAsync({
+      label: `${program.label} (${entryPoint})`,
+      layout: objects.layout,
+      compute: { module: objects.module, entryPoint },
+    });
+    return entryOf(variants, entryPoint, build).build;
   }
 
   /** The pipeline of `key` once built; null while it builds, or when it was never asked for. */
@@ -137,8 +203,13 @@ export class PipelineCache {
     return this.#entries.get(key.program)?.get(variantKey(key))?.pipeline ?? null;
   }
 
+  /** Entry point `entryPoint` of `program` once built; null while it builds or never asked for. */
+  getCompute(program: ComputeProgram, entryPoint: string): GPUComputePipeline | null {
+    return this.#computeEntries.get(program)?.get(entryPoint)?.pipeline ?? null;
+  }
+
   /** The layout of bind group `group` of `program`, shared by all its pipelines. */
-  bindGroupLayout(program: StageProgram, group: number): GPUBindGroupLayout {
+  bindGroupLayout(program: StageProgram | ComputeProgram, group: number): GPUBindGroupLayout {
     const layout = this.#objectsOf(program).groups[group];
     if (layout === undefined) {
       throw new RangeError(`${program.label} has no bind group ${group}`);
@@ -146,7 +217,7 @@ export class PipelineCache {
     return layout;
   }
 
-  #objectsOf(program: StageProgram): ProgramObjects {
+  #objectsOf(program: ProgramSource): ProgramObjects {
     const known = this.#programs.get(program);
     if (known !== undefined) {
       return known;

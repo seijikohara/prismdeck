@@ -18,7 +18,14 @@
  * of view moves the camera from one card to the other (`space/flight-controller.ts`): within a
  * slide `step-descend`, a change of variant `card-flip`, into an `end` slide `grand-tour`,
  * otherwise a page move picked from the slide's `effect` (`moveForStep`, `pickPage`).
- * `particles` flies the camera on the `swoop` arc. The six screen-space transitions
+ * `particles` flies the camera on the `swoop` arc and draws the particles effect
+ * (`effects/matter/`): as the move starts, both live cards are composed and the effect is
+ * prepared on them (`StageBackend.effects`); each frame records the effect's simulation and
+ * layer (`FrameRecorder.effect`) and draws the cards among the layer by depth
+ * (`PassRecorder.effect`), the live cards hiding the cells that are in flight. A particles
+ * move whose effect cannot draw yet flies the plain `swoop` arc, and one whose card targets
+ * change size (a new device pixel ratio) ends at once on its destination. The six screen-space
+ * transitions
  * (`effects/transitions/transition.ts`) hold the camera on the card it leaves: each frame
  * draws the view left and the view moved to, each over the live background, into two targets
  * of `transitionFrameSize`, and the backend's transition pass mixes them onto the canvas; the
@@ -64,11 +71,13 @@ import {
   isScreenTransitionId,
   transitionUniforms,
 } from '../effects/transitions/transition.ts';
+import { toneWeight } from '../effects/matter/schedule.ts';
 import { report } from '../report.ts';
 import { type AccentUniforms, accentUniforms, mixAccentUniforms } from './accent-uniforms.ts';
 import type {
   Box,
   CssSize,
+  EffectState,
   FrameRecorder,
   PassRecorder,
   Rgba,
@@ -321,6 +330,8 @@ interface RunningMove {
   readonly camera: MoveId;
   /** The transition the move draws in screen space; null for a move that flies the camera. */
   readonly screen: ScreenMove | null;
+  /** Whether the move draws the particles effect, prepared as it started. */
+  readonly effect: boolean;
   /** The card left; null for a move out of the overview. */
   readonly from: MoveEnd | null;
   /** The card flown to; null for a move into the overview. */
@@ -493,6 +504,8 @@ export class CanvasRenderer implements Renderer {
   /** What the canvas pass of the frame being recorded draws: its background, cards, glyph level. */
   #frameBackground: Target | null = null;
   #frameCards: readonly CardDraw[] | null = null;
+  /** The tone weight of the effect layer the canvas pass draws its cards among; null without. */
+  #frameTone: number | null = null;
   #frameGlyphLevel = FULL_GLYPH_LEVEL;
   #frameAccent: AccentUniforms | null = null;
   /** The end of a screen-space move whose view the pass being recorded draws. */
@@ -1215,12 +1228,15 @@ export class CanvasRenderer implements Renderer {
     });
     const fromPose = from?.pose ?? space.overview;
     const toPose = to?.pose ?? space.overview;
+    const seed = pick?.seed ?? 0;
     let failure: { readonly error: unknown } | null = null;
     let screen: ScreenMove | null = null;
+    let effect = false;
     try {
       screen = this.#readyScreenMove(backend, id, from, to);
       if (screen === null) {
-        this.#cardTargets.get(backend, this.#liveCardFrame().target);
+        const targets = this.#cardTargets.get(backend, this.#liveCardFrame().target);
+        effect = this.#readyEffect(backend, id, from, to, targets, seed, space.overview);
       }
     } catch (error) {
       failure = { error };
@@ -1229,15 +1245,19 @@ export class CanvasRenderer implements Renderer {
       id,
       camera: screen === null ? cameraMoveOf(id) : id,
       screen,
+      effect,
       from,
       to,
       fromPose,
       toPose,
-      seed: pick?.seed ?? 0,
+      seed,
       overview: space.overview,
       durationMs: moveDurationMs(id),
       accents: this.#accentsTo(to),
-      fromComposed: null,
+      // The effect's preparation composed the card left already.
+      fromComposed: effect
+        ? this.#cardTargets.get(backend, this.#liveCardFrame().target).from
+        : null,
       resolve,
     };
     this.#sample = null;
@@ -1272,6 +1292,56 @@ export class CanvasRenderer implements Renderer {
   }
 
   /**
+   * Readies the particles effect of a move `id` from `from` to `to` before the move's first
+   * frame: composes both live cards into `targets` and prepares the effect on them, which
+   * submits on its own. Returns whether the move draws the effect: false for another move, a
+   * move to or from the overview, and while the backend cannot draw the effect yet, so the
+   * move flies the plain swoop arc. A preparation that throws is released and rethrown.
+   */
+  #readyEffect(
+    backend: StageBackend,
+    id: MoveId,
+    from: MoveEnd | null,
+    to: MoveEnd | null,
+    targets: CardTargetPair,
+    seed: number,
+    overview: Pose,
+  ): boolean {
+    if (id !== 'particles' || from === null || to === null || !backend.effects.ready(id)) {
+      return false;
+    }
+    const card = this.#liveCardFrame();
+    const level = this.#glyphLevel(this.#clock());
+    const toLevel = to.slide === this.#current ? level : ignitionLevel(0, moveDurationMs(id));
+    backend.frame((frame) => {
+      this.#composeCard(frame, targets.from, card, from, level);
+      this.#composeCard(frame, targets.to, card, to, toLevel);
+    });
+    const fromPose = from.pose;
+    const toPose = to.pose;
+    const camera = cameraMoveOf(id);
+    const state: EffectState = {
+      id,
+      from: targets.from,
+      to: targets.to,
+      fromPose,
+      toPose,
+      // The camera the flight controller flies for the move, as a function of the progress.
+      camera: (t) => cameraAt(camera, fromPose, toPose, t, seed, overview),
+      frame: card,
+      stage: this.#css,
+      seed,
+    };
+    try {
+      backend.effects.prepare(state);
+    } catch (error) {
+      backend.effects.release();
+      throw error;
+    }
+    return true;
+  }
+
+  /**
    * The background's colors from those on screen now to those of `to`, when `to` is another
    * slide than the current one; null otherwise.
    */
@@ -1297,6 +1367,9 @@ export class CanvasRenderer implements Renderer {
     this.#canvas?.removeAttribute(TRANSITION_ATTRIBUTE);
     if (move === null) {
       return;
+    }
+    if (move.effect) {
+      this.#backend?.effects.release();
     }
     if (this.#disposed) {
       if (move.to !== null && move.to.slide !== this.#current) {
@@ -1482,6 +1555,10 @@ export class CanvasRenderer implements Renderer {
     this.#backing = size;
     if (canvas === null || (canvas.width === size.width && canvas.height === size.height)) {
       return false;
+    }
+    if (this.#move?.effect === true) {
+      // The effect reads the card targets it was prepared on, which the new size replaces.
+      this.#flights.finish();
     }
     canvas.width = size.width;
     canvas.height = size.height;
@@ -1765,6 +1842,10 @@ export class CanvasRenderer implements Renderer {
       this.#composeCard(frame, targets.to, card, to, toLevel);
     }
     const { energy, t } = sample;
+    const effect = move.effect && from !== null && to !== null;
+    if (effect) {
+      frame.effect(t);
+    }
     const travel = smootherstep(t);
     const camera = deckCamera(this.#cameraPose(move, sample), css, this.#cameraStorage);
     const faces = { from: targets.from.texture, to: targets.to.texture };
@@ -1787,6 +1868,7 @@ export class CanvasRenderer implements Renderer {
               faces,
               { travel, energy },
               { from: from.slide.gradient, to: to.slide.gradient },
+              effect,
             );
     } else if (from !== null) {
       cards = overviewLiveCard(camera, from.pose, card, faces.from, energy, from.slide.gradient);
@@ -1807,7 +1889,9 @@ export class CanvasRenderer implements Renderer {
       move.accents === null
         ? this.#background.accentAt(this.#frameNow)
         : mixAccentUniforms(move.accents.from, move.accents.to, travel);
+    this.#frameTone = effect ? toneWeight(t) : null;
     this.#recordCanvas(frame, backend, accent, drawsOf(cards));
+    this.#frameTone = null;
   }
 
   /**
@@ -1984,6 +2068,11 @@ export class CanvasRenderer implements Renderer {
       pass.composite(background, this.#stageBox, FULL_UV, this.#css);
     }
     const cards = this.#frameCards;
+    const tone = this.#frameTone;
+    if (cards !== null && tone !== null) {
+      pass.effect(tone, cards, this.#css);
+      return;
+    }
     if (cards !== null) {
       pass.cards(cards, this.#css);
       return;

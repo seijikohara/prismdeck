@@ -5,13 +5,20 @@
  * restored. prismdeck draws with WebGPU only (`webgpu/backend.ts`); the interface keeps the
  * stage's logic free of pipelines and command encoders.
  *
+ * The page move `particles` draws an effect (`effects/matter/`): prepared once as a move
+ * starts (`effects`), simulated and drawn into an effect layer by each frame of the move
+ * (`FrameRecorder.effect`), and composited among the move's cards by depth
+ * (`PassRecorder.effect`), the live cards hiding the cells that are not on them.
+ *
  * Textures and targets hold their top in row 0. Colors are premultiplied by alpha.
  */
+import type { MatterEffectId } from '../effects/matter/effect.ts';
 import type { ScreenTransitionId } from '../effects/transitions/transition.ts';
 import type { AccentUniforms } from './accent-uniforms.ts';
 import type { PointerPosition } from './background-motion.ts';
 import type { GlyphFrame, SlabFrame } from './hero-effects.ts';
 import type { CardDraw, CardFrame } from './space/card-pass.ts';
+import type { Pose } from './space/math.ts';
 import type { TexelSize, TextureExtent } from './texels.ts';
 
 /** A rectangle in CSS px. */
@@ -80,6 +87,49 @@ export interface ElementTextureStore {
   reset(): void;
 }
 
+/**
+ * A page move's effect as it is prepared: everything its frames depend on, each frame a
+ * function of the move's progress alone, so `?freeze=` and `?seed=` reproduce a frame.
+ */
+export interface EffectState {
+  readonly id: MatterEffectId;
+  /** The card target of the card left and of the card flown to, both composed. */
+  readonly from: Target;
+  readonly to: Target;
+  /** Where the two cards stand in the deck. */
+  readonly fromPose: Pose;
+  readonly toPose: Pose;
+  /** The camera of the move at progress t: the pose each frame of the move draws from. */
+  readonly camera: (t: number) => Pose;
+  /** How the card targets hold their cards. */
+  readonly frame: CardFrame;
+  /** The stage's CSS size. */
+  readonly stage: CssSize;
+  /** The move's seed, in [0, 1). */
+  readonly seed: number;
+}
+
+/**
+ * The effects of a backend. One effect runs at a time: prepared as its move starts, drawn by
+ * the move's frames, released when the move ends.
+ */
+export interface EffectHost {
+  /**
+   * Whether effect `id` can draw: every pipeline its frames use is built. False until the
+   * effects build, after the still frame's pipelines, and while the device is lost; the move
+   * then flies its camera alone.
+   */
+  ready(id: MatterEffectId): boolean;
+  /**
+   * Before the move's first frame, both card targets composed: makes what the move needs (the
+   * effect layer among it) and submits the effect's preparation on its own, so the frames
+   * make no GPU object. Only outside a frame; throws while the effect is not ready.
+   */
+  prepare(state: EffectState): void;
+  /** After the move ends: no frame records the effect any more. */
+  release(): void;
+}
+
 export interface StageBackend {
   /** Resolves once the pipelines of the still frame are built; rejects when a build fails. */
   readonly ready: Promise<void>;
@@ -110,6 +160,8 @@ export interface StageBackend {
    * Only outside a pass; throws while the device is lost and for a target it did not make.
    */
   prepareTransition(from: Target, to: Target): void;
+  /** The page moves' effects. */
+  readonly effects: EffectHost;
   /**
    * Adds `callback`, called once each time the device is lost, unless `dispose()` destroyed it.
    * The targets and element textures go with the device.
@@ -150,6 +202,12 @@ export interface FrameRecorder {
    * outside a pass. Draws nothing without a bleed, or while its pipeline is not built.
    */
   fadeBleed(target: Target, frame: CardFrame): void;
+  /**
+   * Simulates the prepared effect up to progress `t` and draws it into its layer, for
+   * `PassRecorder.effect` of this frame; only outside a pass. Throws when no effect is
+   * prepared (`StageBackend.effects`).
+   */
+  effect(t: number): void;
 }
 
 export interface CompositeOptions {
@@ -161,9 +219,6 @@ export interface CompositeOptions {
    */
   readonly transform?: Float32Array;
 }
-
-/** A draw the backend does not offer yet: calling it throws `Error('not available')`. */
-export type UnavailableDraw = (...args: readonly unknown[]) => never;
 
 export interface PassRecorder {
   /**
@@ -201,8 +256,8 @@ export interface PassRecorder {
    * Draws the cards of the spatial deck in the order given, each blended over what the
    * target holds: the caller sorts them back to front (`byDepth`) and expands each card into
    * its draws (`cardDraws`). The pass's target is `css` CSS px. No face carries a `mask`: a
-   * masked face belongs to an effect layer. Draws nothing of a kind whose pipeline is not
-   * built yet.
+   * masked face belongs to an effect layer (`effect`). Draws nothing of a kind whose pipeline
+   * is not built yet.
    */
   cards(draws: readonly CardDraw[], css: CssSize): void;
   /**
@@ -212,5 +267,13 @@ export interface PassRecorder {
    * while the pipeline is not built yet or no views are prepared.
    */
   transition(id: ScreenTransitionId, uniforms: Float32Array): void;
-  readonly effect: UnavailableDraw;
+  /**
+   * Draws `draws` as `cards` does, among the effect layer the frame recorded
+   * (`FrameRecorder.effect`) by depth, pixel by pixel: each card's fragments behind the layer's
+   * matter, the layer, compressed toward its cap by `tone` (`schedule.ts` toneWeight), then
+   * the cards' other fragments. A face with a `mask` hides the cells that are not on its card.
+   * Only into the canvas: a pass into a target throws, and so does a frame that recorded no
+   * effect. Draws nothing of a kind whose pipeline is not built yet.
+   */
+  effect(tone: number, draws: readonly CardDraw[], css: CssSize): void;
 }

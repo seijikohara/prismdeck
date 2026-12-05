@@ -13,9 +13,11 @@ import { makeDeck } from '../deck/decks.ts';
 import { VARIANTS, type DeckData, type Variant } from '../../../src/deck-data.ts';
 import { type DevParams, parseDevParams } from '../../../src/runtime/deck/params.ts';
 import { DRAWABLE } from '../../../src/runtime/detect.ts';
+import { toneWeight } from '../../../src/runtime/effects/matter/schedule.ts';
 import type { ScreenTransitionId } from '../../../src/runtime/effects/transitions/transition.ts';
 import { stepElements } from '../../../src/runtime/dom/slide-dom.ts';
 import type {
+  EffectState,
   ElementTextureStore,
   FrameRecorder,
   PassRecorder,
@@ -173,7 +175,7 @@ function installFonts(loading: boolean): FakeFonts {
 // ---------- Stage backend ----------
 
 interface RecordedDraw {
-  readonly kind: 'composite' | 'background' | 'slab' | 'glyph' | 'cards' | 'transition';
+  readonly kind: 'composite' | 'background' | 'slab' | 'glyph' | 'cards' | 'transition' | 'effect';
   readonly source?: unknown;
   /** The faces of the cards drawn and their transforms, copied as the draw was recorded. */
   readonly cards?: readonly CardFace[];
@@ -191,6 +193,8 @@ interface RecordedPass {
 
 interface RecordedFrame {
   readonly passes: RecordedPass[];
+  /** The progress of each effect the frame recorded (FrameRecorder.effect). */
+  readonly effects: number[];
 }
 
 interface Upload {
@@ -198,12 +202,10 @@ interface Upload {
   readonly insidePaint: boolean;
 }
 
-function unavailable(): never {
-  throw new Error('not available');
-}
-
 /** Whether the fake backend has built the screen-space transitions' pipelines. */
 let transitionsReady = false;
+/** Whether the fake backend has built the particles effect's pipelines. */
+let effectsReady = false;
 
 /** A pass recorder that notes each draw of `pass`. */
 function passRecorder(pass: RecordedPass): PassRecorder {
@@ -232,7 +234,9 @@ function passRecorder(pass: RecordedPass): PassRecorder {
     transition(id, uniforms) {
       pass.draws.push({ kind: 'transition', source: { id, progress: uniforms[0] } });
     },
-    effect: unavailable,
+    effect(tone, draws) {
+      pass.draws.push({ kind: 'effect', source: { tone, draws } });
+    },
   };
 }
 
@@ -246,6 +250,9 @@ function frameRecorder(frame: RecordedFrame): FrameRecorder {
     },
     generateMips: noop,
     fadeBleed: noop,
+    effect(t) {
+      frame.effects.push(t);
+    },
   };
 }
 
@@ -304,8 +311,13 @@ function fakeBackend() {
     deleteTarget: vi.fn<(target: Target) => void>(),
     transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
     prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
+    effects: {
+      ready: vi.fn<(id: 'particles') => boolean>(() => effectsReady),
+      prepare: vi.fn<(state: EffectState) => void>(),
+      release: vi.fn<() => void>(),
+    },
     frame(record: (frame: FrameRecorder) => void) {
-      const frame: RecordedFrame = { passes: [] };
+      const frame: RecordedFrame = { passes: [], effects: [] };
       frames.push(frame);
       record(frameRecorder(frame));
     },
@@ -438,6 +450,7 @@ beforeEach(() => {
   painted.clear();
   autoPaint = true;
   transitionsReady = false;
+  effectsReady = false;
   requestedChanges = [];
   installFonts(false);
   requestPaintSpy = vi.fn<(this: HTMLCanvasElement) => void>(requestPaint);
@@ -651,13 +664,78 @@ test('a screen-space move draws both views over the live background and mixes th
   expect(lastFrameView(backend)).toEqual(view(2));
 });
 
+/** Whether a frame drew its cards among an effect layer. */
+function drewEffect(frame: RecordedFrame): boolean {
+  return frame.passes.some((pass) => pass.draws.some((draw) => draw.kind === 'effect'));
+}
+
+test('a particles move prepares its effect before its first frame and draws the cards among its layer', async () => {
+  effectsReady = true;
+  const { renderer, canvas, backend } = await mounted({
+    params: { transition: 'particles', freeze: 0.5 },
+  });
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewEffect).length).toBeGreaterThan(2);
+  });
+  const { createTarget, effects } = backend.backend;
+  expect(effects.prepare).toHaveBeenCalledTimes(1);
+  const [state] = effects.prepare.mock.calls[0] ?? [];
+  expect(state?.id).toBe('particles');
+  // The camera is the move's: its own pose at both ends.
+  expect(state?.camera(0)).toBe(state?.fromPose);
+  expect(state?.camera(1)).toBe(state?.toPose);
+  const prepared = backend.frames.findIndex(drewEffect);
+  // The frame before the move's first composed both cards for the preparation.
+  expect(backend.frames[prepared - 1]?.passes.map(({ target }) => target)).toEqual([
+    state?.from,
+    state?.to,
+  ]);
+  const targetsMade = createTarget.mock.calls.length;
+  const moveFrames = backend.frames.filter(drewEffect).length;
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewEffect).length).toBeGreaterThan(moveFrames + 2);
+  });
+  expect(createTarget.mock.calls.length).toBe(targetsMade);
+  expect(effects.prepare).toHaveBeenCalledTimes(1);
+
+  const frame = backend.frames.findLast(drewEffect);
+  expect(frame?.effects).toEqual([0.5]);
+  const onCanvas = frame?.passes.find(({ target }) => target === 'canvas');
+  const drawn = onCanvas?.draws.find(({ kind }) => kind === 'effect')?.source;
+  expect(Reflect.get(Object(drawn), 'tone')).toBe(toneWeight(0.5));
+  const draws: unknown = Reflect.get(Object(drawn), 'draws');
+  const masks = Array.isArray(draws) ? draws.map((draw) => Reflect.get(Object(draw), 'mask')) : [];
+  expect(masks).toContain('from');
+  expect(masks).toContain('to');
+  expect(backend.frames.some(drewCards)).toBe(false);
+
+  setHidden(true);
+  await done;
+  expect(effects.release).toHaveBeenCalledTimes(1);
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(lastFrameView(backend)).toEqual(view(2));
+});
+
+test('a particles move whose effect is not ready flies the plain swoop camera', async () => {
+  const { renderer, backend } = await mounted({ params: { transition: 'particles' } });
+  const framesBefore = backend.frames.length;
+  await renderer.show(view(1), 'page');
+  const frames = backend.frames.slice(framesBefore);
+  expect(backend.backend.effects.prepare).not.toHaveBeenCalled();
+  expect(frames.some(drewEffect)).toBe(false);
+  expect(frames.some(drewCards)).toBe(true);
+  expect(frames.every((frame) => frame.effects.length === 0)).toBe(true);
+  expect(lastFrameView(backend)).toEqual(view(1));
+});
+
 test('a hidden document ends the running move at its destination', async () => {
   // `?freeze=` holds the move halfway until something ends it.
   const { renderer, canvas, backend } = await mounted({ params: { freeze: 0.5 } });
   const done = renderer.show(view(2), 'page');
   await vi.waitFor(() => {
     expect(canvas.getAttribute(TRANSITION_ATTRIBUTE)).not.toBeNull();
-    expect(drewCards(backend.frames.at(-1) ?? { passes: [] })).toBe(true);
+    expect(drewCards(backend.frames.at(-1) ?? { passes: [], effects: [] })).toBe(true);
   });
   setHidden(true);
   await done;

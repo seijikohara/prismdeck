@@ -46,9 +46,9 @@ export const FAKE_CANVAS_FORMAT: GPUTextureFormat = 'bgra8unorm';
 /** The size of the textures the fake canvas context hands out. */
 const FAKE_CANVAS_SIZE = { width: 1920, height: 1080 } as const;
 
-/** A render pipeline build the fake device started. */
-export interface FakeBuild {
-  readonly descriptor: GPURenderPipelineDescriptor;
+/** A pipeline build the fake device started, of a render or a compute pipeline. */
+export interface FakeBuild<Descriptor = GPURenderPipelineDescriptor> {
+  readonly descriptor: Descriptor;
   /** Settled by `finishBuilds`, or at once without `holdBuilds`. */
   settled: boolean;
   readonly resolve: () => void;
@@ -68,6 +68,8 @@ export interface FakeCalls {
   readonly log: string[];
   /** The render pipeline builds, in order. */
   readonly builds: FakeBuild[];
+  /** The compute pipeline builds, in order. */
+  readonly computeBuilds: FakeBuild<GPUComputePipelineDescriptor>[];
   /** The `writeBuffer` calls, in order. */
   readonly writes: FakeWrite[];
   /** The configurations the canvas context received, in order. */
@@ -122,6 +124,7 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
   const name = options.name ?? 'device';
   const log: string[] = [];
   const builds: FakeBuild[] = [];
+  const computeBuilds: FakeBuild<GPUComputePipelineDescriptor>[] = [];
   const writes: FakeWrite[] = [];
   const configurations: GPUCanvasConfiguration[] = [];
   const listeners: ((event: { error: { message: string } }) => void)[] = [];
@@ -165,9 +168,47 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
     label,
     setPipeline: (pipeline: unknown) => log.push(`  pipeline ${labelOf(pipeline)}`),
     setBindGroup: () => undefined,
-    draw: (vertices: number) => log.push(`  draw ${vertices}`),
+    draw: (vertices: number, instances = 1) =>
+      log.push(instances === 1 ? `  draw ${vertices}` : `  draw ${vertices}×${instances}`),
+    drawIndirect: (indirect: unknown, offset: number) =>
+      log.push(`  draw indirect ${labelOf(indirect)} at ${offset}`),
     end: () => log.push('end'),
   });
+  const computePass = (label: string) => ({
+    label,
+    setPipeline: (pipeline: unknown) => log.push(`  pipeline ${labelOf(pipeline)}`),
+    setBindGroup: () => undefined,
+    dispatchWorkgroups: (x: number, y = 1, z = 1) => log.push(`  dispatch ${x}×${y}×${z}`),
+    end: () => log.push('end'),
+  });
+  /**
+   * A build of `descriptor`, noted in `list`, that settles at once, or with `finishBuilds`
+   * under `holdBuilds`.
+   */
+  const startBuild = <Descriptor extends GPUObjectDescriptorBase>(
+    list: FakeBuild<Descriptor>[],
+    descriptor: Descriptor,
+  ): Promise<object> => {
+    log.push(`build ${descriptor.label ?? ''}`);
+    return new Promise((resolve, reject) => {
+      const build: FakeBuild<Descriptor> = {
+        descriptor,
+        settled: false,
+        resolve: () => {
+          build.settled = true;
+          resolve({ label: descriptor.label });
+        },
+        reject: (error) => {
+          build.settled = true;
+          reject(error);
+        },
+      };
+      list.push(build);
+      if (options.holdBuilds !== true) {
+        build.resolve();
+      }
+    });
+  };
   const device = {
     label: name,
     limits: { minUniformBufferOffsetAlignment: FAKE_UNIFORM_ALIGNMENT },
@@ -193,27 +234,10 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
     createPipelineLayout: (descriptor: GPUPipelineLayoutDescriptor) => ({ ...descriptor }),
     createShaderModule: (descriptor: GPUShaderModuleDescriptor) => ({ label: descriptor.label }),
     createQuerySet: (descriptor: GPUQuerySetDescriptor) => ({ ...descriptor }),
-    createRenderPipelineAsync(descriptor: GPURenderPipelineDescriptor): Promise<object> {
-      log.push(`build ${descriptor.label ?? ''}`);
-      return new Promise((resolve, reject) => {
-        const build: FakeBuild = {
-          descriptor,
-          settled: false,
-          resolve: () => {
-            build.settled = true;
-            resolve({ label: descriptor.label });
-          },
-          reject: (error) => {
-            build.settled = true;
-            reject(error);
-          },
-        };
-        builds.push(build);
-        if (options.holdBuilds !== true) {
-          build.resolve();
-        }
-      });
-    },
+    createRenderPipelineAsync: (descriptor: GPURenderPipelineDescriptor) =>
+      startBuild(builds, descriptor),
+    createComputePipelineAsync: (descriptor: GPUComputePipelineDescriptor) =>
+      startBuild(computeBuilds, descriptor),
     createCommandEncoder: (descriptor: GPUCommandEncoderDescriptor = {}) => ({
       label: descriptor.label,
       beginRenderPass(passDescriptor: GPURenderPassDescriptor) {
@@ -225,8 +249,16 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
         );
         return pass(label);
       },
+      beginComputePass(passDescriptor: GPUComputePassDescriptor = {}) {
+        const label = passDescriptor.label ?? '';
+        log.push(`compute ${label}`);
+        return computePass(label);
+      },
       resolveQuerySet: () => log.push('resolve timestamps'),
-      copyBufferToBuffer: () => log.push('copy timestamps'),
+      copyBufferToBuffer: (source: unknown) => {
+        const label = labelOf(source);
+        log.push(label.includes('timestamp') ? 'copy timestamps' : `copy ${label}`);
+      },
       finish: () => ({ label: descriptor.label }),
     }),
     pushErrorScope: (filter: GPUErrorFilter) => log.push(`push error scope ${filter}`),
@@ -267,10 +299,11 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
   const calls: FakeCalls = {
     log,
     builds,
+    computeBuilds,
     writes,
     configurations,
     finishBuilds(error?: unknown) {
-      for (const build of builds.filter(({ settled }) => !settled)) {
+      for (const build of [...builds, ...computeBuilds].filter(({ settled }) => !settled)) {
         if (error === undefined) {
           build.resolve();
         } else {

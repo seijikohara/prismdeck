@@ -256,10 +256,13 @@ test('throws from the draws of later passes, and from outside-only calls inside 
   backend.frame((frame) => {
     frame.pass('canvas', 'keep', (pass) => {
       try {
-        pass.effect();
+        pass.effect(0, [], CSS);
       } catch (error) {
         thrown.push(String(error));
       }
+      expect(() => {
+        frame.effect(0.5);
+      }).toThrow('effect()');
       expect(() => backend.createTarget({ width: 8, height: 8 })).toThrow('createTarget()');
       expect(() => {
         backend.prepareTransition(target, target);
@@ -275,7 +278,9 @@ test('throws from the draws of later passes, and from outside-only calls inside 
       }).toThrow('another pass');
     });
   });
-  expect(thrown).toEqual(['Error: not available']);
+  expect(thrown).toEqual([
+    'Error: PassRecorder.effect() needs FrameRecorder.effect() earlier in the frame',
+  ]);
 });
 
 test('builds the transitions after the still frame and draws one from the prepared views', async () => {
@@ -283,12 +288,21 @@ test('builds the transitions after the still frame and draws one from the prepar
   const { backend } = await backendOn(gpu);
   calls.finishBuilds();
   await backend.ready;
-  expect(calls.builds).toHaveLength(STILL_FRAME_PIPELINES + SCREEN_TRANSITION_IDS.length);
-  expect(
-    calls.builds.slice(STILL_FRAME_PIPELINES).map(({ descriptor }) => descriptor.label),
-  ).toEqual(
+  const later = calls.builds.slice(STILL_FRAME_PIPELINES).map(({ descriptor }) => descriptor.label);
+  // The transitions, then the effects' render pipelines, all after the still frame's.
+  expect(later.slice(0, SCREEN_TRANSITION_IDS.length)).toEqual(
     SCREEN_TRANSITION_IDS.map((id) => `transition ${id} (replace|${FAKE_CANVAS_FORMAT}|none)`),
   );
+  expect(later.slice(SCREEN_TRANSITION_IDS.length)).toEqual([
+    'particles draw (over|rgba16float|depth24plus|no-depth-write)',
+    'particles place (over|rgba16float|depth24plus|no-color-write)',
+    `effect layer composite (over|${FAKE_CANVAS_FORMAT}|none)`,
+    `card masked face (over|${FAKE_CANVAS_FORMAT}|none)`,
+    `card split face (over|${FAKE_CANVAS_FORMAT}|none)`,
+    `card split back (over|${FAKE_CANVAS_FORMAT}|none)`,
+  ]);
+  expect(calls.computeBuilds).toHaveLength(6);
+  expect(backend.effects.ready('particles')).toBe(false);
   expect(backend.transitionReady('neon-burn')).toBe(false);
   calls.finishBuilds();
   await vi.waitFor(() => {
@@ -344,7 +358,61 @@ test('compiles no transition shader before the still frame’s pipelines are bui
   await backend.ready;
   const transitions = compiled().filter(isTransition);
   expect(transitions).toEqual(SCREEN_TRANSITION_IDS.map((id) => `transition ${id}`));
-  expect(compiled().slice(-transitions.length)).toEqual(transitions);
+  // The transitions and the effects compile after every program of the still frame.
+  const later = compiled().slice(compiled().indexOf(transitions[0] ?? ''));
+  expect(later.filter(isTransition)).toEqual(transitions);
+  expect(later.filter((label) => label.startsWith('particles '))).toHaveLength(4);
+});
+
+test('prepares the particles effect, records its layer and draws the cards among it on the canvas', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  await vi.waitFor(() => {
+    expect(backend.effects.ready('particles')).toBe(true);
+  });
+  const card = cardFrame({ width: 64, height: 36 }, 1);
+  const from = backend.createTarget(card.target, { mipmaps: true });
+  const to = backend.createTarget(card.target, { mipmaps: true });
+  const pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 } as const;
+  const state = {
+    id: 'particles',
+    from,
+    to,
+    fromPose: pose,
+    toPose: pose,
+    camera: () => pose,
+    frame: card,
+    stage: { width: 64, height: 36 },
+    seed: 0.5,
+  } as const;
+  const stranger = { texture: texture(gpu, 'stranger'), ...card.target };
+  expect(() => {
+    backend.effects.prepare({ ...state, from: stranger });
+  }).toThrow('not made by this backend');
+  backend.effects.prepare(state);
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.effect(0.5);
+    frame.pass('canvas', { clear: BLACK }, (pass) => {
+      pass.effect(0.25, [], CSS);
+    });
+  });
+  const frame = drawLines(calls, start);
+  const layer = frame.findIndex((line) => line.startsWith('render prismdeck effect layer'));
+  const canvas = frame.findIndex((line) => line.startsWith('render prismdeck canvas'));
+  expect(frame).toContain('compute particles simulate');
+  expect(layer).toBeGreaterThan(frame.indexOf('compute particles simulate'));
+  expect(canvas).toBeGreaterThan(layer);
+  expect(frame.slice(canvas)).toContain(
+    `  pipeline effect layer composite (over|${FAKE_CANVAS_FORMAT}|none)`,
+  );
+  backend.effects.release();
+  expect(() => {
+    backend.frame((recorder) => {
+      recorder.effect(0.6);
+    });
+  }).toThrow('without being prepared');
 });
 
 test('no transition is ready while the device is lost', async () => {

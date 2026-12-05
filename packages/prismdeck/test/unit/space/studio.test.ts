@@ -74,6 +74,9 @@ function recordingBackend() {
     fadeBleed(target, frame) {
       calls.push(`fadeBleed ${target.texture.label} ${frame.bleedTexels}`);
     },
+    effect(t) {
+      calls.push(`effect ${t}`);
+    },
   };
   const backend: Pick<StageBackend, 'store' | 'createTarget' | 'deleteTarget' | 'frame'> = {
     store,
