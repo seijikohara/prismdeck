@@ -25,6 +25,7 @@ import { SlidesSyntaxError } from '../markdown/split.ts';
 import { prismdeck } from '../vite/index.ts';
 import { styleImports } from '../vite/modules.ts';
 import { loadDeckConfig, type LoadedConfig } from './load-config.ts';
+import { RestartController } from './restart.ts';
 
 /** The commands of the CLI. */
 export type CliCommand = 'dev' | 'build' | 'preview';
@@ -242,55 +243,54 @@ function listeningPort(server: ViteDevServer, fallback: number | undefined): num
 
 /**
  * Starts the dev server and starts it again with the new configuration when `deck.config.ts`
- * or a file it imports changes. A configuration that fails to load leaves the running server
- * in place and prints the error.
+ * or a file it imports changes. A burst of changes restarts the server once. A configuration
+ * that fails to load leaves the running server in place and prints the error.
  */
 async function runDev(options: CliOptions): Promise<void> {
   const { root } = deckPaths(options.entry);
   const configFile = normalizePath(join(await realpath(root), CONFIG_FILE));
-  let pending: Promise<void> = Promise.resolve();
+  /** The port of each server, read while it listens: a closed server has no address. */
+  const ports = new WeakMap<ViteDevServer, number>();
+  let controller: RestartController<ViteDevServer, LoadedConfig> | null = null;
 
-  const start = async (startOptions: CliOptions, loaded: LoadedConfig): Promise<void> => {
+  const start = async (startOptions: CliOptions, loaded: LoadedConfig): Promise<ViteDevServer> => {
     const server = await createServer(viteConfigFor('dev', startOptions, loaded));
     await server.listen();
     server.printUrls();
+    const port = listeningPort(server, startOptions.port);
+    if (port !== undefined) {
+      ports.set(server, port);
+    }
     const watched = new Set([configFile, ...loaded.dependencies]);
     server.watcher.add([...watched]);
     server.watcher.on('all', (_event, file) => {
-      if (!watched.has(normalizePath(file))) {
-        return;
+      if (watched.has(normalizePath(file))) {
+        controller?.request(server);
       }
-      pending = pending.then(() =>
-        restart(server, { ...startOptions, ...portOptionOf(server, startOptions) }),
-      );
     });
+    return server;
   };
 
-  const portOptionOf = (server: ViteDevServer, current: CliOptions): { port?: number } => {
-    const port = listeningPort(server, current.port);
-    return port === undefined ? {} : { port };
-  };
-
-  const restart = async (server: ViteDevServer, next: CliOptions): Promise<void> => {
-    const { logger } = server.config;
-    let loaded: LoadedConfig;
-    try {
-      loaded = await loadDeckConfig(root);
-    } catch (error) {
-      logger.error(errorReport(error), { timestamp: true });
-      return;
-    }
-    logger.info(`${CONFIG_FILE} changed, restarting the server`, { timestamp: true });
-    await server.close();
-    try {
-      await start(next, loaded);
-    } catch (error) {
-      logger.error(errorReport(error), { timestamp: true });
-      process.exitCode = 1;
-    }
-  };
-
-  await start(options, await loadDeckConfig(root));
+  const initial = await start(options, await loadDeckConfig(root));
+  controller = new RestartController(initial, {
+    load: () => loadDeckConfig(root),
+    close: async (server) => {
+      server.config.logger.info(`${CONFIG_FILE} changed, restarting the server`, {
+        timestamp: true,
+      });
+      await server.close();
+    },
+    start: async (loaded, previous) => {
+      const port = ports.get(previous) ?? options.port;
+      return start({ ...options, ...(port === undefined ? {} : { port }) }, loaded);
+    },
+    report: (error, phase, server) => {
+      server.config.logger.error(errorReport(error), { timestamp: true });
+      if (phase === 'start') {
+        process.exitCode = 1;
+      }
+    },
+  });
 }
 
 /** Runs `command` with `options`. */
