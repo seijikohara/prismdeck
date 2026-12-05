@@ -35,6 +35,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "@vitest/browser-playwright": "catalog:",
+    "happy-dom": "catalog:",
     "playwright": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

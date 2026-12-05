@@ -1,0 +1,49 @@
+/*
+ * Theme tokens of the slide DOM. The color tokens (--ink, --text, --text-2, --text-3) and
+ * the font tokens (--font-body, --font-display, --font-code) come from the deck's preset as
+ * one `:root` rule that the Vite plugin serves; these files only read them. Each slide root
+ * sets its accents (--acc-a, --acc-b) and, on spectrum slides, --spectrum.
+ */
+
+/*
+ * Frame unit: 1% of the width of the largest 16:9 box that fits the step. Registered as a
+ * length, so it resolves against the step container where it is declared (.step) and the
+ * children inherit the computed length.
+ */
+@property --u {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+:root {
+  /* Accents until a slide sets its own: the text tokens, so no preset color is repeated here. */
+  --acc-a: var(--text);
+  --acc-b: var(--text-2);
+  --spectrum: linear-gradient(90deg, var(--acc-a), var(--acc-b));
+
+  /* White of the neon tube core, and the white mixed into accent text for contrast. */
+  --neon-core: #ffffff;
+  --accent-lift: #ffffff;
+
+  /* Tints of added and removed lines in code diffs. */
+  --diff-add: #3dff6e;
+  --diff-remove: #ff2b4f;
+
+  /* Width of the gradient rule line on the left of list items and blockquotes. */
+  --rule-width: 2px;
+
+  /* Height of the 16:9 frame in percent of its width (9 / 16). */
+  --frame-height: 56.25;
+
+  /* Hover and press feedback; prefers-reduced-motion shortens it (base.css). */
+  --duration-fast: 160ms;
+
+  /*
+   * Accent share of a recap tile's tint at rest and on hover or keyboard focus. The tile
+   * text uses --text: at 35%, the tint of the brightest spectrum color (#c8ff00) has a
+   * relative luminance of about 0.085, and --text keeps about 7.1:1 against it.
+   */
+  --recap-tint: 24%;
+  --recap-tint-hover: 35%;
+}

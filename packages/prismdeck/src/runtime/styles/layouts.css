@@ -1,0 +1,850 @@
+/*
+ * Slide layouts of the neon theme: the keynote and monolith variants of the hero card, the
+ * body card, and the cover and end slides.
+ *
+ * Sizes are multiples of --u, 1% of the width of the 16:9 frame that fits the step, so
+ * every card keeps one composition from 1024×640 up. Below that, the steps stack in one
+ * column that scrolls (last block of this file).
+ *
+ * Body text uses --text or --text-2 only: the slide text sits on the animated background,
+ * and both keep 4.5:1 or more against its brightest pixel.
+ */
+
+/* ---------- Slide and steps ---------- */
+
+.page {
+  --grad: linear-gradient(120deg, var(--acc-a), var(--acc-b));
+  --grad-rule: linear-gradient(180deg, var(--acc-a), var(--acc-b));
+  /* Accent text, lifted toward white so it stays readable on the dark background. */
+  --grad-text: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--acc-a) 78%, var(--accent-lift)),
+    color-mix(in oklab, var(--acc-b) 78%, var(--accent-lift))
+  );
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  container: page / size;
+  isolation: isolate;
+  /* No background of its own: the animated background shows through. */
+}
+
+.page[data-kind='cover'],
+.page[data-kind='closing'] {
+  --grad: var(--spectrum);
+}
+
+.step {
+  --u: min(1cqw, calc(100cqh / var(--frame-height)));
+  /* Space left and right of the 16:9 frame on stages wider than 16:9. */
+  --frame-x: max(0px, (100cqw - var(--u) * 100) / 2);
+  --gx: calc(var(--frame-x) + var(--u) * 6);
+
+  position: absolute;
+  inset: 0;
+}
+
+/*
+ * Outside the stage canvas, only the step shown is laid out: the inert steps are hidden.
+ * The canvas mode keeps every step laid out and painted (see "Canvas mode" below).
+ */
+.page:not(.stage-canvas *) > .step[inert] {
+  display: none !important;
+}
+
+/*
+ * Decorations that bleed off the card edge (glyph, ring) sit in this full-step layer,
+ * which clips them. The card does not clip, so content that overflows stays visible.
+ */
+.decor {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+/* ---------- Shared type ---------- */
+
+/* The kicker above the content: the slide title in the slide gradient. */
+.page-name {
+  width: fit-content;
+  font-weight: 700;
+  font-size: calc(var(--u) * 1.6);
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  background: var(--grad-text);
+  background-clip: text;
+  color: transparent;
+}
+
+.page :is(h1, h2, h3, h4, h5, h6),
+.body-title,
+.recap-copy {
+  font-weight: 900;
+  font-feature-settings: 'palt';
+  word-break: auto-phrase;
+  text-wrap: balance;
+}
+
+.page p,
+.page li {
+  word-break: auto-phrase;
+  text-wrap: pretty;
+}
+
+.hero-text,
+.cover-title {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-text :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: calc(var(--u) * 1.1);
+  font-size: calc(var(--u) * 6.2);
+  line-height: 1.16;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.hero-text :is(h2, h3, h4, h5, h6) {
+  font-size: calc(var(--u) * 4.2);
+}
+
+.hero-text :is(p, ul, ol, blockquote, pre, table) {
+  max-width: calc(var(--u) * 54);
+  margin-top: calc(var(--u) * 2.4);
+  font-size: calc(var(--u) * 1.5);
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+/* ---------- Content: lists, quotes, code, tables, images ---------- */
+
+/* List items and blockquotes carry a gradient rule line on the left. */
+.hero-text li,
+.body-content li,
+.hero-text blockquote,
+.body-content blockquote {
+  padding-left: calc(var(--u) * 1.5);
+  border-left: var(--rule-width) solid transparent;
+  border-image: var(--grad-rule) 1;
+  text-align: left;
+}
+
+.hero-text :is(ul, ol),
+.body-content :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.4);
+  list-style: none;
+}
+
+.body-content {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.8);
+  min-width: 0;
+  font-size: calc(var(--u) * 1.4);
+  line-height: 1.62;
+  color: var(--text-2);
+}
+
+.body-content :is(h1, h2, h3, h4, h5, h6) {
+  font-size: calc(var(--u) * 2.2);
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.body-content :is(strong, b),
+.hero-text :is(strong, b) {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.body-content li > :is(ul, ol) {
+  margin-top: calc(var(--u) * 1);
+}
+
+.page a:not(.recap-tile) {
+  text-decoration: underline;
+  text-decoration-color: var(--acc-a);
+  text-underline-offset: 0.2em;
+}
+
+/* Inline code: a chip tinted with the slide accent. */
+.page :not(pre) > code {
+  padding: 0.04em 0.32em;
+  border-radius: 0.22em;
+  background: color-mix(in srgb, var(--acc-a) 16%, transparent);
+  font-size: 0.9em;
+  font-weight: 500;
+}
+
+/* Code blocks keep the colors Shiki writes inline at build time. */
+.page pre {
+  max-width: 100%;
+  padding: calc(var(--u) * 1.4) calc(var(--u) * 1.8);
+  border-radius: calc(var(--u) * 0.8);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc-a) 30%, transparent);
+  font-size: calc(var(--u) * 1.1);
+  line-height: 1.6;
+  text-align: left;
+  overflow-x: auto;
+}
+
+.page pre code {
+  display: block;
+  width: fit-content;
+  min-width: 100%;
+}
+
+/* Shiki transformers: highlighted lines, diff lines and focused lines. */
+.page pre .line.highlighted {
+  background: color-mix(in srgb, var(--acc-a) 18%, transparent);
+}
+
+.page pre .line.diff.add {
+  background: color-mix(in srgb, var(--diff-add) 14%, transparent);
+}
+
+.page pre .line.diff.remove {
+  background: color-mix(in srgb, var(--diff-remove) 14%, transparent);
+  opacity: 0.7;
+}
+
+.page pre.has-focused .line:not(.focused) {
+  opacity: 0.4;
+}
+
+.page pre .line {
+  display: inline-block;
+  min-width: 100%;
+}
+
+.page table {
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.page :is(th, td) {
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 1.2);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.page th {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.page img {
+  max-height: calc(var(--u) * 36);
+  border-radius: calc(var(--u) * 0.6);
+}
+
+/* ---------- Keynote: centered hero text, the slab tilted below ---------- */
+
+.page[data-layout='keynote'] .step-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(var(--u) * 8.6) var(--gx) 0;
+  text-align: center;
+}
+
+.page[data-layout='keynote'] .hero-text {
+  align-items: center;
+}
+
+.page[data-layout='keynote'] .hero-text :is(h1, h2, h3, h4, h5, h6) {
+  max-width: calc(var(--u) * 84);
+}
+
+.slab-stage {
+  /*
+   * Clips the slab where it leaves the card. The stage starts 8u above the slab and spans
+   * the full card width, so the glow above and beside the slab is not cut.
+   */
+  flex: 1 1 0;
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  margin: calc(var(--u) * -8) calc(var(--gx) * -1) 0;
+  padding: calc(var(--u) * 12.2) var(--gx) 0;
+  overflow: clip;
+}
+
+.slab-frame {
+  position: relative;
+  width: calc(var(--u) * 46);
+  height: calc(var(--u) * 34);
+  /* The rest pose of the slab: 26° about X, −3.5° about Z. */
+  transform: perspective(calc(var(--u) * 110)) rotateX(26deg) rotateZ(-3.5deg);
+  transform-origin: 50% 0;
+}
+
+.slab-glow {
+  position: absolute;
+  inset: calc(var(--u) * -0.4);
+  border-radius: calc(var(--u) * 3.2);
+  background: var(--grad);
+  filter: blur(calc(var(--u) * 3.4));
+  opacity: 0.72;
+}
+
+.slab {
+  position: relative;
+  height: 100%;
+  padding: calc(var(--u) * 3) calc(var(--u) * 3.8);
+  border: max(2px, calc(var(--u) * 0.12)) solid transparent;
+  border-radius: calc(var(--u) * 2.4);
+  background:
+    linear-gradient(
+        165deg,
+        color-mix(in srgb, var(--acc-a) 26%, var(--ink)) 0%,
+        var(--ink) 55%,
+        color-mix(in srgb, var(--acc-b) 12%, var(--ink)) 100%
+      )
+      padding-box,
+    var(--grad) border-box;
+  text-align: left;
+}
+
+.slab-text {
+  font-weight: 700;
+  font-size: calc(var(--u) * 1.62);
+  line-height: 1.72;
+  color: var(--text);
+}
+
+.slab[data-size='short'] .slab-text {
+  font-size: calc(var(--u) * 2.5);
+  line-height: 1.5;
+}
+
+.slab[data-size='medium'] .slab-text {
+  font-size: calc(var(--u) * 1.95);
+  line-height: 1.66;
+}
+
+/* ---------- Monolith: hero text top-left, the glyph bottom-right ---------- */
+
+.page[data-layout='monolith'] .step-hero {
+  padding: calc(var(--u) * 9.4) var(--gx) 0;
+}
+
+.page[data-layout='monolith'] .hero-text {
+  align-items: flex-start;
+  max-width: calc(var(--u) * 44);
+}
+
+.page[data-layout='monolith'] .hero-text :is(h1, h2, h3, h4, h5, h6) {
+  font-size: calc(var(--u) * 5.4);
+  line-height: 1.24;
+}
+
+.page[data-layout='monolith'] .hero-text :is(p, ul, ol, blockquote, pre, table) {
+  max-width: calc(var(--u) * 38);
+  margin-top: calc(var(--u) * 3);
+}
+
+.glyph,
+.glyph-echo {
+  /*
+   * The glyph starts right of the 44u text column and bleeds off the right and bottom
+   * edges of the card by a little, so most of the character shows and its shape reads.
+   */
+  --glyph-size: calc(var(--u) * 44);
+  --glyph-bleed-right: calc(var(--u) * 2);
+  --glyph-bleed-bottom: calc(var(--u) * 6);
+
+  position: absolute;
+  right: calc(var(--frame-x) - var(--glyph-bleed-right));
+  bottom: calc(var(--glyph-bleed-bottom) * -1);
+  font-family: var(--font-display);
+  font-size: var(--glyph-size);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* The static display draws the neon tube with CSS: an accent outline in a two-color glow. */
+.glyph {
+  color: transparent;
+  -webkit-text-stroke: max(2px, calc(var(--u) * 0.2)) var(--acc-a);
+  filter: drop-shadow(0 0 calc(var(--u) * 0.4) var(--acc-a))
+    drop-shadow(0 0 calc(var(--u) * 1.6) var(--acc-b));
+}
+
+/* The body cards keep the glyph as a quiet backdrop behind the content. */
+.glyph-echo {
+  color: transparent;
+  -webkit-text-stroke: max(1px, calc(var(--u) * 0.12)) var(--acc-a);
+  opacity: 0.1;
+}
+
+/* ---------- Body cards: heading column left, content right ---------- */
+
+.step-body {
+  display: grid;
+  align-content: center;
+  padding: calc(var(--u) * 8) var(--gx) calc(var(--u) * 7.4);
+}
+
+.body-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: calc(var(--u) * 30) minmax(0, 1fr);
+  column-gap: calc(var(--u) * 5);
+  align-items: start;
+}
+
+.body-heading .page-name {
+  font-size: calc(var(--u) * 1.35);
+}
+
+.body-title {
+  margin-top: calc(var(--u) * 0.9);
+  font-size: calc(var(--u) * 3.4);
+  line-height: 1.28;
+  color: var(--text);
+}
+
+/* ---------- Cover: the wordmark in the spectrum ---------- */
+
+.page[data-kind='cover'] .step-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: calc(var(--u) * 8) var(--gx) calc(var(--u) * 9);
+}
+
+.wordmark {
+  position: relative;
+  width: fit-content;
+  font-family: var(--font-display);
+  font-size: calc(var(--u) * 10.4);
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  word-break: auto-phrase;
+  text-wrap: balance;
+  background: var(--spectrum);
+  background-clip: text;
+  color: transparent;
+}
+
+/* Glow: the same gradient text, blurred, behind the wordmark; hidden from assistive technology. */
+.wordmark::before {
+  content: attr(data-text) / '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: inherit;
+  background-clip: text;
+  color: transparent;
+  filter: blur(calc(var(--u) * 1.8));
+  opacity: 0.85;
+}
+
+.cover-title :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: calc(var(--u) * 2.4);
+  font-size: calc(var(--u) * 4.6);
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.cover-title :is(p, ul, ol, blockquote) {
+  margin-top: calc(var(--u) * 2.2);
+  font-size: calc(var(--u) * 1.6);
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+
+.page[data-kind='cover'][data-layout='keynote'] .step-hero,
+.page[data-kind='cover'][data-layout='keynote'] .cover-title {
+  align-items: center;
+  text-align: center;
+}
+
+.page[data-kind='cover'][data-layout='monolith'] .step-hero {
+  justify-content: flex-end;
+  padding: calc(var(--u) * 9.4) var(--gx) calc(var(--u) * 10);
+}
+
+.page[data-kind='cover'][data-layout='monolith'] .cover-title {
+  align-items: flex-start;
+}
+
+.page[data-kind='cover'][data-layout='monolith'] .wordmark {
+  font-size: calc(var(--u) * 11.8);
+}
+
+/* ---------- End slide: the neon ring ---------- */
+
+.page[data-kind='closing'] .step-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: calc(var(--u) * 8) var(--gx) calc(var(--u) * 14);
+}
+
+.page[data-kind='closing'] .hero-text > :first-child {
+  margin-top: 0;
+}
+
+.page[data-kind='closing'][data-layout='keynote'] .step-hero,
+.page[data-kind='closing'][data-layout='keynote'] .hero-text {
+  align-items: center;
+  text-align: center;
+}
+
+.page[data-kind='closing'][data-layout='monolith'] .hero-text {
+  align-items: flex-start;
+}
+
+/*
+ * The ring: the spectrum as a neon loop, the last accent leading back to the first. The
+ * keynote variant shows its top as an arc rising from the bottom edge; the monolith variant
+ * sets it at the lower right, like the glyph.
+ */
+.ring {
+  /* The arc rises 14u above the bottom edge. */
+  --ring-size: calc(var(--u) * 74);
+  --ring-tube: max(3px, calc(var(--u) * 0.22));
+
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--u) * -60);
+  width: var(--ring-size);
+  height: var(--ring-size);
+  translate: -50% 0;
+}
+
+.ring-glow,
+.ring-tube,
+.ring-glow::before {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+/* A ring of the spectrum: the border box minus the padding box. */
+.ring-tube,
+.ring-glow::before {
+  border: var(--ring-tube) solid transparent;
+  background: var(--spectrum) border-box;
+  mask:
+    linear-gradient(#000 0 0) padding-box exclude,
+    linear-gradient(#000 0 0) border-box;
+}
+
+/* The blur sits on the parent, so the mask of the ring inside does not clip it. */
+.ring-glow {
+  filter: blur(calc(var(--u) * 1.6));
+  opacity: 0.9;
+}
+
+.ring-glow::before {
+  content: '';
+  border-width: calc(var(--u) * 1.4);
+}
+
+.page[data-layout='monolith'] .ring {
+  --ring-size: calc(var(--u) * 58);
+
+  left: auto;
+  right: calc(var(--frame-x) - var(--u) * 12);
+  bottom: calc(var(--u) * -14);
+  translate: none;
+}
+
+/* ---------- Recap tiles ---------- */
+
+.recap {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--u) * 1.2);
+  list-style: none;
+}
+
+/* The recap items are tiles, not list items with a rule line. */
+.body-content .recap > li {
+  padding-left: 0;
+  border: 0;
+}
+
+/* Accent share of the tile's tint; registered so hover can transition it. */
+@property --tile-tint {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 24%;
+}
+
+.recap-tile {
+  --grad: linear-gradient(90deg, var(--acc-a), var(--acc-b));
+  --tile-tint: var(--recap-tint);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.8);
+  height: 100%;
+  min-height: calc(var(--u) * 8);
+  padding: calc(var(--u) * 1.8) calc(var(--u) * 1.5) calc(var(--u) * 1.9);
+  border-radius: calc(var(--u) * 0.35);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--acc-a) var(--tile-tint), var(--ink)),
+    color-mix(in srgb, var(--acc-b) 7%, var(--ink)) 75%
+  );
+  color: var(--text);
+  text-decoration: none;
+  transition: --tile-tint var(--duration-fast) ease-out;
+}
+
+/* A gradient rule along the top edge of the tile. */
+.recap-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: max(2px, calc(var(--u) * 0.12));
+  border-radius: calc(var(--u) * 0.35) calc(var(--u) * 0.35) 0 0;
+  background: var(--grad);
+  box-shadow: 0 0 calc(var(--u) * 1.2) color-mix(in srgb, var(--acc-a) 60%, transparent);
+}
+
+.recap-tile:hover,
+.recap-tile:focus-visible {
+  --tile-tint: var(--recap-tint-hover);
+}
+
+.recap-name {
+  font-weight: 700;
+  font-size: calc(var(--u) * 1.15);
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.recap-copy {
+  font-size: calc(var(--u) * 1.7);
+  line-height: 1.34;
+  color: var(--text);
+}
+
+/*
+ * ---------- Canvas mode ----------
+ * Slides inside the stage canvas. Every step stays laid out and painted, so each has a
+ * snapshot; the steps not shown are inert and never hit. The stage draws the slab tilt,
+ * the slab bloom and the glyph tube itself, so the CSS versions of those effects are
+ * turned off here.
+ */
+.stage-canvas .step[inert] {
+  pointer-events: none;
+}
+
+/*
+ * The thumbnail shelf lays a copy of a slide out over the slide shown, at its size, for
+ * its snapshots alone. It is never hit; its creator marks it inert and aria-hidden, so
+ * assistive technology skips it. Its size is explicit: with `inset: 0` alone, Chrome lays
+ * it out at 0×0 inside the canvas.
+ */
+.thumbnail-shelf {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The slab is captured flat; the stage tilts it toward the pointer and draws its bloom. */
+.stage-canvas .slab-frame {
+  transform: none;
+}
+
+.stage-canvas .slab-glow {
+  display: none;
+}
+
+/* The glyph is captured as a filled character; the stage turns its edge into a neon tube. */
+.stage-canvas .glyph {
+  color: var(--neon-core);
+  -webkit-text-stroke: 0;
+  filter: none;
+}
+
+/*
+ * Every frame of a CSS transition is a new snapshot to upload, so hover feedback switches
+ * at once in the canvas mode.
+ */
+.stage-canvas .recap-tile {
+  transition: none;
+}
+
+/* ---------- Below 1024×640: one column that scrolls ---------- */
+
+/* The same bounds as CANVAS_MODE_MIN_WIDTH and CANVAS_MODE_MIN_HEIGHT (runtime/detect.ts). */
+@media (width < 1024px) or (height < 640px) {
+  .page {
+    height: auto;
+    container-type: inline-size;
+  }
+
+  .step {
+    --u: 1cqw;
+    --frame-x: 0px;
+    --gx: 20px;
+
+    position: relative;
+    inset: auto;
+    min-height: 100dvh;
+  }
+
+  .page-name,
+  .body-heading .page-name {
+    font-size: 15px;
+  }
+
+  .hero-text :is(h1, h2, h3, h4, h5, h6),
+  .page[data-layout='monolith'] .hero-text :is(h1, h2, h3, h4, h5, h6) {
+    font-size: clamp(30px, 8.4cqw, 60px);
+    line-height: 1.22;
+  }
+
+  .hero-text :is(p, ul, ol, blockquote, pre, table),
+  .page[data-layout='monolith'] .hero-text :is(p, ul, ol, blockquote, pre, table) {
+    max-width: 36em;
+    font-size: 16px;
+  }
+
+  .page[data-layout='keynote'] .step-hero,
+  .page[data-layout='monolith'] .step-hero {
+    padding: 96px var(--gx) 48px;
+  }
+
+  .page[data-layout='monolith'] .step-hero:has(.glyph) {
+    padding-bottom: 72cqw;
+  }
+
+  /* The card grows here, so the stage takes the slab's height and clips only its sides. */
+  .slab-stage {
+    flex: 1 0 auto;
+    min-height: auto;
+    align-items: flex-start;
+    margin-top: 0;
+    padding-top: 40px;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .slab-frame {
+    width: 100%;
+    height: auto;
+    transform: perspective(900px) rotateX(14deg) rotateZ(-2deg);
+  }
+
+  .slab {
+    padding: 24px 22px 28px;
+    border-radius: 18px;
+  }
+
+  .slab-text,
+  .slab[data-size='short'] .slab-text,
+  .slab[data-size='medium'] .slab-text {
+    font-size: 17px;
+    line-height: 1.7;
+  }
+
+  .slab-glow {
+    filter: blur(28px);
+  }
+
+  .glyph {
+    --glyph-size: 84cqw;
+    --glyph-bleed-right: 8cqw;
+    --glyph-bleed-bottom: 8cqw;
+  }
+
+  .glyph-echo {
+    display: none;
+  }
+
+  .step-body {
+    align-content: start;
+    padding: 96px var(--gx) 56px;
+  }
+
+  .body-grid {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 32px;
+  }
+
+  .body-title {
+    font-size: clamp(26px, 6.6cqw, 40px);
+  }
+
+  .body-content {
+    gap: 22px;
+    font-size: 16px;
+  }
+
+  .body-content :is(h1, h2, h3, h4, h5, h6) {
+    font-size: 20px;
+  }
+
+  .hero-text li,
+  .body-content li,
+  .hero-text blockquote,
+  .body-content blockquote {
+    padding-left: 14px;
+  }
+
+  .page pre {
+    padding: 14px 16px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  .page[data-kind='cover'] .step-hero,
+  .page[data-kind='closing'] .step-hero {
+    padding: 96px var(--gx) 56px;
+  }
+
+  .wordmark,
+  .page[data-kind='cover'][data-layout='monolith'] .wordmark {
+    font-size: 11.6cqw;
+  }
+
+  .cover-title :is(h1, h2, h3, h4, h5, h6) {
+    font-size: clamp(28px, 7.6cqw, 52px);
+  }
+
+  .cover-title :is(p, ul, ol, blockquote) {
+    font-size: 15px;
+  }
+
+  .recap {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+    gap: 12px;
+  }
+
+  .recap-tile {
+    min-height: 0;
+    padding: 18px 18px 20px;
+    border-radius: 10px;
+  }
+
+  .recap-name {
+    font-size: 14px;
+  }
+
+  .recap-copy {
+    font-size: 19px;
+  }
+}
