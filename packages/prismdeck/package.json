@@ -26,6 +26,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@shikijs/markdown-it": "catalog:",
+    "@shikijs/transformers": "catalog:",
+    "markdown-it": "catalog:",
+    "shiki": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {

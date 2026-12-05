@@ -4,6 +4,7 @@
   "ignorePatterns": [
     "docs/**",
     "pnpm-lock.yaml",
+    "**/slides.md",
     "**/dist/**",
     "**/coverage/**",
     ".superpowers/**",
