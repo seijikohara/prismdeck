@@ -4,6 +4,7 @@ import { VARIANT_STORAGE_KEY } from '../../src/runtime/deck/settings.ts';
 import { UNSUPPORTED_NOTICE, type ModeEnvironment } from '../../src/runtime/detect.ts';
 import { StaticDisplay } from '../../src/runtime/fallback/static-display.ts';
 import { mountDeck, type CanvasRendererFactory, type DeckHandle } from '../../src/runtime/index.ts';
+import { FallbackRequested } from '../../src/runtime/stage/failover-renderer.ts';
 import type { Renderer, TransitionKind, ViewState } from '../../src/runtime/stage/types.ts';
 import { deckOf, makeDeck } from './deck/decks.ts';
 
@@ -397,6 +398,78 @@ test('a failing canvas renderer gives way to the static display at the latest re
   press('ArrowRight');
   await settle();
   expect(mounted().view).toMatchObject(at(2));
+});
+
+/** Records the elements scrolled into view; the static display scrolls to the card shown. */
+function recordScrolls(): Element[] {
+  const scrolled: Element[] = [];
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function record(
+    this: HTMLElement,
+  ) {
+    scrolled.push(this);
+  });
+  return scrolled;
+}
+
+/** The step card of the one-based hash position `#/<slide>/<step>`. */
+function card(slide: number, step: number): Element | null {
+  return root.querySelector(`.page[data-slide="${slide}"] > .step[data-step="${step}"]`);
+}
+
+test('a canvas renderer that asks for the fallback while it is created gives way to the static display', async () => {
+  history.replaceState(null, '', '/#/2');
+  const scrolled = recordScrolls();
+  const reported: unknown[] = [];
+  vi.stubGlobal('reportError', (error: unknown) => reported.push(error));
+  const made: FakeCanvasRenderer[] = [];
+  mount(
+    {},
+    {
+      createCanvasRenderer: ({ fail }) => {
+        fail(new FallbackRequested('the viewport is below 1024x640'));
+        const renderer = new FakeCanvasRenderer();
+        made.push(renderer);
+        return renderer;
+      },
+    },
+  );
+  await settle();
+  expect(root.querySelector('.static-display')).not.toBeNull();
+  expect(made.map((renderer) => renderer.calls)).toEqual([[['dispose']]]);
+  expect(scrolled).toEqual([card(2, 1)]);
+  expect(reported).toEqual([]);
+
+  press('ArrowRight');
+  await settle();
+  expect(mounted().view).toMatchObject(at(1, 1));
+  expect(scrolled.at(-1)).toBe(card(2, 2));
+  expect(location.hash).toBe('#/2/2');
+});
+
+test('a canvas renderer factory that throws gives way to the static display', async () => {
+  history.replaceState(null, '', '/#/2');
+  const scrolled = recordScrolls();
+  const reported: unknown[] = [];
+  vi.stubGlobal('reportError', (error: unknown) => reported.push(error));
+  const failure = new Error('no adapter');
+  mount(
+    {},
+    {
+      createCanvasRenderer: () => {
+        throw failure;
+      },
+    },
+  );
+  await settle();
+  expect(root.querySelector('.static-display')).not.toBeNull();
+  expect(scrolled).toEqual([card(2, 1)]);
+  expect(reported).toEqual([failure]);
+
+  press('ArrowRight');
+  await settle();
+  expect(mounted().view).toMatchObject(at(1, 1));
+  expect(scrolled.at(-1)).toBe(card(2, 2));
+  expect(location.hash).toBe('#/2/2');
 });
 
 test('go moves to a position, clamped to the deck', async () => {

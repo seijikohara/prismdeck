@@ -3,9 +3,9 @@
  * item per slide, and the variant switch. It is plain DOM above the stage, so moves never
  * redraw it.
  */
-import { PRESETS } from '../../config/presets.ts';
 import { VARIANTS, type DeckData, type SlideData, type Variant } from '../../deck-data.ts';
 import type { ViewState } from '../stage/types.ts';
+import { horizontalGradient, spectrumGradient } from '../theme.ts';
 
 export interface HeaderOptions {
   readonly deck: DeckData;
@@ -19,9 +19,6 @@ export interface Header {
   readonly element: HTMLElement;
 }
 
-/** The spectrum of the wordmark and of spectrum slides; the runtime ships `neon` only. */
-const SPECTRUM: readonly string[] = PRESETS.neon.colors.spectrum;
-
 const VARIANT_LABELS: Readonly<Record<Variant, string>> = {
   keynote: 'Keynote',
   monolith: 'Monolith',
@@ -29,15 +26,11 @@ const VARIANT_LABELS: Readonly<Record<Variant, string>> = {
 const SWITCH_LABEL = 'Variant';
 const INDICATOR_LABEL = 'Slides';
 
-function horizontalGradient(stops: readonly string[]): string {
-  return `linear-gradient(90deg, ${stops.join(', ')})`;
-}
-
 function indicatorItem(slide: SlideData): HTMLLIElement {
   const item = document.createElement('li');
   item.style.setProperty(
     '--dot',
-    horizontalGradient(slide.spectrum ? SPECTRUM : [slide.accent.a, slide.accent.b]),
+    slide.spectrum ? spectrumGradient() : horizontalGradient([slide.accent.a, slide.accent.b]),
   );
   const name = document.createElement('span');
   name.className = 'visually-hidden';
@@ -70,7 +63,7 @@ export function mountHeader(root: HTMLElement, options: HeaderOptions): Header {
   const element = document.createElement('header');
   element.className = 'deck-header';
   // The wordmark sits outside every slide, so the header declares the full spectrum itself.
-  element.style.setProperty('--spectrum', horizontalGradient(SPECTRUM));
+  element.style.setProperty('--spectrum', spectrumGradient());
 
   const wordmark = document.createElement('p');
   wordmark.className = 'header-wordmark';

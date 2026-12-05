@@ -1,6 +1,7 @@
 /**
  * Runs a primary renderer (the canvas mode) and replaces it with a fallback renderer (the
- * static display) for the rest of the page's life when the primary cannot mount, reports
+ * static display) for the rest of the page's life when the primary cannot be created or
+ * mount, reports
  * that it can no longer draw, or asks for the switch with `FallbackRequested`. The
  * navigator holds this one renderer, so the switch needs no rewiring. The fallback mounts
  * at the latest view requested from this renderer, and a request that the primary was
@@ -28,6 +29,21 @@ export class FallbackRequested extends Error {
   override readonly name = 'FallbackRequested';
 }
 
+const done = (): Promise<void> => Promise.resolve();
+
+/**
+ * Stands in for a primary renderer whose factory threw, so that the switch to the fallback
+ * takes the same path as for a primary that exists. It draws nothing.
+ */
+const MISSING_PRIMARY: Renderer = {
+  mode: 'canvas',
+  mount: done,
+  show: done,
+  setOverview: done,
+  updateDeck: done,
+  dispose: () => undefined,
+};
+
 export class FailoverRenderer implements Renderer {
   readonly #createFallback: () => Renderer;
   #current: Renderer;
@@ -39,14 +55,34 @@ export class FailoverRenderer implements Renderer {
   readonly #switched: Promise<void>;
   #finishSwitch: () => void = () => undefined;
 
+  /**
+   * Creates the primary renderer. When its factory throws, or calls `fail` before it
+   * returns, the switch to the fallback runs here, before `mount`; a thrown error wins over
+   * an earlier `fail`.
+   */
   constructor(options: FailoverRendererOptions) {
     this.#createFallback = options.fallback;
     this.#switched = new Promise((resolve) => {
       this.#finishSwitch = resolve;
     });
-    this.#current = options.primary((error) => {
-      void this.#failOver(error);
-    });
+    let primary: Renderer | null = null;
+    // An array, not a `let`: TypeScript does not follow assignments made in the callback.
+    const early: unknown[] = [];
+    try {
+      primary = options.primary((error) => {
+        if (primary === null) {
+          early.push(error);
+        } else {
+          void this.#failOver(error);
+        }
+      });
+    } catch (error) {
+      early.unshift(error);
+    }
+    this.#current = primary ?? MISSING_PRIMARY;
+    if (early.length > 0) {
+      void this.#failOver(early[0]);
+    }
   }
 
   get mode(): Renderer['mode'] {

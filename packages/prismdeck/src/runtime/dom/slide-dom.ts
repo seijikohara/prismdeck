@@ -7,8 +7,8 @@
  * Step HTML and the slab HTML come from the compiler and are inserted as HTML: authors are
  * trusted. Titles and glyphs are inserted as text.
  */
-import { PRESETS } from '../../config/presets.ts';
 import type { DeckData, SlideData, SlideLayout, Variant } from '../../deck-data.ts';
+import { spectrumGradient } from '../theme.ts';
 
 type Child = Node | string;
 
@@ -18,9 +18,6 @@ const KIND_OF_LAYOUT: Readonly<Record<SlideLayout, string>> = {
   default: 'feature',
   end: 'closing',
 };
-
-/** The spectrum that `spectrum` slides use; the runtime ships the `neon` preset only. */
-const SPECTRUM: readonly string[] = PRESETS.neon.colors.spectrum;
 
 /** Prefix of a slide link; the slide number after it is one-based. */
 const SLIDE_LINK_PREFIX = '#/';
@@ -201,7 +198,7 @@ export function renderSlide(slide: SlideData, deck: DeckData, variant: Variant):
   root.dataset.layout = variant;
   setAccent(root, slide);
   if (slide.spectrum) {
-    root.style.setProperty('--spectrum', `linear-gradient(90deg, ${SPECTRUM.join(', ')})`);
+    root.style.setProperty('--spectrum', spectrumGradient());
   }
   root.append(heroStep(slide, variant));
   slide.steps.slice(1).forEach((html, offset) => {
