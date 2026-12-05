@@ -3,6 +3,7 @@
  * display.
  */
 import type { DeckData, Variant } from '../../deck-data.ts';
+import type { DevParams } from '../deck/params.ts';
 
 /** What changes between two views: the slide, the step within a slide, or the variant. */
 export type TransitionKind = 'page' | 'step' | 'variant';
@@ -32,3 +33,20 @@ export interface Renderer {
   updateDeck(deck: DeckData, view: ViewState): Promise<void>;
   dispose(): void;
 }
+
+/** What a canvas renderer factory gets from `mountDeck`. */
+export interface CanvasRendererArgs {
+  readonly deck: DeckData;
+  /** The element the renderer builds its DOM in. */
+  readonly root: HTMLElement;
+  readonly view: Window;
+  readonly params: DevParams;
+  /**
+   * Replaces the renderer with the static display for the rest of the page's life, at the
+   * latest requested view. A `FallbackRequested` error marks a planned switch.
+   */
+  readonly fail: (error: unknown) => void;
+}
+
+/** Creates the renderer of the canvas mode. */
+export type CanvasRendererFactory = (args: CanvasRendererArgs) => Renderer;

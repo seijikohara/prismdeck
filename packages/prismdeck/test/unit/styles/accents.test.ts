@@ -1,7 +1,7 @@
 import { cssRules, customProperties, readStyle } from './css-rules.ts';
 
 /** The runtime style sheets. */
-const STYLE_SHEETS = ['tokens.css', 'base.css', 'layouts.css'];
+const STYLE_SHEETS = ['tokens.css', 'base.css', 'layouts.css', 'static.css'];
 
 /** Selectors of the elements on which the slide DOM sets --acc-a and --acc-b inline. */
 const ACCENT_HOLDERS = ['.page', '.recap-tile'];

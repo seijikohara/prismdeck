@@ -5,10 +5,13 @@
  * view; leaving it with `toggleOverview()` or `leaveOverview()` returns to the view it was
  * entered from; a request for a view leaves it straight to that view. `onChange` runs after
  * each completed change of view, so the caller writes the URL hash and the presenter sync
- * from it.
+ * from it. A deck update waits for the running change, replaces the pending request, and
+ * shows the new deck at the view that follows the latest requested one.
  */
 import type { DeckData } from '../../deck-data.ts';
+import { report } from '../report.ts';
 import type { Renderer, TransitionKind, ViewState } from '../stage/types.ts';
+import { followSlide } from './position.ts';
 
 export interface NavigatorOptions {
   readonly renderer: Renderer;
@@ -29,6 +32,12 @@ interface Goal extends Shown {
   readonly kind: TransitionKind;
 }
 
+/** A deck that replaces the current one, and the view of the new deck to show. */
+interface DeckUpdate {
+  readonly deck: DeckData;
+  readonly view: ViewState;
+}
+
 /** The kind of a change of view that no request named; an overview toggle changes no view. */
 const DEFAULT_KIND: TransitionKind = 'page';
 
@@ -40,28 +49,17 @@ function sameShown(a: Shown, b: Shown): boolean {
   return sameView(a.view, b.view) && a.overview === b.overview;
 }
 
-/** Hands `error` to the page's error reporting without stopping the caller. */
-function report(error: unknown): void {
-  // The DOM types declare `reportError` as always present; Node.js lacks it.
-  const reportError: ((error: unknown) => void) | undefined = globalThis.reportError;
-  if (reportError === undefined) {
-    queueMicrotask(() => {
-      throw error;
-    });
-    return;
-  }
-  reportError(error);
-}
-
 export class Navigator {
   readonly #renderer: Renderer;
-  readonly #deck: DeckData;
+  #deck: DeckData;
   readonly #onChange: (view: ViewState) => void;
   #current: ViewState;
   #overview = false;
   /** Destination of the running change, or null while idle. */
   #running: Goal | null = null;
   #pending: Goal | null = null;
+  /** A deck update that runs after the running change and before the pending request. */
+  #update: DeckUpdate | null = null;
 
   constructor(options: NavigatorOptions) {
     this.#renderer = options.renderer;
@@ -113,8 +111,32 @@ export class Navigator {
     }
   }
 
+  /**
+   * Replaces the deck after a source update. The new deck shows the slide of the latest
+   * requested view by its `id`, else the same index clamped to the new deck (see
+   * `followSlide`), out of the overview. The update runs after the running change and
+   * replaces the pending request; requests made after this call use the new deck. The
+   * update completes with `onChange` even when the view keeps its indices, so the caller
+   * redraws what depends on the deck.
+   */
+  replaceDeck(deck: DeckData): void {
+    const latest = this.#latest().view;
+    const position = followSlide(latest, this.#deck, deck);
+    this.#deck = deck;
+    this.#pending = null;
+    this.#update = { deck, view: { ...position, variant: latest.variant } };
+    if (this.#running === null) {
+      void this.#drain(null);
+    }
+  }
+
   #latest(): Shown {
-    return this.#pending ?? this.#running ?? { view: this.#current, overview: this.#overview };
+    return this.#pending ?? this.#queued() ?? { view: this.#current, overview: this.#overview };
+  }
+
+  /** What shows once the running change and the queued deck update complete, or null when idle. */
+  #queued(): Shown | null {
+    return this.#update === null ? this.#running : { view: this.#update.view, overview: false };
   }
 
   /** The kind of the pending change of view, kept when an overview toggle replaces it. */
@@ -123,8 +145,9 @@ export class Navigator {
   }
 
   #aim(goal: Goal): void {
-    if (this.#running !== null) {
-      this.#pending = sameShown(goal, this.#running) ? null : goal;
+    const queued = this.#queued();
+    if (queued !== null) {
+      this.#pending = sameShown(goal, queued) ? null : goal;
       return;
     }
     if (!sameShown(goal, { view: this.#current, overview: this.#overview })) {
@@ -132,17 +155,39 @@ export class Navigator {
     }
   }
 
-  /** Reaches `first`, then each pending goal in turn, until none is left. */
-  async #drain(first: Goal): Promise<void> {
-    let goal: Goal | null = first;
-    while (goal !== null) {
-      this.#running = goal;
-      // oxlint-disable-next-line no-await-in-loop -- the changes run one after another by design
-      await this.#reach(goal);
+  /**
+   * Reaches `first`, then the queued deck update and each pending goal in turn, until
+   * none is left.
+   */
+  async #drain(first: Goal | null): Promise<void> {
+    let goal = first;
+    while (goal !== null || this.#update !== null) {
+      if (goal !== null) {
+        this.#running = goal;
+        // oxlint-disable-next-line no-await-in-loop -- the changes run one after another by design
+        await this.#reach(goal);
+      }
+      const update = this.#update;
+      if (update !== null) {
+        this.#update = null;
+        this.#running = { view: update.view, overview: false, kind: DEFAULT_KIND };
+        // oxlint-disable-next-line no-await-in-loop -- the changes run one after another by design
+        await this.#replace(update);
+      }
       goal = this.#pending;
       this.#pending = null;
     }
     this.#running = null;
+  }
+
+  /** Leaves the overview, hands the new deck to the renderer, and completes the change. */
+  async #replace(update: DeckUpdate): Promise<void> {
+    if (this.#overview) {
+      await this.#attempt(() => this.#renderer.setOverview(false));
+      this.#overview = false;
+    }
+    await this.#attempt(() => this.#renderer.updateDeck(update.deck, update.view));
+    this.#commit(update.view);
   }
 
   /**

@@ -2,7 +2,7 @@ import type { DeckData } from '../../../src/deck-data.ts';
 import { Navigator } from '../../../src/runtime/deck/navigator.ts';
 import { next, overviewTarget } from '../../../src/runtime/deck/position.ts';
 import type { Renderer, TransitionKind, ViewState } from '../../../src/runtime/stage/types.ts';
-import { makeDeck } from './decks.ts';
+import { deckOf, makeDeck } from './decks.ts';
 
 interface Pending {
   readonly resolve: () => void;
@@ -16,6 +16,11 @@ interface ShowCall extends Pending {
 
 interface OverviewCall extends Pending {
   readonly args: readonly unknown[];
+}
+
+interface UpdateCall extends Pending {
+  readonly deck: DeckData;
+  readonly view: ViewState;
 }
 
 /** A renderer whose moves run until the test settles them. */
@@ -40,8 +45,12 @@ class FakeRenderer implements Renderer {
     });
   }
 
-  updateDeck(): Promise<void> {
-    return Promise.resolve();
+  readonly updates: UpdateCall[] = [];
+
+  updateDeck(deck: DeckData, view: ViewState): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.updates.push({ deck, view, resolve, reject });
+    });
   }
 
   disposed = false;
@@ -54,6 +63,14 @@ class FakeRenderer implements Renderer {
     const call = this.shows[index];
     if (call === undefined) {
       throw new Error(`no show call at ${index}`);
+    }
+    return call;
+  }
+
+  updateCall(index: number): UpdateCall {
+    const call = this.updates[index];
+    if (call === undefined) {
+      throw new Error(`no updateDeck call at ${index}`);
     }
     return call;
   }
@@ -343,4 +360,115 @@ test('O pressed twice during a move leaves nothing to run', async () => {
   await flush();
   expect(renderer.overviews).toHaveLength(0);
   expect(renderer.shows).toHaveLength(1);
+});
+
+/** A navigator over a deck whose slides carry `ids`, one step each, at `initial`. */
+function setupWithIds(ids: readonly string[], initial: ViewState = INITIAL) {
+  const renderer = new FakeRenderer();
+  const changes: ViewState[] = [];
+  const navigator = new Navigator({
+    renderer,
+    deck: deckOf(ids),
+    initial,
+    onChange: (changed) => changes.push(changed),
+  });
+  return { renderer, changes, navigator };
+}
+
+test('replaceDeck shows the slide with the same id in the new deck', async () => {
+  const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c'], at(1));
+  const updated = deckOf(['a', 'x', 'b', 'c']);
+  navigator.replaceDeck(updated);
+  expect(navigator.target).toEqual(at(2));
+  expect(renderer.updates.map((call) => [call.deck, call.view])).toEqual([[updated, at(2)]]);
+
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(2));
+  expect(changes).toEqual([at(2)]);
+});
+
+test('replaceDeck keeps the index, clamped, when the slide is gone', async () => {
+  const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c'], at(2));
+  navigator.replaceDeck(deckOf(['a', 'b']));
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(1));
+  expect(changes).toEqual([at(1)]);
+});
+
+test('replaceDeck reports an unchanged view, so the caller redraws for the new deck', async () => {
+  const { renderer, changes, navigator } = setupWithIds(['a', 'b'], at(1));
+  navigator.replaceDeck(deckOf(['a', 'b']));
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(changes).toEqual([at(1)]);
+});
+
+test('replaceDeck during a move follows the latest request and runs after the move', async () => {
+  const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c']);
+  navigator.request(at(1), 'page');
+  navigator.request(at(2), 'page');
+  navigator.replaceDeck(deckOf(['c', 'a', 'b']));
+  expect(navigator.target).toEqual(at(0));
+  expect(renderer.updates).toHaveLength(0);
+
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(renderer.shows).toHaveLength(1);
+  expect(renderer.updateCall(0).view).toEqual(at(0));
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(changes).toEqual([at(1), at(0)]);
+  expect(navigator.current).toEqual(at(0));
+});
+
+test('a request after replaceDeck uses the new deck and runs after the update', async () => {
+  const { renderer, navigator } = setupWithIds(['a', 'b']);
+  navigator.replaceDeck(deckOf(['a', 'b', 'c']));
+  navigator.request(at(2), 'page');
+  expect(renderer.shows).toHaveLength(0);
+
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(renderer.showCall(0).view).toEqual(at(2));
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(2));
+});
+
+test('a request for the view of a running move still runs after a queued deck update', async () => {
+  const { renderer, navigator } = setupWithIds(['a', 'b', 'c']);
+  navigator.request(at(1), 'page');
+  navigator.replaceDeck(deckOf(['b', 'a', 'c']));
+  expect(navigator.target).toEqual(at(0));
+  navigator.request(at(1), 'page');
+  expect(navigator.target).toEqual(at(1));
+
+  renderer.showCall(0).resolve();
+  await flush();
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(renderer.showCall(1).view).toEqual(at(1));
+  renderer.showCall(1).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(1));
+});
+
+test('replaceDeck in the overview leaves it before the update', async () => {
+  const { renderer, navigator } = setupWithIds(['a', 'b'], at(1));
+  navigator.toggleOverview();
+  renderer.overviewCall(0).resolve();
+  await flush();
+
+  navigator.replaceDeck(deckOf(['b']));
+  expect(navigator.overview).toBe(false);
+  expect(renderer.overviewCall(1).args).toEqual([false]);
+  renderer.overviewCall(1).resolve();
+  await flush();
+  expect(renderer.updateCall(0).view).toEqual(at(0));
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(0));
+  expect(navigator.overview).toBe(false);
 });
