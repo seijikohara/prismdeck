@@ -3,6 +3,10 @@
  * the font tokens (--font-body, --font-display, --font-code) come from the deck's preset as
  * one `:root` rule that the Vite plugin serves; these files only read them. Each slide root
  * sets its accents (--acc-a, --acc-b) and, on spectrum slides, --spectrum.
+ *
+ * A custom property resolves its var() references on the element that declares it, so the
+ * gradients built from the accents (--spectrum, --grad, ...) are declared on the slide root
+ * (layouts.css), not here: declared on :root, they would keep the default accents below.
  */
 
 /*
@@ -20,7 +24,6 @@
   /* Accents until a slide sets its own: the text tokens, so no preset color is repeated here. */
   --acc-a: var(--text);
   --acc-b: var(--text-2);
-  --spectrum: linear-gradient(90deg, var(--acc-a), var(--acc-b));
 
   /* White of the neon tube core, and the white mixed into accent text for contrast. */
   --neon-core: #ffffff;

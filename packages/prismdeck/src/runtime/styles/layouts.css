@@ -13,6 +13,11 @@
 /* ---------- Slide and steps ---------- */
 
 .page {
+  /*
+   * Declared here, where the accents live, so each slide resolves them from its own pair.
+   * Spectrum slides override --spectrum inline with the full spectrum.
+   */
+  --spectrum: linear-gradient(90deg, var(--acc-a), var(--acc-b));
   --grad: linear-gradient(120deg, var(--acc-a), var(--acc-b));
   --grad-rule: linear-gradient(180deg, var(--acc-a), var(--acc-b));
   /* Accent text, lifted toward white so it stays readable on the dark background. */

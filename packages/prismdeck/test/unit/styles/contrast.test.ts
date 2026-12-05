@@ -1,34 +1,17 @@
-import { readFileSync } from 'node:fs';
 import { PRESETS } from '../../../src/config/presets.ts';
 import { contrastOnLuminance } from '../../../src/runtime/stage/color.ts';
+import { cssRules, readStyle } from './css-rules.ts';
 
 /** The brightest background pixel behind the slide text (BACKGROUND_MAX_LUMINANCE). */
 const BACKGROUND_MAX_LUMINANCE = 0.02;
 /** WCAG 2 AA contrast for body text. */
 const AA_CONTRAST = 4.5;
 
-const LAYOUTS_CSS = readFileSync(
-  new URL('../../../src/runtime/styles/layouts.css', import.meta.url),
-  'utf8',
-);
+const LAYOUTS_CSS = readStyle('layouts.css');
 
 /** Class names of the slide elements that hold body text: step content and the slab text. */
 const BODY_TEXT_CLASSES = ['.hero-text', '.body-content', '.cover-title', '.slab-text'];
 const BODY_TEXT_COLORS = new Set(['var(--text)', 'var(--text-2)']);
-
-interface CssRule {
-  readonly selector: string;
-  readonly declarations: string;
-}
-
-/** The innermost `selector { declarations }` blocks of `css`, comments removed. */
-function cssRules(css: string): CssRule[] {
-  const source = css.replaceAll(/\/\*[\s\S]*?\*\//g, '');
-  return [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
-    selector: (match[1] ?? '').trim(),
-    declarations: match[2] ?? '',
-  }));
-}
 
 /** The values of the `color` declarations in `declarations`. */
 function colorValues(declarations: string): string[] {

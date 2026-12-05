@@ -8,6 +8,7 @@ import {
   stepElements,
 } from '../../../src/runtime/dom/slide-dom.ts';
 import { makeDeck } from '../deck/decks.ts';
+import { cssRules, customProperties, readStyle } from '../styles/css-rules.ts';
 
 /** A `default` slide at index 1 with one step; `change` overrides any field. */
 function slide(change: Partial<SlideData> = {}): SlideData {
@@ -142,6 +143,40 @@ test('spectrum slides set --spectrum to a gradient of all nine colors', () => {
   expect(root.style.getPropertyValue('--spectrum')).toBe(
     `linear-gradient(90deg, ${spectrum.join(', ')})`,
   );
+});
+
+/**
+ * The value of the custom property `name` that the layouts declare on `element` itself: the
+ * last matching rule in source order. The rules this test reads have ascending specificity in
+ * source order, so the last match is the one the cascade picks.
+ */
+function declaredOn(element: HTMLElement, name: string): string | undefined {
+  return cssRules(readStyle('layouts.css'))
+    .filter((rule) => customProperties(rule.declarations).has(name))
+    .filter((rule) => rule.selector.split(',').some((part) => element.matches(part.trim())))
+    .map((rule) => customProperties(rule.declarations).get(name))
+    .at(-1);
+}
+
+/*
+ * A custom property resolves its var() references on the element that declares it. This test
+ * guarantees that a cover slide with an author accent pair and no full spectrum gets --spectrum
+ * and --grad from rules declared on the slide root itself, the element that holds the pair
+ * inline, so both gradients take the slide's pair and not a default inherited from :root.
+ * happy-dom does not compute the cascade, so the test reads the declared rules and the inline
+ * style; it does not check the painted colors.
+ */
+test('a cover slide without the spectrum builds --spectrum and --grad from its accent pair', () => {
+  const root = renderSlide(
+    slide({ layout: 'cover', spectrum: false, accent: { a: '#00e5ff', b: '#ff2bd6' } }),
+    deck,
+    'keynote',
+  );
+  expect(root.style.getPropertyValue('--acc-a')).toBe('#00e5ff');
+  expect(root.style.getPropertyValue('--acc-b')).toBe('#ff2bd6');
+  expect(root.style.getPropertyValue('--spectrum')).toBe('');
+  expect(declaredOn(root, '--spectrum')).toBe('linear-gradient(90deg, var(--acc-a), var(--acc-b))');
+  expect(declaredOn(root, '--grad')).toBe('var(--spectrum)');
 });
 
 test('setStep marks other steps inert', () => {
