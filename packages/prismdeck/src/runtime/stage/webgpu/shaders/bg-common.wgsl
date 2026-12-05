@@ -50,7 +50,8 @@ fn fragPosition(position: vec4f) -> vec2f {
 // ---------- Noise ----------
 
 // Two pseudo-random numbers in 0..1 for a point, from a hash without sine, which stays stable
-// on GPUs whose sine is imprecise for large arguments.
+// on GPUs whose sine is imprecise for large arguments. The constants are those of hash22 in
+// "Hash without Sine" by David Hoskins, https://www.shadertoy.com/view/4djSRW (MIT License).
 fn hash22(p: vec2f) -> vec2f {
   var p3 = fract(p.xyx * vec3f(0.1031, 0.1030, 0.0973));
   p3 += dot(p3, p3.yzx + 33.33);

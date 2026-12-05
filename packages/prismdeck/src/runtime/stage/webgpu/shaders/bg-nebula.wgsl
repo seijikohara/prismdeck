@@ -44,7 +44,9 @@ fn background(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let turn = mat2x2f(cos(angle), sin(angle), -sin(angle), cos(angle));
   let s = turn * (p + look * 0.03) * 1.5;
 
-  // Two rounds of domain warping (q, then r) curl the gas.
+  // Two rounds of domain warping (q, then r) curl the gas. The offsets are those of the
+  // warped fbm in Inigo Quilez's article "domain warping",
+  // https://iquilezles.org/articles/warp/ (the page states no licence).
   let q = vec2f(
     fbm(s + vec2f(0.0, 0.018 * t)),
     fbm(s + vec2f(5.2, 1.3) - vec2f(0.015 * t, 0.0)),
