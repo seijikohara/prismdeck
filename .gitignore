@@ -1,1 +1,10 @@
 .superpowers/
+.claude/worktrees/
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+.prismdeck/
+*.tsbuildinfo

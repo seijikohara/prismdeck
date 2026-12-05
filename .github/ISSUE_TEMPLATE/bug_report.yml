@@ -1,0 +1,47 @@
+name: Bug report
+description: Report behavior of prismdeck or create-prismdeck that differs from the documentation.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Report security issues through the security policy, not in this form.
+  - type: input
+    id: version
+    attributes:
+      label: prismdeck version
+      description: The output of `prismdeck --version`, or the version in `package.json`.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+      description: The browser name and version, and the operating system.
+      placeholder: Chrome 158 on macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands, the `slides.md` content and the `deck.config.ts` content that reproduce the behavior.
+      placeholder: |
+        1. Run `pnpm create prismdeck`.
+        2. Run `pnpm dev`.
+        3. Press the right arrow key.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include error messages and console output as text.
+    validations:
+      required: true

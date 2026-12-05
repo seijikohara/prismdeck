@@ -1,0 +1,154 @@
+# prismdeck
+
+Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
+
+## What it is
+
+prismdeck builds spatial decks from Markdown. A spatial deck places the slide cards in one 3D space and moves between slides with camera flights and GPU effects.
+
+- An author writes `slides.md` and an optional `deck.config.ts`.
+- `prismdeck dev` serves the deck while the author writes it.
+- `prismdeck build` writes a static site that runs from any path of any static host.
+- `prismdeck preview` builds the deck with the presenter screen and serves it.
+
+The rendering rests on two browser features. HTML in Canvas draws the slide DOM into WebGPU textures, so slides stay real HTML: styled with CSS and laid out by the browser. WebGPU and WGSL shaders composite the animated background, the cards, the hero effects and the page moves.
+
+The repository holds two packages:
+
+| Package            | Content                                              |
+| ------------------ | ---------------------------------------------------- |
+| `prismdeck`        | The CLI, the Vite plugin and the browser runtime     |
+| `create-prismdeck` | The project generator behind `pnpm create prismdeck` |
+
+## Requirements
+
+- Node.js 24 or later.
+- A browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
+
+## Quick start
+
+```sh
+pnpm create prismdeck
+```
+
+The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies. A generated project runs without edits:
+
+```sh
+cd prismdeck-deck
+pnpm dev
+```
+
+| Command                     | Behavior                                                             |
+| --------------------------- | -------------------------------------------------------------------- |
+| `prismdeck dev [entry]`     | Starts the development server on port 3030                           |
+| `prismdeck build [entry]`   | Writes the static site to `dist`                                     |
+| `prismdeck preview [entry]` | Builds the deck with the presenter screen and serves it on port 4173 |
+
+`entry` defaults to `slides.md` in the current directory.
+
+## Configuration
+
+`deck.config.ts` default-exports `defineConfig({...})`. The deck keys:
+
+| Key          | Type                                 | Default                        | Where              |
+| ------------ | ------------------------------------ | ------------------------------ | ------------------ |
+| `preset`     | `neon`                               | `neon`                         | config             |
+| `title`      | string                               | Title of slide 1               | config, headmatter |
+| `lang`       | BCP 47 tag                           | `en`                           | config, headmatter |
+| `background` | `aurora` \| `nebula` \| `bokeh`      | `aurora`                       | config, headmatter |
+| `effect`     | `random` \| move id                  | `random`                       | config, headmatter |
+| `effects`    | non-empty array of distinct move ids | all seven                      | config, headmatter |
+| `seed`       | integer 0 to 2^32−1                  | none (random per page load)    | config, headmatter |
+| `space`      | `constellation` \| `helix` \| `ring` | `constellation`                | config, headmatter |
+| `variant`    | `keynote` \| `monolith`              | `keynote`                      | config, headmatter |
+| `stage`      | `fit` \| `fixed`                     | `fit`                          | config             |
+| `presenter`  | boolean                              | `false` (affects `build` only) | config             |
+| `codeTheme`  | Shiki theme name                     | `github-dark`                  | config             |
+
+- The move ids are `particles`, `neon-burn`, `pixel-disintegrate`, `glitch-slit`, `page-curl`, `liquid-ripple` and `scanline-wipe`.
+- Precedence: slide frontmatter > headmatter > `deck.config.ts` > preset > built-in defaults.
+- Scope: a deck key in the headmatter sets the deck default. A slide key in the headmatter applies to slide 1 only. `title` in the headmatter sets both the deck title and the title of slide 1. `effect` is both a deck key and a slide key.
+- `preset`, `stage`, `presenter` and `codeTheme` are valid in `deck.config.ts` only, because the CLI needs them before it compiles `slides.md`.
+- `prismdeck build` writes no presenter page and no speaker note unless `presenter: true`.
+
+## Slide syntax
+
+The syntax follows the conventions of [Slidev](https://sli.dev/guide/syntax).
+
+- The frontmatter at the top of the file (the headmatter) holds the deck keys and the keys of the first slide.
+- A line `---` separates slides. When the line right after a separator matches `/^[A-Za-z][\w-]*\s*:/`, the lines up to the next `---` are that slide's YAML frontmatter.
+- A `---` inside a fenced code block (three or more backticks or tildes) or inside an HTML comment does not separate slides.
+- The last HTML comment of a slide, when only whitespace follows it, holds the speaker notes. Notes are Markdown.
+- `<!-- step -->` on a line of its own splits a slide into steps. It is reserved: it never becomes a note.
+- A horizontal rule uses `***`, because `---` separates slides.
+
+Example:
+
+```markdown
+---
+title: Shipping small
+lang: en
+background: aurora
+seed: 7
+---
+
+# Shipping small
+
+Release habits for busy teams
+
+---
+
+title: Batch size
+glyph: 小
+slab: Small batches fail small.
+---
+
+# Small changes travel fast
+
+Every change waits in a queue. Smaller changes wait less.
+
+<!-- step -->
+
+- One concern per pull request
+- Review within a day
+
+<!--
+Pause after the first step. Ask how long the last review took.
+-->
+```
+
+### Slide keys
+
+| Key      | Type                                            | Default                                                  | Meaning                                                                                                                                               |
+| -------- | ----------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `layout` | `cover` \| `default` \| `end`                   | `cover` on slide 1, `default` elsewhere                  | `cover` draws the wordmark title. `end` draws the neon ring. `default` draws a content slide                                                          |
+| `title`  | string                                          | Text of the first heading of the slide, else `Slide <n>` | Name in the header indicator, the presenter list, and the kicker above the content                                                                    |
+| `effect` | `random` \| move id                             | The deck's `effect`                                      | The page move into this slide. On an `end` slide the key is a build warning and is ignored, because every move into an `end` slide flies `grand-tour` |
+| `accent` | `#rrggbb` \| `[#rrggbb, #rrggbb]` \| `spectrum` | Assigned from the preset's spectrum                      | The slide's two-color gradient, or the full spectrum                                                                                                  |
+| `glyph`  | one grapheme                                    | none                                                     | The monolith hero: one large character drawn as a neon tube                                                                                           |
+| `slab`   | inline Markdown string                          | none                                                     | The keynote hero: text on a tilted slab with a glowing rim                                                                                            |
+| `recap`  | boolean                                         | `false`                                                  | On an `end` slide, adds a step with a tile per `default` slide that links to it                                                                       |
+
+An unknown key is an error that suggests the nearest known key.
+
+## Browser support
+
+prismdeck supports the latest browsers that run both HTML in Canvas and WebGPU. Chrome 157 and later meet both on Windows, macOS and ChromeOS. The runtime chooses one of three modes when the page loads:
+
+| Mode          | Condition                                                                                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unsupported` | HTML in Canvas is missing (`canvas.content` does not read back `'drawable'` after `setAttribute('content', 'drawable')`), or WebGPU element upload is missing (not a secure context, no `navigator.gpu`, or no `GPUQueue.prototype.drawElementImageToTexture`) |
+| `static`      | Supported, and one of: `?mode=fallback`, `prefers-reduced-motion: reduce`, a viewport below 1024×640 CSS px                                                                                                                                                    |
+| `canvas`      | Otherwise                                                                                                                                                                                                                                                      |
+
+- The `unsupported` mode shows only this notice: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later."
+- The `static` mode renders every step card of every slide in one scrolling column with the theme's CSS and no canvas.
+- The canvas mode switches to `static` for the rest of the page's life when the GPU adapter or device cannot be obtained, when a lost device is not restored within 5 seconds of visible time, when the device reports an uncaptured error, or when the viewport shrinks below 1024×640 CSS px.
+
+## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the setup, the commands, the test tiers and the commit convention.
+
+## License
+
+[MIT](LICENSE)

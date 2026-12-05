@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "singleQuote": true,
+  "ignorePatterns": [
+    "docs/**",
+    "pnpm-lock.yaml",
+    "**/dist/**",
+    "**/coverage/**",
+    ".superpowers/**",
+    "test-results/**",
+    "playwright-report/**"
+  ]
+}

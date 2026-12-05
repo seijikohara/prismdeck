@@ -1,0 +1,38 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  // Shared policy: https://github.com/seijikohara/renovate-config
+  extends: ['github>seijikohara/renovate-config:default.json5'],
+  packageRules: [
+    {
+      description: 'Widen peer dependency ranges instead of replacing them',
+      matchDepTypes: ['peerDependencies'],
+      rangeStrategy: 'widen',
+    },
+    {
+      description: 'Update the Vite ecosystem together',
+      matchPackageNames: ['vite', '@vitejs/*', 'vitest', '@vitest/*'],
+      groupName: 'Vite ecosystem',
+    },
+    {
+      description: 'Update Playwright together',
+      matchPackageNames: ['playwright', '@playwright/test'],
+      groupName: 'Playwright',
+    },
+    {
+      description: 'Update the oxc tools together, because oxlint declares the oxlint-tsgolint version it needs as a peer dependency',
+      matchPackageNames: ['oxlint', 'oxfmt', 'oxlint-tsgolint'],
+      groupName: 'oxc tools',
+      separateMajorMinor: false,
+    },
+    {
+      description: 'Update Shiki together',
+      matchPackageNames: ['shiki', '@shikijs/*'],
+      groupName: 'Shiki',
+    },
+    {
+      description: 'Update type definitions together',
+      matchPackageNames: ['@types/*'],
+      groupName: 'type definitions',
+    },
+  ],
+}
