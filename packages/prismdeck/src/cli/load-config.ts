@@ -1,0 +1,81 @@
+/**
+ * Loads `deck.config.ts` (spec §4) with Vite's `bundle` config loader, which resolves
+ * extension-less imports and reports the files the configuration depends on.
+ */
+import { access, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { loadConfigFromFile, normalizePath } from 'vite';
+
+import type { PrismdeckConfig } from '../config/define.ts';
+import { CONFIG_FILE, validateConfig } from '../config/validate.ts';
+
+/** A loaded `deck.config.ts`. */
+export interface LoadedConfig {
+  /** The validated configuration; `{}` without a file. */
+  readonly config: PrismdeckConfig;
+  /** The path of `deck.config.ts`, or `null` when the deck has none. */
+  readonly file: string | null;
+  /** The files that the configuration consists of; a change of one reloads it. */
+  readonly dependencies: readonly string[];
+}
+
+/** The key under which the wrapper module exports the module namespace of the configuration. */
+const NAMESPACE_KEY = 'namespace';
+const WRAPPER_FILE = 'deck-config-wrapper.mjs';
+const TEMP_PREFIX = 'prismdeck-config-';
+/** The environment that the loader passes to a function export, which the wrapper never is. */
+const LOAD_ENV = { command: 'serve', mode: 'development' } as const;
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The source of a module that re-exports the namespace of `file` inside an object. Vite calls a
+ * function export with its environment and keeps the result; wrapped, the export reaches the
+ * validation as written, so a function export is a configuration error (spec §4).
+ */
+function wrapperSource(file: string): string {
+  return `import * as ${NAMESPACE_KEY} from ${JSON.stringify(file)};\nexport default { ${NAMESPACE_KEY} };\n`;
+}
+
+/**
+ * Loads and validates `deck.config.ts` in `root`. Returns an empty configuration when the file
+ * does not exist; throws a `ConfigError` for an invalid configuration.
+ */
+export async function loadDeckConfig(root: string): Promise<LoadedConfig> {
+  const file = normalizePath(join(await realpath(root), CONFIG_FILE));
+  if (!(await exists(file))) {
+    return { config: {}, file: null, dependencies: [] };
+  }
+  // The wrapper lives in a directory of its own, so loading writes nothing into the deck.
+  const directory = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
+  try {
+    const wrapper = join(directory, WRAPPER_FILE);
+    await writeFile(wrapper, wrapperSource(file));
+    const loaded = await loadConfigFromFile(LOAD_ENV, wrapper, root, 'silent', undefined, 'bundle');
+    const namespace: unknown =
+      loaded === null ? undefined : Reflect.get(loaded.config, NAMESPACE_KEY);
+    const exported: unknown =
+      typeof namespace === 'object' && namespace !== null
+        ? Reflect.get(namespace, 'default')
+        : undefined;
+    const wrapperPath = normalizePath(await realpath(wrapper));
+    return {
+      config: validateConfig(exported, CONFIG_FILE),
+      file,
+      dependencies: (loaded?.dependencies ?? [])
+        .map((dependency) => normalizePath(dependency))
+        .filter((dependency) => dependency !== wrapperPath),
+    };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}

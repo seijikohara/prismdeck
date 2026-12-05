@@ -5,6 +5,7 @@ const config: UserConfig = defineConfig({
     index: 'src/index.ts',
     'runtime/index': 'src/runtime/index.ts',
     'vite/index': 'src/vite/index.ts',
+    'cli/index': 'src/cli/index.ts',
   },
   format: 'esm',
   platform: 'neutral',

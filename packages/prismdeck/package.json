@@ -8,6 +8,9 @@
     "url": "git+https://github.com/seijikohara/prismdeck.git",
     "directory": "packages/prismdeck"
   },
+  "bin": {
+    "prismdeck": "./dist/cli/index.js"
+  },
   "files": [
     "dist"
   ],
@@ -39,6 +42,7 @@
     "@fontsource/zen-kaku-gothic-new": "catalog:",
     "@shikijs/markdown-it": "catalog:",
     "@shikijs/transformers": "catalog:",
+    "cac": "catalog:",
     "markdown-it": "catalog:",
     "shiki": "catalog:",
     "yaml": "catalog:"

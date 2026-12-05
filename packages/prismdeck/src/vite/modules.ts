@@ -2,6 +2,7 @@
  * The code of the virtual modules (spec §5.2). Each function returns the source text that the
  * plugin's `load` hook serves.
  */
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,10 +23,26 @@ const RUNTIME_STYLESHEETS: readonly string[] = [
 ];
 
 /**
- * The directory of the runtime style sheets. The plugin lives in `src/vite/` and, once built,
- * in `dist/vite/`; the style sheets live in `src/runtime/styles/` and `dist/runtime/styles/`.
+ * The places of the runtime style sheets relative to this module. The module lives in
+ * `src/vite/`; once built, it lives in `dist/vite/` or in a chunk directly in `dist/`, as the
+ * bundler shares it between the plugin and the CLI entries. The style sheets live in
+ * `src/runtime/styles/` and `dist/runtime/styles/`.
  */
-const RUNTIME_STYLES_DIRECTORY = new URL('../runtime/styles/', import.meta.url);
+const RUNTIME_STYLES_CANDIDATES: readonly string[] = ['../runtime/styles/', './runtime/styles/'];
+
+/** The directory of the runtime style sheets: the candidate that holds every sheet. */
+function runtimeStylesDirectory(): URL {
+  const directories = RUNTIME_STYLES_CANDIDATES.map((path) => new URL(path, import.meta.url));
+  const found = directories.find((directory) =>
+    RUNTIME_STYLESHEETS.every((name) => existsSync(new URL(name, directory))),
+  );
+  if (found === undefined) {
+    throw new Error(
+      `the runtime style sheets are missing next to ${fileURLToPath(import.meta.url)}`,
+    );
+  }
+  return found;
+}
 
 const ASSET_BINDING_PREFIX = '__prismdeck_asset_';
 const ATTRIBUTE_ESCAPE_FUNCTION = '__prismdeck_attribute';
@@ -103,8 +120,9 @@ export function themeModule(preset: Preset): string {
  */
 export function styleImports(preset: Preset): readonly string[] {
   const require = createRequire(import.meta.url);
+  const directory = runtimeStylesDirectory();
   const runtime = RUNTIME_STYLESHEETS.map((name) =>
-    normalizePath(fileURLToPath(new URL(name, RUNTIME_STYLES_DIRECTORY))),
+    normalizePath(fileURLToPath(new URL(name, directory))),
   );
   const fonts = preset.fonts.stylesheets.map((specifier) =>
     normalizePath(require.resolve(specifier)),
