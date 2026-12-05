@@ -5,6 +5,7 @@ import {
   type Pose,
   type Vec3,
   angleBetween,
+  cameraView,
   cardTransform,
   composePose,
   composeRotation,
@@ -196,13 +197,13 @@ describe('cardTransform', () => {
   test('is the translation and scale of the card at rest when the camera has the card pose', () => {
     expect(
       matrixError(
-        cardTransform(projection, STAGE, pose, pose, STAGE),
+        cardTransform(projection, STAGE, cameraView(pose), pose, STAGE),
         [1920, 0, 0, 0, 0, 1080, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
       ),
     ).toBeLessThan(MATRIX_TOLERANCE);
     expect(
       matrixError(
-        cardTransform(projection, STAGE, pose, pose, { width: 960, height: 540 }),
+        cardTransform(projection, STAGE, cameraView(pose), pose, { width: 960, height: 540 }),
         [960, 0, 0, 0, 0, 540, 0, 0, 0, 0, 1, 0, 480, 270, 0, 1],
       ),
     ).toBeLessThan(MATRIX_TOLERANCE);
@@ -212,7 +213,7 @@ describe('cardTransform', () => {
     const large: Pose = { position: pose.position, rotation: pose.rotation, scale: 2.5 };
     expect(
       matrixError(
-        cardTransform(projection, STAGE, large, large, STAGE),
+        cardTransform(projection, STAGE, cameraView(large), large, STAGE),
         [1920, 0, 0, 0, 0, 1080, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
       ),
     ).toBeLessThan(MATRIX_TOLERANCE);
@@ -223,7 +224,7 @@ describe('cardTransform', () => {
     const card: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 2 };
     expect(
       matrixError(
-        cardTransform(projection, STAGE, camera, card, STAGE),
+        cardTransform(projection, STAGE, cameraView(camera), card, STAGE),
         [3840, 0, 0, 0, 0, 2160, 0, 0, 0, 0, 1, 0, -960, -540, 0, 1],
       ),
     ).toBeLessThan(MATRIX_TOLERANCE);
@@ -235,7 +236,7 @@ describe('cardTransform', () => {
     const camera: Pose = { position: [-240, 130, 900], rotation: cameraTurn, scale: 1 };
     const card: Pose = { position: [310, -90, -650], rotation: cardTurn, scale: 1 };
     const size: CssSize = { width: 960, height: 540 };
-    const matrix = cardTransform(projection, STAGE, camera, card, size);
+    const matrix = cardTransform(projection, STAGE, cameraView(camera), card, size);
     const cameraMatrix = cssRotation(cameraTurn);
     const cardMatrix = cssRotation(cardTurn);
     const errors = UNIT_CORNERS.map(([u, v]) => {
@@ -262,7 +263,31 @@ describe('cardTransform', () => {
 
   test('writes into the matrix it is given', () => {
     const out = new Float32Array(16);
-    expect(cardTransform(projection, STAGE, pose, pose, STAGE, out)).toBe(out);
+    expect(cardTransform(projection, STAGE, cameraView(pose), pose, STAGE, out)).toBe(out);
+  });
+
+  test('gives the same matrix from one view reused for every card of a frame', () => {
+    const camera: Pose = { position: [-240, 130, 900], rotation: [0.2, -0.4, 0.1], scale: 1.3 };
+    const cards: Pose[] = [
+      pose,
+      { position: [310, -90, -650], rotation: [-0.3, 0.6, -0.2], scale: 1 },
+      { position: [0, 2000, -3000], rotation: [1.1, -2.4, 0.7], scale: 0.8 },
+    ];
+    const view = cameraView(camera);
+    const out = new Float32Array(16);
+    for (const card of cards) {
+      const fresh = cardTransform(projection, STAGE, cameraView(camera), card, STAGE);
+      expect(cardTransform(projection, STAGE, view, card, STAGE, out)).toEqual(fresh);
+    }
+  });
+
+  test('cameraView writes into the view it is given and replaces what it held', () => {
+    const view = cameraView(pose);
+    const camera: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 };
+    expect(cameraView(camera, view)).toBe(view);
+    expect(cardTransform(projection, STAGE, view, camera, STAGE)).toEqual(
+      cardTransform(projection, STAGE, cameraView(camera), camera, STAGE),
+    );
   });
 });
 

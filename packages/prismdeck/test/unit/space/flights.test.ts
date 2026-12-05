@@ -7,8 +7,9 @@ import {
   GRAND_TOUR_OUT_MS,
 } from '../../../src/runtime/deck/moves.ts';
 import { CAMERA_NEAR_W } from '../../../src/runtime/stage/constants.ts';
-import { arrange } from '../../../src/runtime/stage/space/arrangement.ts';
+import { arrange, deckPerspectivePx } from '../../../src/runtime/stage/space/arrangement.ts';
 import {
+  VANTAGE_SHARE,
   cameraAt,
   cardFlipFaces,
   drawsOtherCards,
@@ -23,8 +24,12 @@ import {
   type Pose,
   type Vec3,
   angleBetween,
+  cameraView,
+  cardTransform,
   dot,
+  projectPoint,
   rotateVector,
+  screenProjection,
   subtract,
 } from '../../../src/runtime/stage/space/math.ts';
 import { deckOf, screenCorners, stage } from './space-fixtures.ts';
@@ -265,6 +270,104 @@ describe('swoop', () => {
       }
     }
     expect(near).toEqual([]);
+  });
+});
+
+/** The corners of a unit square in the order of a quad's outline: TL, TR, BR, BL. */
+const OUTLINE: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+];
+
+/**
+ * The signed area of the screen quad that `transform` (cardTransform) maps the unit square
+ * to: positive when the card shows the right way round on a screen whose y grows downward.
+ */
+function signedArea(transform: Float32Array): number {
+  const points = OUTLINE.map(([u, v]) => projectPoint(transform, u, v));
+  return points.reduce((sum, [x, y], index) => {
+    const [nextX, nextY] = points[(index + 1) % points.length] ?? [x, y];
+    return sum + x * nextY - nextX * y;
+  }, 0);
+}
+
+/** The perspective w of the unit square's corner nearest the eye under `transform`. */
+function nearestW(transform: Float32Array): number {
+  const [, , , w0 = 0, , , , w1 = 0, , , , , , , , w3 = 0] = transform;
+  return Math.min(w3, w0 + w3, w1 + w3, w0 + w1 + w3);
+}
+
+describe('swoop and the fade of the other cards', () => {
+  test('never mirrors the card on screen, and other cards cross the near limit only while the energy is low', () => {
+    // The other cards show with the move's energy, which stays below a third over the
+    // first and last VANTAGE_SHARE of the flight; a card that comes nearer the eye than
+    // CAMERA_NEAR_W must do it there, where it is faint, so that its fade hides the cut.
+    const decks = [deckOf(11), deckOf(23, [1, 2, 3, 4]), deckOf(2)];
+    const found: string[] = [];
+    const matrix = new Float32Array(16);
+    for (const id of SPACE_IDS) {
+      for (const aspect of [0.5, 16 / 9, 2.9]) {
+        for (const slides of decks) {
+          const stageSize = stage(aspect);
+          const projection = screenProjection(stageSize, deckPerspectivePx(stageSize));
+          const space = arrange(id, slides, stageSize);
+          const cards = space.cards.flatMap((stack, slide) =>
+            stack.map((pose, step) => ({ name: `${slide}/${step}`, pose })),
+          );
+          const last = space.cards.length - 1;
+          const pairs: readonly (readonly [number, number])[] = [
+            [0, 1],
+            [1, 0],
+            [Math.floor(last / 2), Math.floor(last / 2) + 1],
+            [last, last - 1],
+            [0, last],
+            [last, 0],
+            [Math.floor(last / 3), Math.floor((2 * last) / 3)],
+          ];
+          for (const [fromSlide, toSlide] of pairs) {
+            const from = space.cards[fromSlide]?.at(-1);
+            const to = space.cards[toSlide]?.[0];
+            if (from === undefined || to === undefined || fromSlide === toSlide) {
+              continue;
+            }
+            for (const seed of [0, 0.37, 0.71]) {
+              let previous: { readonly t: number; readonly near: readonly boolean[] } | null = null;
+              for (const t of progresses(48)) {
+                const camera = cameraAt('particles', from, to, t, seed, space.overview);
+                const view = cameraView(camera);
+                const carrier = t <= 0.5 ? from : to;
+                const flight = `${id} ${aspect} ${slides.length} ${fromSlide}→${toSlide} ${seed} ${t}`;
+                if (
+                  signedArea(cardTransform(projection, stageSize, view, carrier, stageSize)) <= 0
+                ) {
+                  found.push(`${flight}: the card on screen is mirrored`);
+                }
+                const near = cards.map(
+                  (card) =>
+                    nearestW(
+                      cardTransform(projection, stageSize, view, card.pose, stageSize, matrix),
+                    ) < CAMERA_NEAR_W,
+                );
+                const before = previous;
+                if (before !== null) {
+                  const inWindow = before.t < VANTAGE_SHARE || t > 1 - VANTAGE_SHARE;
+                  cards.forEach((card, index) => {
+                    const crossed = near[index] !== before.near[index];
+                    if (crossed && card.pose !== carrier && !inWindow) {
+                      found.push(`${flight}: ${card.name} crosses the near limit`);
+                    }
+                  });
+                }
+                previous = { t, near };
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(found).toEqual([]);
   });
 });
 

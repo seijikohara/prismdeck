@@ -5,6 +5,7 @@ import { type DeckSpace, deckPerspectivePx } from '../../../src/runtime/stage/sp
 import {
   type Pose,
   type Vec3,
+  cameraView,
   cardTransform,
   inversePose,
   pointOf,
@@ -193,7 +194,7 @@ export function overlaps(space: DeckSpace, stageSize: CssSize): string[] {
 /** A card's corners seen from `camera`: screen x and y after the divide, and w. */
 export function screenCorners(camera: Pose, card: Pose, stageSize: CssSize): Vec3[] {
   const projection = screenProjection(stageSize, deckPerspectivePx(stageSize));
-  const matrix = cardTransform(projection, stageSize, camera, card, stageSize);
+  const matrix = cardTransform(projection, stageSize, cameraView(camera), card, stageSize);
   return [
     projectPoint(matrix, 0, 0),
     projectPoint(matrix, 1, 0),

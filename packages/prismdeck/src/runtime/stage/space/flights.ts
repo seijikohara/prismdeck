@@ -85,7 +85,7 @@ const GRAND_TOUR_HOLD_END =
  * While it pulls out and pushes in, it passes the cards near the end cards; in the first and
  * last 0.3 of the flight its energy, and so those cards' glow, stays below a third.
  */
-const VANTAGE_SHARE = 0.3;
+export const VANTAGE_SHARE = 0.3;
 /**
  * Progress by which the focus has moved over to the card flown to: past the handover (0.5)
  * by enough that the card is near the screen's center there.

@@ -2,18 +2,28 @@
  * Chrome contracts of WebGPU that the stage relies on: an adapter and a device, the element
  * upload of HTML in Canvas with its premultiplied rounding and its error for a plain element,
  * a device destroyed inside a `paint` handler, and the stage backend's shaders compiled and
- * drawn on the device: compositing, the backgrounds under their luminance cap, and the hero
- * effects.
+ * drawn on the device: compositing, the backgrounds under their luminance cap, the hero
+ * effects, and the cards of the spatial deck.
  */
 import { type TestContext, onTestFinished } from 'vitest';
 import { BACKGROUND_IDS, type BackgroundId } from '../../src/deck-data.ts';
 import { type AccentUniforms, accentUniforms } from '../../src/runtime/stage/accent-uniforms.ts';
-import type { StageBackend } from '../../src/runtime/stage/backend.ts';
+import type { Box, StageBackend } from '../../src/runtime/stage/backend.ts';
 import { CENTER } from '../../src/runtime/stage/background-motion.ts';
 import { hexToSrgb, luminance, srgbToLinear } from '../../src/runtime/stage/color.ts';
 import { BACKGROUND_MAX_LUMINANCE } from '../../src/runtime/stage/constants.ts';
+import {
+  CARD_BACK_ALPHA,
+  CARD_BACK_RGB,
+  type CardView,
+  cardFrame,
+  deckCamera,
+  viewCard,
+} from '../../src/runtime/stage/space/card-pass.ts';
+import type { Pose } from '../../src/runtime/stage/space/math.ts';
 import { BackgroundPass, backgroundKey } from '../../src/runtime/stage/webgpu/background.ts';
 import { createWebgpuBackend } from '../../src/runtime/stage/webgpu/backend.ts';
+import { effectCardKeys } from '../../src/runtime/stage/webgpu/cards.ts';
 import { PipelineCache } from '../../src/runtime/stage/webgpu/pipelines.ts';
 import { LDR_FORMAT } from '../../src/runtime/stage/webgpu/textures.ts';
 import { UniformRing } from '../../src/runtime/stage/webgpu/uniforms.ts';
@@ -364,5 +374,73 @@ test('the stage backend draws the hero slab and the glyph tube into the canvas',
   expect(edgeRed).toBeGreaterThanOrEqual(LIT);
   expect(insideRed).toBeLessThan(edgeRed / 4);
   expect(read(HERO_STAGE.width - 1, 0)).toEqual([0, 0, 0, 255]);
+  expect(errors).toEqual([]);
+});
+
+/** The cards test's canvas, in CSS px and texels alike. */
+const CARDS_STAGE = { width: 128, height: 64 };
+/** The camera of the cards test, and a card at its center at half the stage's size. */
+const CARDS_CAMERA: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 };
+const HALF_CARD: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 0.5 };
+/** A card at a quarter of the stage's size whose center lands on (16, 8) of the canvas. */
+const QUARTER_CARD: Pose = { position: [-48, -24, 0], rotation: [0, 0, 0], scale: 0.25 };
+/** An 8-bit channel of the plate may differ by this much from its premultiplied color. */
+const PLATE_TOLERANCE = 2;
+
+/** `card` as the cards test's camera sees it, drawn over `box`. */
+function cardInView(card: Pose, box: Box): CardView {
+  const view = viewCard(deckCamera(CARDS_CAMERA, CARDS_STAGE), card, box);
+  if (view === null) {
+    throw new Error('The card is in view');
+  }
+  return view;
+}
+
+test('the stage backend fades a card target across its bleed and draws faces and backs', async (context) => {
+  const canvas = mountCanvas(CARDS_STAGE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  // The cards drawn among an effect layer compile on the device too.
+  const pipelines = new PipelineCache(device);
+  await Promise.all(effectCardKeys(format).map((key) => pipelines.build(key)));
+  const card = cardFrame(CARDS_STAGE, 1);
+  const target = backend.createTarget(card.target, { mipmaps: true });
+  const face = cardInView(HALF_CARD, card.box);
+  const back = cardInView(QUARTER_CARD, card.box);
+  backend.frame((frame) => {
+    frame.pass(target, { clear: [1, 1, 1, 1] }, () => undefined);
+    frame.fadeBleed(target, card);
+    frame.generateMips(target);
+    frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+      pass.cards(
+        [
+          { kind: 'back', view: back, box: card.box, strength: 1 },
+          { kind: 'face', face: target.texture, view: face, box: card.box, opacity: 1 },
+        ],
+        CARDS_STAGE,
+      );
+    });
+  });
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  const texels = await readTexels(device, gpuContext.getCurrentTexture());
+  const read = (x: number, y: number): number[] =>
+    rgbaOf(texelAt(texels, CARDS_STAGE.width, x, y), format);
+  // The half-size card covers 32..96 × 16..48 CSS px; its bleed fades out 4 CSS px past that.
+  expect(read(64, 32)).toEqual(WHITE);
+  expect(read(40, 20)).toEqual(WHITE);
+  const [inBleed = 0] = read(64, 14);
+  expect(inBleed).toBeGreaterThan(0);
+  expect(inBleed).toBeLessThan(CHANNEL_MAX);
+  expect(read(64, 8)).toEqual([0, 0, 0, 255]);
+  expect(read(CARDS_STAGE.width - 1, CARDS_STAGE.height - 1)).toEqual([0, 0, 0, 255]);
+  // The quarter-size card shows its plate, premultiplied over black.
+  const drawn = read(16, 8);
+  const off = CARD_BACK_RGB.map((channel, index) =>
+    Math.abs((drawn[index] ?? 0) - channel * CARD_BACK_ALPHA * CHANNEL_MAX),
+  );
+  expect(Math.max(...off)).toBeLessThanOrEqual(PLATE_TOLERANCE);
   expect(errors).toEqual([]);
 });

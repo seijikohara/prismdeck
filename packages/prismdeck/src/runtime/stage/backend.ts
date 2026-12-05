@@ -10,6 +10,7 @@
 import type { AccentUniforms } from './accent-uniforms.ts';
 import type { PointerPosition } from './background-motion.ts';
 import type { GlyphFrame, SlabFrame } from './hero-effects.ts';
+import type { CardDraw, CardFrame } from './space/card-pass.ts';
 import type { TexelSize, TextureExtent } from './texels.ts';
 
 /** A rectangle in CSS px. */
@@ -87,6 +88,12 @@ export interface StageBackend {
    * allocation the device reports as failed later goes to `onError`.
    */
   createTarget(size: TexelSize, options?: TargetOptions): Target;
+  /**
+   * Frees the texture of a target made by `createTarget`, once no frame being recorded uses
+   * it; the target cannot be drawn into or read afterwards. A target of a lost device, or of
+   * a disposed backend, went with its device: deleting it does nothing.
+   */
+  deleteTarget(target: Target): void;
   /** Records one frame into one command encoder and submits it once; draws nothing while lost. */
   frame(record: (frame: FrameRecorder) => void): void;
   /**
@@ -122,6 +129,13 @@ export interface FrameRecorder {
   ): void;
   /** Fills the mip chain of a target made with `mipmaps` from its level 0; only outside a pass. */
   generateMips(target: Target): void;
+  /**
+   * Fades the card target `target`, laid out as `frame`, across its bleed: every channel of
+   * each texel outside the stage rectangle is scaled toward 0 at the target's border, and the
+   * stage rectangle keeps its texels exactly. A pass of its own that keeps the target; only
+   * outside a pass. Draws nothing without a bleed, or while its pipeline is not built.
+   */
+  fadeBleed(target: Target, frame: CardFrame): void;
 }
 
 export interface CompositeOptions {
@@ -169,7 +183,14 @@ export interface PassRecorder {
    * frame's. Draws nothing while the element has no snapshot or a pipeline is not built yet.
    */
   glyph(frame: GlyphFrame): void;
-  readonly cards: UnavailableDraw;
+  /**
+   * Draws the cards of the spatial deck in the order given, each blended over what the
+   * target holds: the caller sorts them back to front (`byDepth`) and expands each card into
+   * its draws (`cardDraws`). The pass's target is `css` CSS px. No face carries a `mask`: a
+   * masked face belongs to an effect layer. Draws nothing of a kind whose pipeline is not
+   * built yet.
+   */
+  cards(draws: readonly CardDraw[], css: CssSize): void;
   readonly transition: UnavailableDraw;
   readonly effect: UnavailableDraw;
 }

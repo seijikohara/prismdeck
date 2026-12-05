@@ -9,10 +9,12 @@ import {
 import type { StageBackend } from '../../../src/runtime/stage/backend.ts';
 import type { AccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
 import { CENTER } from '../../../src/runtime/stage/background-motion.ts';
+import { type CardDraw, cardFrame } from '../../../src/runtime/stage/space/card-pass.ts';
 import { createWebgpuBackend, stillFrameKeys } from '../../../src/runtime/stage/webgpu/backend.ts';
 import type { Gpu } from '../../../src/runtime/stage/webgpu/device.ts';
 
 const BOX = { x: 0, y: 0, width: 1920, height: 1080 };
+const UNIT_BOX = { x: 0, y: 0, width: 1, height: 1 };
 const CSS = { width: 1920, height: 1080 };
 const WHOLE = { u: 1, v: 1 };
 const BLACK = [0, 0, 0, 1] as const;
@@ -85,6 +87,9 @@ test('builds the still-frame pipelines before ready resolves', async () => {
     'hero slab (over|rgba8unorm|none)',
     'hero glyph (additive|rgba8unorm|none)',
     'glyph field (replace|rgba8unorm|none)',
+    'card face (over|bgra8unorm|none)',
+    'card back (over|bgra8unorm|none)',
+    'card bleed (multiply|rgba8unorm|none)',
   ]);
   calls.finishBuilds();
   await backend.ready;
@@ -246,7 +251,7 @@ test('throws from the draws of later passes, and from outside-only calls inside 
   const thrown: string[] = [];
   backend.frame((frame) => {
     frame.pass('canvas', 'keep', (pass) => {
-      for (const draw of [pass.cards, pass.transition, pass.effect]) {
+      for (const draw of [pass.transition, pass.effect]) {
         try {
           draw();
         } catch (error) {
@@ -258,11 +263,103 @@ test('throws from the draws of later passes, and from outside-only calls inside 
         frame.generateMips(target);
       }).toThrow('generateMips()');
       expect(() => {
+        frame.fadeBleed(target, cardFrame({ width: 8, height: 8 }, 1));
+      }).toThrow('fadeBleed()');
+      expect(() => {
         frame.pass(target, 'keep', () => undefined);
       }).toThrow('another pass');
     });
   });
-  expect(thrown).toEqual(Array.from({ length: 3 }, () => 'Error: not available'));
+  expect(thrown).toEqual(Array.from({ length: 2 }, () => 'Error: not available'));
+});
+
+test('draws the cards into the canvas in the order given', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  const view = {
+    transform: new Float32Array([1920, 0, 0, 0, 0, 1080, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+    front: true,
+    depth: 1,
+    nearest: 1,
+  };
+  const draws: CardDraw[] = [
+    { kind: 'back', view, box: UNIT_BOX, strength: 0.5 },
+    { kind: 'face', face: texture(gpu, 'thumbnail'), view, box: UNIT_BOX, opacity: 1 },
+  ];
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.pass('canvas', 'keep', (pass) => {
+      pass.cards(draws, CSS);
+    });
+  });
+  expect(drawLines(calls, start)).toEqual([
+    'texture canvas',
+    'render prismdeck canvas into canvas load',
+    '  pipeline card back (over|bgra8unorm|none)',
+    '  draw 4',
+    '  pipeline card face (over|bgra8unorm|none)',
+    '  draw 4',
+    'end',
+    'submit 1',
+  ]);
+});
+
+test('fades a card target across its bleed in a pass of its own that keeps the target', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  const card = cardFrame(CSS, 0.5);
+  const target = backend.createTarget(card.target, { mipmaps: true });
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.fadeBleed(target, card);
+  });
+  const name = `prismdeck target ${card.target.width}×${card.target.height}`;
+  expect(drawLines(calls, start)).toEqual([
+    `render prismdeck card bleed into ${name}@0 load`,
+    '  pipeline card bleed (multiply|rgba8unorm|none)',
+    '  draw 3',
+    'end',
+    'submit 1',
+  ]);
+});
+
+test('deleteTarget destroys the texture once no frame being recorded uses it', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  const kept = backend.createTarget({ width: 8, height: 8 });
+  const dropped = backend.createTarget({ width: 4, height: 4 });
+  backend.deleteTarget(dropped);
+  expect(calls.log.at(-1)).toBe('destroy prismdeck target 4×4');
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.pass(kept, 'keep', () => undefined);
+    backend.deleteTarget(kept);
+    expect(drawLines(calls, start)).not.toContain('destroy prismdeck target 8×8');
+  });
+  expect(drawLines(calls, start).slice(-2)).toEqual(['submit 1', 'destroy prismdeck target 8×8']);
+  // A deleted target is no longer the backend's to draw into.
+  expect(() => {
+    backend.frame((frame) => {
+      frame.pass(kept, 'keep', () => undefined);
+    });
+  }).toThrow('not made by this backend');
+});
+
+test('deleteTarget forgets a target of a lost device without destroying anything', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend, onLost } = await backendOn(gpu);
+  await backend.ready;
+  const target = backend.createTarget({ width: 8, height: 8 });
+  calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  const start = calls.log.length;
+  backend.deleteTarget(target);
+  expect(drawLines(calls, start)).toEqual([]);
 });
 
 test('a lost device stops drawing, calls onLost, and restore() configures a new device', async () => {

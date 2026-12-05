@@ -4,9 +4,11 @@
  * 'canvas'), cleared or kept, and each draw takes the pipeline of its blend and the pass's
  * format from the device's PipelineCache. The still frame's pipelines are built before `ready`
  * resolves: the deck's background into rgba8unorm targets; compositing, the hero slab and the
- * hero glyph into the canvas and into rgba8unorm targets; the glyph's distance field; and the
- * rgba8unorm mip chains. A draw or a mip chain whose pipeline is still building (a target
- * format the still frame does not use, right after `createTarget`) is left out of its frame.
+ * hero glyph into the canvas and into rgba8unorm targets; the glyph's distance field; the
+ * rgba8unorm mip chains; and the cards' faces and backs into the canvas and the fade of their
+ * rgba8unorm targets across the bleed (`cards.ts`). A draw or a mip chain whose pipeline is
+ * still building (a target format the still frame does not use, right after `createTarget`)
+ * is left out of its frame.
  * A glyph's distance field, built once per upload, goes in a command buffer of its own,
  * submitted before the frame's. Targets hold their top in row 0, like the element snapshots,
  * so a composite reads both alike.
@@ -35,6 +37,7 @@ import type { BackgroundId } from '../../../deck-data.ts';
 import { PassGuard } from '../pass-guard.ts';
 import type { TexelSize } from '../texels.ts';
 import { BackgroundPass, backgroundKey } from './background.ts';
+import { CardsPass, cardKeys } from './cards.ts';
 import { CompositePass, compositeKey } from './composite.ts';
 import { type Gpu, Retirement, requestGpu } from './device.ts';
 import { GLYPH_FIELD_KEY, HeroPass, glyphKey, slabKey } from './hero.ts';
@@ -65,6 +68,7 @@ interface DeviceState {
   readonly composite: CompositePass;
   readonly background: BackgroundPass;
   readonly hero: HeroPass;
+  readonly cards: CardsPass;
   readonly mips: MipGenerator;
   readonly timer: GpuTimer | null;
 }
@@ -96,12 +100,16 @@ function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
     composite: new CompositePass(device, pipelines, uniforms),
     background: new BackgroundPass(device, pipelines, uniforms, inputs.background),
     hero: new HeroPass(device, pipelines, uniforms, inputs.store, inputs.retire),
+    cards: new CardsPass(gpu, pipelines, uniforms),
     mips: new MipGenerator(device, pipelines),
     timer: gpu.timestamps ? new GpuTimer(device) : null,
   };
 }
 
-/** The pipelines a still frame draws with, for the deck's `background`. */
+/**
+ * The pipelines a still frame draws with, for the deck's `background`, and the cards'
+ * pipelines, so that the first move waits for none.
+ */
 export function stillFrameKeys(
   canvasFormat: GPUTextureFormat,
   background: BackgroundId,
@@ -113,6 +121,7 @@ export function stillFrameKeys(
     backgroundKey(background, LDR_FORMAT),
     ...formats.flatMap((format) => [slabKey(format), glyphKey(format)]),
     GLYPH_FIELD_KEY,
+    ...cardKeys(canvasFormat),
   ];
 }
 
@@ -296,6 +305,14 @@ class WebgpuBackend implements StageBackend {
       view: texture.createView({ baseMipLevel: 0, mipLevelCount: 1 }),
     });
     return target;
+  }
+
+  deleteTarget(target: Target): void {
+    if (!this.#targets.delete(target)) {
+      // A target of a lost device, or of a disposed backend, went with its device.
+      return;
+    }
+    this.#retireTexture(target.texture);
   }
 
   frame(record: (frame: FrameRecorder) => void): void {
@@ -518,6 +535,22 @@ class WebgpuBackend implements StageBackend {
           timed === null || timer === null ? undefined : () => timer.passWrites(timed, 'target');
         state.mips.generate(encoder, target.texture, timestamps);
       },
+      fadeBleed: (target, card) => {
+        guard.outside('fadeBleed');
+        const { view, format } = this.#own(target);
+        const timestampWrites =
+          timed === null ? undefined : state.timer?.passWrites(timed, 'target');
+        const pass = encoder.beginRenderPass({
+          label: 'prismdeck card bleed',
+          colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }],
+          ...(timestampWrites === undefined ? {} : { timestampWrites }),
+        });
+        try {
+          state.cards.fadeBleed(pass, format, card);
+        } finally {
+          pass.end();
+        }
+      },
     };
   }
 
@@ -545,7 +578,9 @@ class WebgpuBackend implements StageBackend {
       glyph: (frame) => {
         state.hero.glyph(pass, format, frame);
       },
-      cards: unavailable,
+      cards: (draws, css) => {
+        state.cards.draw(pass, format, draws, css);
+      },
       transition: unavailable,
       effect: unavailable,
     };

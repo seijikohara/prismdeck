@@ -185,16 +185,136 @@ const HALF = 0.5;
 /** Above this |sin(y)|, the angles of a rotation are in gimbal lock and z is set to 0. */
 const GIMBAL_LOCK_SINE = 1 - 1e-12;
 
+/** Entries of a quaternion and of a 3×3 rotation matrix. */
+const QUAT_SIZE = 4;
+const ROTATION_SIZE = 9;
+
+/**
+ * Double-precision scratch space of the rotation writers below: a quaternion and a rotation
+ * matrix. The tuple functions read their results from it, so both paths compute alike.
+ */
+const quatScratch = new Float64Array(QUAT_SIZE);
+const rotationScratch = new Float64Array(ROTATION_SIZE);
+const angleScratch = new Float64Array(3);
+
+/** Writes a ⊗ b (Hamilton product: rotates by b first, then by a) into `out` at `at`. */
+function writeQuatProduct(
+  ax: number,
+  ay: number,
+  az: number,
+  aw: number,
+  bx: number,
+  by: number,
+  bz: number,
+  bw: number,
+  out: Float64Array,
+  at: number,
+): void {
+  const x = aw * bx + ax * bw + ay * bz - az * by;
+  const y = aw * by - ax * bz + ay * bw + az * bx;
+  const z = aw * bz + ax * by - ay * bx + az * bw;
+  const w = aw * bw - ax * bx - ay * by - az * bz;
+  out[at] = x;
+  out[at + 1] = y;
+  out[at + 2] = z;
+  out[at + 3] = w;
+}
+
+/** Writes the quaternion of CSS `rotateX(x) rotateY(y) rotateZ(z)` into `out` at `at`. */
+function writeQuatOf(x: number, y: number, z: number, out: Float64Array, at: number): void {
+  const sx = Math.sin(x * HALF);
+  const cx = Math.cos(x * HALF);
+  const sy = Math.sin(y * HALF);
+  const cy = Math.cos(y * HALF);
+  const sz = Math.sin(z * HALF);
+  const cz = Math.cos(z * HALF);
+  // (rotateX ⊗ rotateY) ⊗ rotateZ, each the full product with its zero components.
+  writeQuatProduct(sx, 0, 0, cx, 0, sy, 0, cy, out, at);
+  writeQuatProduct(
+    out[at] ?? 0,
+    out[at + 1] ?? 0,
+    out[at + 2] ?? 0,
+    out[at + 3] ?? 0,
+    0,
+    0,
+    sz,
+    cz,
+    out,
+    at,
+  );
+}
+
+/**
+ * Writes the 3×3 rotation matrix of the quaternion (x, y, z, w) as 9 column-major entries
+ * into `out` at `at`. A quaternion that is not of unit length still counts as the rotation
+ * it points to.
+ */
+function writeQuatMatrix(
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  out: Float64Array,
+  at: number,
+): void {
+  const s = 2 / (x * x + y * y + z * z + w * w);
+  out[at] = 1 - s * (y * y + z * z);
+  out[at + 1] = s * (x * y + z * w);
+  out[at + 2] = s * (x * z - y * w);
+  out[at + 3] = s * (x * y - z * w);
+  out[at + 4] = 1 - s * (x * x + z * z);
+  out[at + 5] = s * (y * z + x * w);
+  out[at + 6] = s * (x * z + y * w);
+  out[at + 7] = s * (y * z - x * w);
+  out[at + 8] = 1 - s * (x * x + y * y);
+}
+
+/**
+ * Writes the angles of the quaternion (x, y, z, w), composed like CSS `rotateX(x)
+ * rotateY(y) rotateZ(z)`, into `out` at `at`. For the matrix R = Rx · Ry · Rz:
+ * R₀₂ = sin y, R₁₂ = −sin x cos y, R₂₂ = cos x cos y, R₀₁ = −cos y sin z,
+ * R₀₀ = cos y cos z. In gimbal lock (cos y = 0) only x ± z is defined; z is then 0.
+ */
+function writeAnglesOf(
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  out: Float64Array,
+  at: number,
+): void {
+  const m = rotationScratch;
+  writeQuatMatrix(x, y, z, w, m, 0);
+  // Column-major: R₁₀ and R₂₀ (entries 1 and 2) are not needed.
+  const m00 = m[0] ?? 0;
+  const m01 = m[3] ?? 0;
+  const m11 = m[4] ?? 0;
+  const m21 = m[5] ?? 0;
+  const m02 = m[6] ?? 0;
+  const m12 = m[7] ?? 0;
+  const m22 = m[8] ?? 0;
+  const sineY = Math.min(Math.max(m02, -1), 1);
+  const angleY = Math.asin(sineY);
+  if (Math.abs(sineY) > GIMBAL_LOCK_SINE) {
+    out[at] = Math.atan2(m21, m11);
+    out[at + 1] = angleY;
+    out[at + 2] = 0;
+    return;
+  }
+  out[at] = Math.atan2(-m12, m22);
+  out[at + 1] = angleY;
+  out[at + 2] = Math.atan2(-m01, m00);
+}
+
+/** The quaternion held in `storage` at `at`. */
+function quatAt(storage: Float64Array, at: number): Quat {
+  return [storage[at] ?? 0, storage[at + 1] ?? 0, storage[at + 2] ?? 0, storage[at + 3] ?? 0];
+}
+
 /** a ⊗ b (Hamilton product): rotates by b first, then by a. */
 function quatMultiply(a: Quat, b: Quat): Quat {
-  const [ax, ay, az, aw] = a;
-  const [bx, by, bz, bw] = b;
-  return [
-    aw * bx + ax * bw + ay * bz - az * by,
-    aw * by - ax * bz + ay * bw + az * bx,
-    aw * bz + ax * by - ay * bx + az * bw,
-    aw * bw - ax * bx - ay * by - az * bz,
-  ];
+  writeQuatProduct(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], quatScratch, 0);
+  return quatAt(quatScratch, 0);
 }
 
 function quatNormalize([x, y, z, w]: Quat): Quat {
@@ -203,50 +323,21 @@ function quatNormalize([x, y, z, w]: Quat): Quat {
 }
 
 /** The quaternion of CSS `rotateX(x) rotateY(y) rotateZ(z)`. */
-function quatOf([x, y, z]: Vec3): Quat {
-  const sx = Math.sin(x * HALF);
-  const cx = Math.cos(x * HALF);
-  const sy = Math.sin(y * HALF);
-  const cy = Math.cos(y * HALF);
-  const sz = Math.sin(z * HALF);
-  const cz = Math.cos(z * HALF);
-  return quatMultiply(quatMultiply([sx, 0, 0, cx], [0, sy, 0, cy]), [0, 0, sz, cz]);
+function quatOf(rotation: Vec3): Quat {
+  writeQuatOf(rotation[0], rotation[1], rotation[2], quatScratch, 0);
+  return quatAt(quatScratch, 0);
 }
 
-/**
- * The 3×3 rotation matrix of a quaternion as 9 column-major entries. A quaternion that is
- * not of unit length still counts as the rotation it points to.
- */
-function quatMatrix([x, y, z, w]: Quat): readonly number[] {
-  const s = 2 / (x * x + y * y + z * z + w * w);
-  return [
-    1 - s * (y * y + z * z),
-    s * (x * y + z * w),
-    s * (x * z - y * w),
-    s * (x * y - z * w),
-    1 - s * (x * x + z * z),
-    s * (y * z + x * w),
-    s * (x * z + y * w),
-    s * (y * z - x * w),
-    1 - s * (x * x + y * y),
-  ];
+/** The 3×3 rotation matrix of a quaternion as 9 column-major entries (writeQuatMatrix). */
+function quatMatrix(q: Quat): readonly number[] {
+  writeQuatMatrix(q[0], q[1], q[2], q[3], rotationScratch, 0);
+  return [...rotationScratch];
 }
 
-/**
- * The angles of a quaternion, composed like CSS `rotateX(x) rotateY(y) rotateZ(z)`. For the
- * matrix R = Rx · Ry · Rz: R₀₂ = sin y, R₁₂ = −sin x cos y, R₂₂ = cos x cos y,
- * R₀₁ = −cos y sin z, R₀₀ = cos y cos z. In gimbal lock (cos y = 0) only x ± z is defined;
- * z is then 0.
- */
+/** The angles of a quaternion (writeAnglesOf). */
 function anglesOf(q: Quat): Vec3 {
-  // Column-major: R₁₀ and R₂₀ (entries 1 and 2) are not needed.
-  const [m00 = 0, , , m01 = 0, m11 = 0, m21 = 0, m02 = 0, m12 = 0, m22 = 0] = quatMatrix(q);
-  const sineY = Math.min(Math.max(m02, -1), 1);
-  const y = Math.asin(sineY);
-  if (Math.abs(sineY) > GIMBAL_LOCK_SINE) {
-    return [Math.atan2(m21, m11), y, 0];
-  }
-  return [Math.atan2(-m12, m22), y, Math.atan2(-m01, m00)];
+  writeAnglesOf(q[0], q[1], q[2], q[3], angleScratch, 0);
+  return [angleScratch[0] ?? 0, angleScratch[1] ?? 0, angleScratch[2] ?? 0];
 }
 
 /** `v` turned by `rotation`. */
@@ -410,10 +501,102 @@ export function screenProjection(
   return out;
 }
 
+/** Where a CameraView keeps the parts of its camera's inverse pose. */
+const VIEW_QUAT_AT = 0;
+const VIEW_ROTATION_AT = VIEW_QUAT_AT + QUAT_SIZE;
+const VIEW_POSITION_AT = VIEW_ROTATION_AT + ROTATION_SIZE;
+const VIEW_SCALE_AT = VIEW_POSITION_AT + 3;
+const VIEW_SIZE = VIEW_SCALE_AT + 1;
+/** Columns of a column-major 3×3 matrix. */
+const COLUMN_Y = 3;
+const COLUMN_Z = 6;
+
+/**
+ * A camera prepared for cardTransform: the parts of its inverse pose that every card of a
+ * frame shares, in double-precision storage that `cameraView` writes again each frame.
+ */
+export interface CameraView {
+  /** The inverse rotation's quaternion and matrix, the inverse position and the scale. */
+  readonly inverse: Float64Array;
+}
+
+/** Storage for one camera view. */
+function createCameraView(): CameraView {
+  return { inverse: new Float64Array(VIEW_SIZE) };
+}
+
+/** Scratch space of cameraView and cardTransform, so that neither allocates. */
+const cameraQuat = new Float64Array(QUAT_SIZE);
+const cardQuat = new Float64Array(QUAT_SIZE);
+const relativeQuat = new Float64Array(QUAT_SIZE);
+const relativeAngles = new Float64Array(3);
+const relativePosition = new Float64Array(3);
+const relativeRotation = new Float64Array(ROTATION_SIZE);
+const localScratch = new Float64Array(MATRIX_SIZE);
+
+/** Writes `rotation` (column-major 3×3 at `at` of `matrix`) applied to (x, y, z) into `out`. */
+function writeTurned(
+  matrix: Float64Array,
+  at: number,
+  x: number,
+  y: number,
+  z: number,
+  out: Float64Array,
+): void {
+  for (let axis = 0; axis < 3; axis += 1) {
+    out[axis] =
+      (matrix[at + axis] ?? 0) * x +
+      (matrix[at + COLUMN_Y + axis] ?? 0) * y +
+      (matrix[at + COLUMN_Z + axis] ?? 0) * z;
+  }
+}
+
+/**
+ * Writes the view of `camera` into `out`: inversePose(camera), held as composePose reads
+ * it. A frame makes the view once and passes it to cardTransform for every card.
+ */
+export function cameraView(camera: Pose, out: CameraView = createCameraView()): CameraView {
+  const view = out.inverse;
+  // inverseRotation: the angles of the conjugate quaternion, turned back into a quaternion
+  // and a matrix the way rotateVector and composeRotation turn them.
+  writeQuatOf(camera.rotation[0], camera.rotation[1], camera.rotation[2], cameraQuat, 0);
+  writeAnglesOf(
+    -(cameraQuat[0] ?? 0),
+    -(cameraQuat[1] ?? 0),
+    -(cameraQuat[2] ?? 0),
+    cameraQuat[3] ?? 0,
+    relativeAngles,
+    0,
+  );
+  writeQuatOf(
+    relativeAngles[0] ?? 0,
+    relativeAngles[1] ?? 0,
+    relativeAngles[2] ?? 0,
+    view,
+    VIEW_QUAT_AT,
+  );
+  writeQuatMatrix(
+    view[VIEW_QUAT_AT] ?? 0,
+    view[VIEW_QUAT_AT + 1] ?? 0,
+    view[VIEW_QUAT_AT + 2] ?? 0,
+    view[VIEW_QUAT_AT + 3] ?? 0,
+    view,
+    VIEW_ROTATION_AT,
+  );
+  const scale = 1 / camera.scale;
+  view[VIEW_SCALE_AT] = scale;
+  const [x, y, z] = camera.position;
+  writeTurned(view, VIEW_ROTATION_AT, x, y, z, relativePosition);
+  for (let axis = 0; axis < 3; axis += 1) {
+    view[VIEW_POSITION_AT + axis] = (relativePosition[axis] ?? 0) * -scale;
+  }
+  return out;
+}
+
 /**
  * Maps the unit quad (0..1) of a card of `cardSize` CSS px to canvas CSS px (homogeneous):
  * the transform the card's face is drawn through. `projection` is the screenProjection of
- * `stage`.
+ * `stage`, and `view` the cameraView of the camera.
  *
  * The card's pose as seen from the camera is placed at the stage center and projected. When
  * the camera has the card's pose, the result is the translation that puts the card's
@@ -423,43 +606,94 @@ export function screenProjection(
  * The unit quad lies in the z = 0 plane, so the z column does not affect where its points
  * go; it is set to (0, 0, 1, 0) so that the result at rest equals the translation and scale
  * exactly. The result is valid only for z = 0 points.
+ *
+ * Every card of every frame goes through this function, so it allocates nothing: it works
+ * in scratch space and writes `out`.
  */
 export function cardTransform(
   projection: Mat4,
   stage: CssSize,
-  camera: Pose,
+  view: CameraView,
   card: Pose,
   cardSize: CssSize,
   out: Mat4 = newMatrix(),
 ): Mat4 {
-  // Composing poses rather than multiplying matrices makes the relative pose exactly the
-  // identity when the camera has the card's pose.
-  const relative = composePose(inversePose(camera), card);
-  const [r0 = 0, r1 = 0, r2 = 0, r3 = 0, r4 = 0, r5 = 0] = quatMatrix(quatOf(relative.rotation));
-  const s = relative.scale;
+  // The relative pose composePose(inversePose(camera), card), worked out of the view as
+  // composePose and pointOf work it out: composing poses rather than multiplying matrices
+  // makes the relative pose exactly the identity when the camera has the card's pose.
+  const inverse = view.inverse;
+  const inverseScale = inverse[VIEW_SCALE_AT] ?? 1;
+  const [cardX, cardY, cardZ] = card.position;
+  writeTurned(inverse, VIEW_ROTATION_AT, cardX, cardY, cardZ, relativePosition);
+  const x = (inverse[VIEW_POSITION_AT] ?? 0) + (relativePosition[0] ?? 0) * inverseScale;
+  const y = (inverse[VIEW_POSITION_AT + 1] ?? 0) + (relativePosition[1] ?? 0) * inverseScale;
+  const z = (inverse[VIEW_POSITION_AT + 2] ?? 0) + (relativePosition[2] ?? 0) * inverseScale;
+  writeQuatOf(card.rotation[0], card.rotation[1], card.rotation[2], cardQuat, 0);
+  writeQuatProduct(
+    inverse[VIEW_QUAT_AT] ?? 0,
+    inverse[VIEW_QUAT_AT + 1] ?? 0,
+    inverse[VIEW_QUAT_AT + 2] ?? 0,
+    inverse[VIEW_QUAT_AT + 3] ?? 0,
+    cardQuat[0] ?? 0,
+    cardQuat[1] ?? 0,
+    cardQuat[2] ?? 0,
+    cardQuat[3] ?? 0,
+    relativeQuat,
+    0,
+  );
+  // The relative rotation goes through its angles, as composeRotation returns it.
+  writeAnglesOf(
+    relativeQuat[0] ?? 0,
+    relativeQuat[1] ?? 0,
+    relativeQuat[2] ?? 0,
+    relativeQuat[3] ?? 0,
+    relativeAngles,
+    0,
+  );
+  writeQuatOf(
+    relativeAngles[0] ?? 0,
+    relativeAngles[1] ?? 0,
+    relativeAngles[2] ?? 0,
+    relativeQuat,
+    0,
+  );
+  writeQuatMatrix(
+    relativeQuat[0] ?? 0,
+    relativeQuat[1] ?? 0,
+    relativeQuat[2] ?? 0,
+    relativeQuat[3] ?? 0,
+    relativeRotation,
+    0,
+  );
+  const r = relativeRotation;
+  const r0 = r[0] ?? 0;
+  const r1 = r[1] ?? 0;
+  const r2 = r[2] ?? 0;
+  const r3 = r[3] ?? 0;
+  const r4 = r[4] ?? 0;
+  const r5 = r[5] ?? 0;
+  const s = inverseScale * card.scale;
   const width = cardSize.width * s;
   const height = cardSize.height * s;
-  const [offsetX, offsetY, offsetZ] = rotateVector(relative.rotation, [-width / 2, -height / 2, 0]);
-  const [x, y, z] = relative.position;
-  // T(c) · T(relative.position) · R(relative.rotation) · S(s) · T(−size/2) · S(size).
-  const local = [
-    r0 * width,
-    r1 * width,
-    r2 * width,
-    0,
-    r3 * height,
-    r4 * height,
-    r5 * height,
-    0,
-    0,
-    0,
-    1,
-    0,
-    stage.width / 2 + x + offsetX,
-    stage.height / 2 + y + offsetY,
-    z + offsetZ,
-    1,
-  ];
+  // The top-left corner, −size/2, turned by the relative rotation.
+  writeTurned(r, 0, -width / 2, -height / 2, 0, relativePosition);
+  const offsetX = relativePosition[0] ?? 0;
+  const offsetY = relativePosition[1] ?? 0;
+  const offsetZ = relativePosition[2] ?? 0;
+  // T(c) · T(relative position) · R(relative rotation) · S(s) · T(−size/2) · S(size).
+  const local = localScratch;
+  local.fill(0);
+  local[0] = r0 * width;
+  local[1] = r1 * width;
+  local[2] = r2 * width;
+  local[4] = r3 * height;
+  local[5] = r4 * height;
+  local[6] = r5 * height;
+  local[10] = 1;
+  local[TRANSLATION_X] = stage.width / 2 + x + offsetX;
+  local[TRANSLATION_Y] = stage.height / 2 + y + offsetY;
+  local[TRANSLATION_Z] = z + offsetZ;
+  local[15] = 1;
   for (let column = 0; column < MATRIX_DIMENSION; column += 1) {
     for (let row = 0; row < MATRIX_DIMENSION; row += 1) {
       let sum = 0;
