@@ -63,19 +63,21 @@ fn keptFaceColor(reading: FaceReading) -> vec4f {
     card.opacity;
 }
 
-// A fragment the pass does not keep is discarded: it neither reads the face nor blends.
+// A fragment the pass does not keep is discarded: it neither reads the face nor blends. The
+// edge glow (card.wgsl glowColor) is worked out first: it reads derivatives.
 @fragment
 fn splitFace(varyings: QuadVertex) -> @location(0) vec4f {
   let reading = faceReading(varyings.local);
+  let glow = glowColor(varyings.local);
   if (!keptBesideLayer(varyings.local)) {
     discard;
   }
-  return keptFaceColor(reading);
+  return overGlow(keptFaceColor(reading), glow);
 }
 
 @fragment
 fn splitBack(varyings: QuadVertex) -> @location(0) vec4f {
-  // Worked out before the layer decides: its antialiasing reads derivatives.
+  // Worked out before the layer decides: its antialiasing and its glow read derivatives.
   let color = backColor(varyings.local);
   if (!keptBesideLayer(varyings.local)) {
     discard;

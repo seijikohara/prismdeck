@@ -386,6 +386,10 @@ const HALF_CARD: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 0.5 }
 const QUARTER_CARD: Pose = { position: [-48, -24, 0], rotation: [0, 0, 0], scale: 0.25 };
 /** An 8-bit channel of the plate may differ by this much from its premultiplied color. */
 const PLATE_TOLERANCE = 2;
+/** The edge glow of the half-size card: in full, red from edge to edge, so it tints the bleed. */
+const RED_GLOW = { strength: 1, gradient: { a: [1, 0, 0], b: [1, 0, 0] } } as const;
+/** The quarter-size card at rest: no glow. */
+const NO_GLOW = { strength: 0, gradient: { a: [1, 0, 0], b: [1, 0, 0] } } as const;
 
 /** `card` as the cards test's camera sees it, drawn over `box`. */
 function cardInView(card: Pose, box: Box): CardView {
@@ -414,8 +418,15 @@ test('the stage backend fades a card target across its bleed and draws faces and
     frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
       pass.cards(
         [
-          { kind: 'back', view: back, box: card.box, strength: 1 },
-          { kind: 'face', face: target.texture, view: face, box: card.box, opacity: 1 },
+          { kind: 'back', view: back, box: card.box, strength: 1, glow: NO_GLOW },
+          {
+            kind: 'face',
+            face: target.texture,
+            view: face,
+            box: card.box,
+            opacity: 1,
+            glow: RED_GLOW,
+          },
         ],
         CARDS_STAGE,
       );
@@ -428,12 +439,14 @@ test('the stage backend fades a card target across its bleed and draws faces and
   const texels = await readTexels(device, gpuContext.getCurrentTexture());
   const read = (x: number, y: number): number[] =>
     rgbaOf(texelAt(texels, CARDS_STAGE.width, x, y), format);
-  // The half-size card covers 32..96 × 16..48 CSS px; its bleed fades out 4 CSS px past that.
+  // The half-size card covers 32..96 × 16..48 CSS px; its bleed fades out 4 CSS px past that,
+  // over the red edge glow, which leaves the card itself untouched.
   expect(read(64, 32)).toEqual(WHITE);
   expect(read(40, 20)).toEqual(WHITE);
-  const [inBleed = 0] = read(64, 14);
+  const [glowRed = 0, inBleed = 0] = read(64, 14);
   expect(inBleed).toBeGreaterThan(0);
   expect(inBleed).toBeLessThan(CHANNEL_MAX);
+  expect(glowRed).toBeGreaterThan(inBleed);
   expect(read(64, 8)).toEqual([0, 0, 0, 255]);
   expect(read(CARDS_STAGE.width - 1, CARDS_STAGE.height - 1)).toEqual([0, 0, 0, 255]);
   // The quarter-size card shows its plate, premultiplied over black.

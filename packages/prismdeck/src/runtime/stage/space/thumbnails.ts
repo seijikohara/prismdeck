@@ -37,6 +37,7 @@ import {
   THUMBNAIL_MIN_SIZE,
   THUMBNAIL_SIZE,
 } from '../constants.ts';
+import type { EffectColors } from '../hero-effects.ts';
 import { PageLayer } from '../page-layer.ts';
 import { type TexelSize, mipLevels } from '../texels.ts';
 import type { ViewState } from '../types.ts';
@@ -164,13 +165,19 @@ export interface ThumbnailSet {
 export interface ThumbnailCard {
   readonly pose: Pose;
   readonly texture: GPUTexture;
+  /** Its slide's gradient, which its edge glows with. */
+  readonly gradient: EffectColors;
 }
 
-/** The cards of `space` that have a thumbnail in `set`, but `live` (a move's live cards). */
+/**
+ * The cards of `space` that have a thumbnail in `set`, but `live` (a move's live cards), each
+ * with its slide's gradient in `gradients` (slideGradient, one per slide).
+ */
 export function thumbnailCards(
   set: Pick<ThumbnailSet, 'texture'>,
   space: DeckSpace,
   live: readonly Position[],
+  gradients: readonly EffectColors[],
 ): ThumbnailCard[] {
   const cards: ThumbnailCard[] = [];
   space.cards.forEach((stack, slide) => {
@@ -179,8 +186,9 @@ export function thumbnailCards(
         return;
       }
       const texture = set.texture(slide, step);
-      if (texture !== null) {
-        cards.push({ pose, texture });
+      const gradient = gradients[slide];
+      if (texture !== null && gradient !== undefined) {
+        cards.push({ pose, texture, gradient });
       }
     });
   });
@@ -189,19 +197,22 @@ export function thumbnailCards(
 
 /**
  * `cards` as `camera` sees them, drawn over `box` (thumbnailFrame's quad), face and back at
- * `opacity`; a card out of view is left out.
+ * `opacity`, the edge of each glowing with its gradient at `energy`, the move's energy; a card
+ * out of view is left out.
  */
 export function thumbnailDraws(
   camera: DeckCamera,
   cards: readonly ThumbnailCard[],
   box: Box,
   opacity: number,
+  energy: number,
 ): DrawnCard[] {
   const drawn: DrawnCard[] = [];
   for (const card of cards) {
     const view = viewCard(camera, card.pose, box);
     if (view !== null) {
-      drawn.push({ view, face: card.texture, box, opacity, back: opacity });
+      const glow = { strength: energy, gradient: card.gradient };
+      drawn.push({ view, face: card.texture, box, opacity, back: opacity, glow });
     }
   }
   return drawn;

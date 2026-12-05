@@ -7,6 +7,7 @@ import {
   CARD_BACK_RIM_PX,
   CARD_BACK_RIM_RGB,
   type CardDraw,
+  type CardGlow,
   type CardView,
   cardDraws,
   cardFrame,
@@ -16,6 +17,7 @@ import {
 import { DEGREE, type Pose, composePose } from '../../../src/runtime/stage/space/math.ts';
 import {
   BLEED_UNIFORM_BYTES,
+  CARD_AT,
   CARD_UNIFORM_BYTES,
   type CardEffect,
   CardsPass,
@@ -43,6 +45,8 @@ const BOX = { x: -0.05, y: -0.1, width: 1.1, height: 1.2 };
 const FLOATS = CARD_UNIFORM_BYTES / Float32Array.BYTES_PER_ELEMENT;
 /** The depth terms of an effect layer: near w, scale, tolerance, and a pad. */
 const LAYER_DEPTH = Float32Array.of(0.1, 2, 0.001, 0);
+/** The edge glow of the test draws: halfway, in a gradient whose channels tell them apart. */
+const GLOW: CardGlow = { strength: 0.5, gradient: { a: [0.1, 0.2, 0.3], b: [0.4, 0.5, 0.6] } };
 
 beforeEach(() => {
   stubGpuGlobals();
@@ -75,21 +79,27 @@ const EFFECT: CardEffect = {
   layerDepth: LAYER_DEPTH,
 };
 
-/** The block a face draw pushes: its transform, quad, canvas and opacity. */
-function faceBlock(view: CardView, opacity: number): Float32Array {
+/**
+ * The block a face draw pushes: its transform, quad, canvas, the card's size, the bleed past
+ * the card, its opacity and its edge glow.
+ */
+function faceBlock(view: CardView, opacity: number, glow: CardGlow = GLOW): Float32Array {
   const block = new Float32Array(FLOATS);
   block.set(view.transform, 0);
   block.set([BOX.x, BOX.y, BOX.width, BOX.height], 16);
   block.set([STAGE.width, STAGE.height], 20);
+  block.set([STAGE.width, STAGE.height], 22);
+  block.set([-BOX.x * STAGE.width, -BOX.y * STAGE.height], 24);
   block[27] = opacity;
+  block.set(glow.gradient.a, 44);
+  block[47] = glow.strength;
+  block.set(glow.gradient.b, 48);
   return block;
 }
 
-/** The block a back draw pushes: a face's, the card's size, the bleed, the rim and the plate. */
+/** The block a back draw pushes: a face's, the rim and the plate. */
 function backBlock(view: CardView, strength: number): Float32Array {
   const block = faceBlock(view, strength);
-  block.set([STAGE.width, STAGE.height], 22);
-  block.set([-BOX.x * STAGE.width, -BOX.y * STAGE.height], 24);
   block[26] = CARD_BACK_RIM_PX;
   block.set([...CARD_BACK_RGB.map((channel) => channel * CARD_BACK_ALPHA), CARD_BACK_ALPHA], 28);
   block.set(
@@ -244,6 +254,85 @@ describe('the card pipelines', () => {
   });
 });
 
+/** Bytes and alignment of the WGSL types of the Card block. */
+const WGSL_TYPES: Readonly<Record<string, { readonly size: number; readonly align: number }>> = {
+  f32: { size: 4, align: 4 },
+  vec2f: { size: 8, align: 8 },
+  vec3f: { size: 12, align: 16 },
+  vec4f: { size: 16, align: 16 },
+  mat4x4f: { size: 64, align: 16 },
+};
+
+/** The members of the WGSL struct `name` in `code` at their offsets in floats, and its size in bytes. */
+function structLayout(
+  code: string,
+  name: string,
+): { offsets: Record<string, number>; bytes: number } {
+  const body = new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(code)?.[1];
+  if (body === undefined) {
+    throw new Error(`no struct ${name}`);
+  }
+  const offsets: Record<string, number> = {};
+  let at = 0;
+  let align = 1;
+  for (const [, member = '', type = ''] of body.matchAll(/^\s*(\w+): (\w+),/gm)) {
+    const layout = WGSL_TYPES[type];
+    if (layout === undefined) {
+      throw new Error(`no layout for ${type}`);
+    }
+    at = Math.ceil(at / layout.align) * layout.align;
+    offsets[member] = at / Float32Array.BYTES_PER_ELEMENT;
+    at += layout.size;
+    align = Math.max(align, layout.align);
+  }
+  return { offsets, bytes: Math.ceil(at / align) * align };
+}
+
+describe('the Card block', () => {
+  test('lays out its members as the WGSL struct does', () => {
+    const { offsets, bytes } = structLayout(cardFaceKey(CANVAS_FORMAT).program.code, 'Card');
+    expect(CARD_AT).toEqual(offsets);
+    expect(CARD_UNIFORM_BYTES).toBe(bytes);
+    expect(Object.keys(offsets)).toEqual(expect.arrayContaining(['glow', 'glowA', 'glowB']));
+  });
+
+  test("writes the glow at its strength in the slide's gradient, and none at rest", () => {
+    const { pass, recorder, ring } = fakes();
+    const at = (strength: number): CardDraw => ({
+      kind: 'face',
+      face: faceOf('to'),
+      view: viewOf(1),
+      box: BOX,
+      opacity: 1,
+      glow: { ...GLOW, strength },
+    });
+    pass.draw(recorder, CANVAS_FORMAT, [at(0), at(0.8)], STAGE);
+    const [rest, moving] = ring.pushes;
+    expect(rest?.[CARD_AT.glow]).toBe(0);
+    expect(moving?.[CARD_AT.glow]).toBeCloseTo(0.8, 6);
+    expect([...(moving?.subarray(CARD_AT.glowA, CARD_AT.glowA + 3) ?? [])]).toEqual([
+      ...Float32Array.from(GLOW.gradient.a),
+    ]);
+    expect([...(moving?.subarray(CARD_AT.glowB, CARD_AT.glowB + 3) ?? [])]).toEqual([
+      ...Float32Array.from(GLOW.gradient.b),
+    ]);
+  });
+
+  test('draws the edge glow in every face and back', () => {
+    // The masked face's program holds every entry point of the cards drawn on the stage quad.
+    const { code } = cardMaskedFaceKey(CANVAS_FORMAT).program;
+    const body = (name: string): string => {
+      const start = code.indexOf(`fn ${name}(`);
+      return code.slice(start, code.indexOf('\n}\n', start));
+    };
+    expect(body('backColor')).toContain('glowColor(');
+    const faces = ['face', 'splitFace', 'maskedFace'];
+    expect(faces.filter((entry) => !body(entry).includes('glowColor('))).toEqual([]);
+    const backs = ['back', 'splitBack'];
+    expect(backs.filter((entry) => !body(entry).includes('backColor('))).toEqual([]);
+  });
+});
+
 describe('CardsPass', () => {
   test('reads the faces trilinearly and anisotropically', () => {
     const { samplers } = fakes();
@@ -264,6 +353,7 @@ describe('CardsPass', () => {
       view: viewOf(1),
       box: BOX,
       opacity: 0.75,
+      glow: GLOW,
     };
     pass.draw(recorder, CANVAS_FORMAT, [draw], STAGE);
     expect(ring.pushes).toEqual([faceBlock(viewOf(1), 0.75)]);
@@ -285,7 +375,7 @@ describe('CardsPass', () => {
     pass.draw(
       recorder,
       CANVAS_FORMAT,
-      [{ kind: 'back', view: viewOf(2), box: BOX, strength: 0.5 }],
+      [{ kind: 'back', view: viewOf(2), box: BOX, strength: 0.5, glow: GLOW }],
       STAGE,
     );
     expect(ring.pushes).toEqual([backBlock(viewOf(2), 0.5)]);
@@ -301,13 +391,14 @@ describe('CardsPass', () => {
 
   test('draws allocate no arrays', () => {
     const { pass, recorder, ring } = fakes();
-    const back: CardDraw = { kind: 'back', view: viewOf(2), box: BOX, strength: 0.5 };
+    const back: CardDraw = { kind: 'back', view: viewOf(2), box: BOX, strength: 0.5, glow: GLOW };
     const face: CardDraw = {
       kind: 'face',
       face: faceOf('to'),
       view: viewOf(1),
       box: BOX,
       opacity: 1,
+      glow: GLOW,
     };
     const frame = [back, face];
     // The first draw of a texture makes its bind group once.
@@ -345,7 +436,7 @@ describe('CardsPass', () => {
     pass.draw(
       recorder,
       CANVAS_FORMAT,
-      cardDraws({ view, face: faceOf('page'), box: frame.box, opacity: 1, back: 1 }),
+      cardDraws({ view, face: faceOf('page'), box: frame.box, opacity: 1, back: 1, glow: GLOW }),
       STAGE,
     );
     expect(draws.map((draw) => draw.pipeline)).toEqual([{ pipeline: 'card back' }]);
@@ -360,9 +451,9 @@ describe('CardsPass', () => {
       recorder,
       CANVAS_FORMAT,
       [
-        { kind: 'back', view: viewOf(0), box: BOX, strength: 1 },
-        { kind: 'face', face: faceOf('from'), view: viewOf(0), box: BOX, opacity: 1 },
-        { kind: 'face', face: faceOf('to'), view: viewOf(0), box: BOX, opacity: 1 },
+        { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW },
+        { kind: 'face', face: faceOf('from'), view: viewOf(0), box: BOX, opacity: 1, glow: GLOW },
+        { kind: 'face', face: faceOf('to'), view: viewOf(0), box: BOX, opacity: 1, glow: GLOW },
       ],
       STAGE,
     );
@@ -381,6 +472,7 @@ describe('CardsPass', () => {
       view: viewOf(1),
       box: BOX,
       opacity,
+      glow: GLOW,
       mask,
     });
     pass.draw(recorder, CANVAS_FORMAT, [masked('from', 1), masked('to', 0.5)], STAGE, {
@@ -408,8 +500,8 @@ describe('CardsPass', () => {
       recorder,
       CANVAS_FORMAT,
       [
-        { kind: 'back', view: viewOf(0), box: BOX, strength: 1 },
-        { kind: 'face', face: faceOf('thumb'), view: viewOf(0), box: BOX, opacity: 1 },
+        { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW },
+        { kind: 'face', face: faceOf('thumb'), view: viewOf(0), box: BOX, opacity: 1, glow: GLOW },
       ],
       STAGE,
       { effect: EFFECT, side: 'front' },
@@ -433,9 +525,17 @@ describe('CardsPass', () => {
   test('makes each bind group once, on the first draw that reads its texture', () => {
     const { pass, recorder, made } = fakes();
     const frame: CardDraw[] = [
-      { kind: 'face', face: faceOf('from'), view: viewOf(1), box: BOX, opacity: 1, mask: 'from' },
-      { kind: 'face', face: faceOf('thumb'), view: viewOf(0), box: BOX, opacity: 1 },
-      { kind: 'back', view: viewOf(0), box: BOX, strength: 1 },
+      {
+        kind: 'face',
+        face: faceOf('from'),
+        view: viewOf(1),
+        box: BOX,
+        opacity: 1,
+        glow: GLOW,
+        mask: 'from',
+      },
+      { kind: 'face', face: faceOf('thumb'), view: viewOf(0), box: BOX, opacity: 1, glow: GLOW },
+      { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW },
     ];
     const constructed = made.length;
     for (const side of ['behind', 'front'] as const) {
@@ -463,6 +563,7 @@ describe('CardsPass', () => {
       view: viewOf(0),
       box: BOX,
       opacity: 1,
+      glow: GLOW,
       mask: 'from',
     };
     const built = fakes();
@@ -472,7 +573,7 @@ describe('CardsPass', () => {
     const unbuilt = fakes(false);
     for (const draw of [
       masked,
-      { kind: 'back', view: viewOf(0), box: BOX, strength: 1 } as const,
+      { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW } as const,
     ]) {
       expect(() => {
         unbuilt.pass.draw(unbuilt.recorder, CANVAS_FORMAT, [draw], STAGE, {
@@ -490,8 +591,8 @@ describe('CardsPass', () => {
       recorder,
       CANVAS_FORMAT,
       [
-        { kind: 'back', view: viewOf(0), box: BOX, strength: 1 },
-        { kind: 'face', face: faceOf('to'), view: viewOf(0), box: BOX, opacity: 1 },
+        { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW },
+        { kind: 'face', face: faceOf('to'), view: viewOf(0), box: BOX, opacity: 1, glow: GLOW },
       ],
       STAGE,
     );

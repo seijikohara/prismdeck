@@ -283,9 +283,10 @@ test('draws the cards into the canvas in the order given', async () => {
     depth: 1,
     nearest: 1,
   };
+  const glow = { strength: 0.5, gradient: { a: [1, 0, 0], b: [0, 0, 1] } } as const;
   const draws: CardDraw[] = [
-    { kind: 'back', view, box: UNIT_BOX, strength: 0.5 },
-    { kind: 'face', face: texture(gpu, 'thumbnail'), view, box: UNIT_BOX, opacity: 1 },
+    { kind: 'back', view, box: UNIT_BOX, strength: 0.5, glow },
+    { kind: 'face', face: texture(gpu, 'thumbnail'), view, box: UNIT_BOX, opacity: 1, glow },
   ];
   const start = calls.log.length;
   backend.frame((frame) => {

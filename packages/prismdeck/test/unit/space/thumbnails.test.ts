@@ -16,7 +16,11 @@ import {
 } from '../../../src/runtime/stage/constants.ts';
 import type { PageLayer } from '../../../src/runtime/stage/page-layer.ts';
 import { type DeckSpace, deckPerspectivePx } from '../../../src/runtime/stage/space/arrangement.ts';
-import { cardFrame, deckCamera } from '../../../src/runtime/stage/space/card-pass.ts';
+import {
+  cardFrame,
+  deckCamera,
+  slideGradient,
+} from '../../../src/runtime/stage/space/card-pass.ts';
 import { NO_TURN, type Pose } from '../../../src/runtime/stage/space/math.ts';
 import {
   type CardComposer,
@@ -40,6 +44,8 @@ const STAGE = { width: 1920, height: 1080 };
 const STEPS = [1, 2, 1, 3, 1, 2, 1];
 const CARDS = STEPS.reduce((sum, steps) => sum + steps, 0);
 const DECK = makeDeck(STEPS.map((steps) => ({ steps })));
+/** The gradient of each slide of the test deck. */
+const GRADIENTS = DECK.slides.map(slideGradient);
 /** The slide the stage rests on in most tests. */
 const MIDDLE = 3;
 
@@ -327,7 +333,7 @@ describe('thumbnailCards and thumbnailDraws', () => {
       { slide: 1, step: 1 },
       { slide: 2, step: 0 },
     ];
-    const cards = thumbnailCards(everyCard, LINE_SPACE, live);
+    const cards = thumbnailCards(everyCard, LINE_SPACE, live, GRADIENTS);
     expect(cards).toHaveLength(CARDS - live.length);
     const poses = cards.map((card) => card.pose);
     for (const card of live) {
@@ -342,15 +348,27 @@ describe('thumbnailCards and thumbnailDraws', () => {
       done: STEPS.length,
       total: CARDS,
     };
-    expect(thumbnailCards(firstSteps, LINE_SPACE, []).map((card) => card.pose)).toEqual(
+    expect(thumbnailCards(firstSteps, LINE_SPACE, [], GRADIENTS).map((card) => card.pose)).toEqual(
       LINE_SPACE.cards.map((stack) => stack[0]),
+    );
+  });
+
+  test("gives each card its slide's gradient", () => {
+    const gradients = STEPS.map((_, slide) => ({
+      a: [slide / STEPS.length, 0, 0] as const,
+      b: [0, 0, slide / STEPS.length] as const,
+    }));
+    const cards = thumbnailCards(everyCard, LINE_SPACE, [], gradients);
+    expect(cards.map((card) => card.gradient)).toEqual(
+      LINE_SPACE.cards.flatMap((stack, slide) => stack.map(() => gradients[slide])),
     );
   });
 
   test('draws each card in view at the opacity, its back alike, and leaves out one out of view', () => {
     const camera = deckCamera({ position: [0, 0, 0], rotation: NO_TURN, scale: 1 }, STAGE);
     const { box } = thumbnailFrame(STAGE, CARDS);
-    const ahead = { pose: cardPose(LINE_SPACE, { slide: 0, step: 0 }), texture };
+    const gradient = { a: [1, 0, 0], b: [0, 0, 1] } as const;
+    const ahead = { pose: cardPose(LINE_SPACE, { slide: 0, step: 0 }), texture, gradient };
     const behind = {
       pose: {
         position: [0, 0, 2 * deckPerspectivePx(STAGE)] as const,
@@ -358,10 +376,18 @@ describe('thumbnailCards and thumbnailDraws', () => {
         scale: 1,
       },
       texture,
+      gradient,
     };
-    const drawn = thumbnailDraws(camera, [ahead, behind], box, 0.6);
+    const drawn = thumbnailDraws(camera, [ahead, behind], box, 0.6, 0.4);
     expect(drawn).toHaveLength(1);
-    expect(drawn[0]).toMatchObject({ face: texture, box, opacity: 0.6, back: 0.6 });
+    expect(drawn[0]).toMatchObject({
+      face: texture,
+      box,
+      opacity: 0.6,
+      back: 0.6,
+      glow: { strength: 0.4, gradient },
+    });
+    expect(thumbnailDraws(camera, [ahead], box, 1, 0)[0]?.glow.strength).toBe(0);
   });
 });
 

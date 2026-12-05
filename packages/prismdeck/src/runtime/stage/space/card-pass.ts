@@ -16,15 +16,22 @@
  * that turns over (a change of variant, `cardFlipFaces`) carries a page on each side, and the
  * one that faces the eye is drawn over the plate.
  *
+ * During a move, a card's edge glows with its slide's gradient (slideGradient) in proportion to
+ * the move's energy, which is 0 at both ends, so a card at rest shows no glow: the glow lies
+ * across the bleed, strongest at the card's edge, under the page's own fade there.
+ *
  * A card with a corner of its drawn quad nearer the eye than CAMERA_NEAR_W, or behind it, is
  * not drawn (viewCard returns null), and one whose nearest corner is nearer than NEAR_FADE_W
  * fades out toward that limit (nearFade), so a card that comes near the eye fades rather than
  * pops. No depth buffer orders the cards: the caller draws them back to front (byDepth).
  */
-import type { PageMoveId } from '../../../deck-data.ts';
+import { PRESETS } from '../../../config/presets.ts';
+import type { PageMoveId, SlideData } from '../../../deck-data.ts';
 import type { FixedMoveId } from '../../deck/moves.ts';
 import type { Box, CssSize, StageBackend, Target } from '../backend.ts';
+import { hexToSrgb } from '../color.ts';
 import { CAMERA_NEAR_W, CARD_BLEED } from '../constants.ts';
+import type { EffectColors } from '../hero-effects.ts';
 import type { TexelSize } from '../texels.ts';
 import { deckPerspectivePx } from './arrangement.ts';
 import { smootherstep } from './flights.ts';
@@ -78,6 +85,33 @@ const TRANSLATION_Y = 13;
 export function nearFade(nearest: number): number {
   const x = Math.min(Math.max((nearest - CAMERA_NEAR_W) / (NEAR_FADE_W - CAMERA_NEAR_W), 0), 1);
   return x * x * (3 - 2 * x);
+}
+
+/** The colors of the full spectrum, in the order slides take them. */
+const SPECTRUM = PRESETS.neon.colors.spectrum;
+/** The gradient of a spectrum slide: the spectrum's first color to its last. */
+const SPECTRUM_GRADIENT: EffectColors = {
+  a: hexToSrgb(SPECTRUM[0] ?? ''),
+  b: hexToSrgb(SPECTRUM.at(-1) ?? ''),
+};
+
+/**
+ * The gradient of `slide`, sRGB-encoded as CSS blends it: its accent pair, or the ends of the
+ * spectrum for a slide that uses the full spectrum.
+ */
+export function slideGradient(slide: Pick<SlideData, 'accent' | 'spectrum'>): EffectColors {
+  if (slide.spectrum) {
+    return SPECTRUM_GRADIENT;
+  }
+  return { a: hexToSrgb(slide.accent.a), b: hexToSrgb(slide.accent.b) };
+}
+
+/** The glow along a card's edge during a move. */
+export interface CardGlow {
+  /** 0..1: the glow's strength, which follows the move's energy; 0 at rest. */
+  readonly strength: number;
+  /** The card's slide gradient (slideGradient), from the card's left edge to its right. */
+  readonly gradient: EffectColors;
 }
 
 /** How a card target holds a card: the stage rectangle and the bleed around it. */
@@ -276,6 +310,8 @@ export interface DrawnCard {
   readonly opacity: number;
   /** The strength (0..1 of the plate's opacity) of its back. */
   readonly back: number;
+  /** Its edge glow, at the move's energy; cardDraws fades it with the card. */
+  readonly glow: CardGlow;
   /**
    * The page on its back, for a card that turns over: its texture and the card as seen with
    * that page's side to the front. Without it the back is the plate alone.
@@ -293,6 +329,8 @@ export type CardDraw =
       readonly view: CardView;
       readonly box: Box;
       readonly opacity: number;
+      /** The edge glow drawn under the face. */
+      readonly glow: CardGlow;
       /** Hides the cells of the frame's effect that are not on this card. */
       readonly mask?: CardMaskSide;
     }
@@ -301,12 +339,20 @@ export type CardDraw =
       readonly view: CardView;
       readonly box: Box;
       readonly strength: number;
+      /** The edge glow drawn under the plate. */
+      readonly glow: CardGlow;
     };
 
 /** The textures of a move's two live cards: the card it leaves and the card it flies to. */
 export interface LiveFaces {
   readonly from: GPUTexture;
   readonly to: GPUTexture;
+}
+
+/** The slide gradients (slideGradient) of a move's two live cards. */
+export interface LiveGradients {
+  readonly from: EffectColors;
+  readonly to: EffectColors;
 }
 
 /** Where a move's two live cards stand in the deck. */
@@ -318,7 +364,8 @@ export interface LivePoses {
 /**
  * The two live cards of a move as `camera` sees them, drawn over `frame`'s quad: the card
  * left at `poses.from` and the card flown to at `poses.to`, at liveCardOpacities, the back of
- * each at the energy times its opacity. A card out of view or at no opacity is left out. In a
+ * each at the energy times its opacity, and the edge of each glowing with its gradient in
+ * `gradients` at the energy. A card out of view or at no opacity is left out. In a
  * move that draws an effect layer (`masked`), the card left hides the cells that have
  * departed and the card flown to those that have not arrived yet.
  */
@@ -328,18 +375,26 @@ export function liveCards(
   frame: Pick<CardFrame, 'box'>,
   faces: LiveFaces,
   state: FlightState,
+  gradients: LiveGradients,
   masked = false,
 ): DrawnCard[] {
   const opacities = liveCardOpacities(state);
   const cards: DrawnCard[] = [];
   const sides = [
-    [poses.from, faces.from, opacities.from, 'from'],
-    [poses.to, faces.to, opacities.to, 'to'],
+    [poses.from, faces.from, opacities.from, gradients.from, 'from'],
+    [poses.to, faces.to, opacities.to, gradients.to, 'to'],
   ] as const;
-  for (const [pose, face, opacity, mask] of sides) {
+  for (const [pose, face, opacity, gradient, mask] of sides) {
     const view = viewCard(camera, pose, frame.box);
     if (view !== null && opacity > 0) {
-      const card = { view, face, box: frame.box, opacity, back: state.energy * opacity };
+      const card = {
+        view,
+        face,
+        box: frame.box,
+        opacity,
+        back: state.energy * opacity,
+        glow: { strength: state.energy, gradient },
+      };
       cards.push(masked ? { ...card, mask } : card);
     }
   }
@@ -349,7 +404,8 @@ export function liveCards(
 /**
  * The one live card of a move into or out of the overview as `camera` sees it: the card the
  * camera leaves for the overview, or the card it flies to from there, in full the whole way,
- * as the overview shows it, its back at `energy`. Empty while it is out of view.
+ * as the overview shows it, its back at `energy` and its edge glowing with `gradient` at
+ * `energy`. Empty while it is out of view.
  */
 export function overviewLiveCard(
   camera: DeckCamera,
@@ -357,16 +413,28 @@ export function overviewLiveCard(
   frame: Pick<CardFrame, 'box'>,
   face: GPUTexture,
   energy: number,
+  gradient: EffectColors,
 ): DrawnCard[] {
   const view = viewCard(camera, pose, frame.box);
-  return view === null ? [] : [{ view, face, box: frame.box, opacity: 1, back: energy }];
+  return view === null
+    ? []
+    : [
+        {
+          view,
+          face,
+          box: frame.box,
+          opacity: 1,
+          back: energy,
+          glow: { strength: energy, gradient },
+        },
+      ];
 }
 
 /**
  * The card of a card flip as `camera` sees it: one card with the page it leaves at
  * `poses.from` and the other variant's page on its back at `poses.to` (cardFlipFaces), each
- * in full on the side that faces the eye, over its plate at `energy`. Empty while the card is
- * out of view.
+ * in full on the side that faces the eye, over its plate at `energy`, its edge glowing with
+ * `gradient` (the slide's, in either variant) at `energy`. Empty while the card is out of view.
  */
 export function turnedCard(
   camera: DeckCamera,
@@ -374,6 +442,7 @@ export function turnedCard(
   frame: Pick<CardFrame, 'box'>,
   faces: LiveFaces,
   energy: number,
+  gradient: EffectColors,
 ): DrawnCard[] {
   const view = viewCard(camera, poses.from, frame.box);
   const reverse = viewCard(camera, poses.to, frame.box);
@@ -387,6 +456,7 @@ export function turnedCard(
       box: frame.box,
       opacity: 1,
       back: energy,
+      glow: { strength: energy, gradient },
       reverse: { view: reverse, face: faces.to },
     },
   ];
@@ -402,26 +472,30 @@ export function byDepth(a: { readonly view: CardView }, b: { readonly view: Card
  * of a card that faces the eye, or the plate of one turned away; for a card that turns over,
  * the plate and over it the page on the side that faces the eye, through the view that has
  * that side to the front, so neither page is ever drawn mirrored. Draws at no opacity are
- * left out. The face of a card that hides an effect's cells carries its mask.
+ * left out. The face of a card that hides an effect's cells carries its mask. The edge glow
+ * goes with the topmost draw, at the card's glow times its opacity, so a faint card glows
+ * faintly; the plate under a turned card's page draws none.
  */
 export function cardDraws(card: DrawnCard): CardDraw[] {
   const fade = nearFade(card.view.nearest);
   const { box } = card;
   const back = card.back * fade;
   const opacity = card.opacity * fade;
+  const glow: CardGlow = { strength: card.glow.strength * opacity, gradient: card.glow.gradient };
   const draws: CardDraw[] = [];
   const shown = card.view.front ? { view: card.view, face: card.face } : card.reverse;
   if (shown === undefined) {
     if (back > 0) {
-      draws.push({ kind: 'back', view: card.view, box, strength: back });
+      draws.push({ kind: 'back', view: card.view, box, strength: back, glow });
     }
     return draws;
   }
   if (card.reverse !== undefined && back > 0) {
-    draws.push({ kind: 'back', view: shown.view, box, strength: back });
+    const under: CardGlow = { strength: 0, gradient: card.glow.gradient };
+    draws.push({ kind: 'back', view: shown.view, box, strength: back, glow: under });
   }
   if (opacity > 0) {
-    const face = { kind: 'face', face: shown.face, view: shown.view, box, opacity } as const;
+    const face = { kind: 'face', face: shown.face, view: shown.view, box, opacity, glow } as const;
     draws.push(card.mask === undefined ? face : { ...face, mask: card.mask });
   }
   return draws;

@@ -1,7 +1,10 @@
+import { PRESETS } from '../../../src/config/presets.ts';
 import type { StageBackend, Target, TargetOptions } from '../../../src/runtime/stage/backend.ts';
+import { hexToSrgb } from '../../../src/runtime/stage/color.ts';
 import { CAMERA_NEAR_W, CARD_BLEED } from '../../../src/runtime/stage/constants.ts';
 import { deckPerspectivePx } from '../../../src/runtime/stage/space/arrangement.ts';
 import {
+  type CardGlow,
   type CardView,
   CardTargets,
   NEAR_FADE_W,
@@ -14,6 +17,7 @@ import {
   nearFade,
   otherCardsOpacity,
   overviewLiveCard,
+  slideGradient,
   turnedCard,
   viewCard,
 } from '../../../src/runtime/stage/space/card-pass.ts';
@@ -54,6 +58,17 @@ function faceOf(name: string): GPUTexture {
 const FROM = faceOf('from');
 const TO = faceOf('to');
 const THUMB = faceOf('thumb');
+
+/** Gradients of the fakes: red to green, and blue to white, sRGB-encoded. */
+const RED_GREEN = { a: [1, 0, 0], b: [0, 1, 0] } as const;
+const BLUE_WHITE = { a: [0, 0, 1], b: [1, 1, 1] } as const;
+const GRADIENTS = { from: RED_GREEN, to: BLUE_WHITE };
+/** The glow of a card at `strength` in RED_GREEN. */
+function glowOf(strength: number): CardGlow {
+  return { strength, gradient: RED_GREEN };
+}
+/** The glow of a card at rest. */
+const REST = glowOf(0);
 
 describe('cardFrame', () => {
   test('the face is drawn over the stage rectangle grown by CARD_BLEED', () => {
@@ -263,28 +278,43 @@ describe('cardDraws', () => {
   }
 
   test('draws the face of a card facing the eye and the plate of one turned away', () => {
-    expect(cardDraws({ view: facing, face: THUMB, box, opacity: 0.8, back: 0.3 })).toEqual([
-      { kind: 'face', face: THUMB, view: facing, box, opacity: 0.8 },
+    const card = { face: THUMB, box, opacity: 0.8, back: 0.3, glow: REST };
+    expect(cardDraws({ ...card, view: facing })).toEqual([
+      { kind: 'face', face: THUMB, view: facing, box, opacity: 0.8, glow: REST },
     ]);
-    expect(cardDraws({ view: away, face: THUMB, box, opacity: 0.8, back: 0.3 })).toEqual([
-      { kind: 'back', view: away, box, strength: 0.3 },
+    expect(cardDraws({ ...card, view: away })).toEqual([
+      { kind: 'back', view: away, box, strength: 0.3, glow: REST },
     ]);
   });
 
   test('draws nothing of a card at no opacity', () => {
-    expect(cardDraws({ view: facing, face: THUMB, box, opacity: 0, back: 0.3 })).toEqual([]);
-    expect(cardDraws({ view: away, face: THUMB, box, opacity: 0.8, back: 0 })).toEqual([]);
+    const card = { face: THUMB, box, glow: glowOf(1) };
+    expect(cardDraws({ ...card, view: facing, opacity: 0, back: 0.3 })).toEqual([]);
+    expect(cardDraws({ ...card, view: away, opacity: 0.8, back: 0 })).toEqual([]);
   });
 
   test('carries the mask of a live card to its face, never to its plate', () => {
     for (const mask of ['from', 'to'] as const) {
-      expect(cardDraws({ view: facing, face: FROM, box, opacity: 0.8, back: 0.3, mask })).toEqual([
-        { kind: 'face', face: FROM, view: facing, box, opacity: 0.8, mask },
+      const card = { face: FROM, box, opacity: 0.8, back: 0.3, glow: REST, mask };
+      expect(cardDraws({ ...card, view: facing })).toEqual([
+        { kind: 'face', face: FROM, view: facing, box, opacity: 0.8, glow: REST, mask },
       ]);
-      expect(cardDraws({ view: away, face: FROM, box, opacity: 0.8, back: 0.3, mask })).toEqual([
-        { kind: 'back', view: away, box, strength: 0.3 },
+      expect(cardDraws({ ...card, view: away })).toEqual([
+        { kind: 'back', view: away, box, strength: 0.3, glow: REST },
       ]);
     }
+  });
+
+  test("glows on the topmost draw at the card's glow times its opacity, in its gradient", () => {
+    const card = { face: THUMB, box, opacity: 0.8, back: 0.3, glow: glowOf(0.5) };
+    expect(cardDraws({ ...card, view: facing })).toEqual([
+      { kind: 'face', face: THUMB, view: facing, box, opacity: 0.8, glow: glowOf(0.5 * 0.8) },
+    ]);
+    expect(cardDraws({ ...card, view: away })).toEqual([
+      { kind: 'back', view: away, box, strength: 0.3, glow: glowOf(0.5 * 0.8) },
+    ]);
+    const turned = cardDraws({ ...card, view: facing, reverse: { view: away, face: TO } });
+    expect(turned.map((draw) => draw.glow)).toEqual([glowOf(0), glowOf(0.5 * 0.8)]);
   });
 
   test('draws the page on the side of a turned-over card that faces the eye, over its plate, never mirrored', () => {
@@ -295,15 +325,16 @@ describe('cardDraws', () => {
         box,
         opacity: 1,
         back: 0.5,
+        glow: REST,
         reverse: { view: reverse, face: TO },
       });
     expect(turnedOver(facing, away)).toEqual([
-      { kind: 'back', view: facing, box, strength: 0.5 },
-      { kind: 'face', face: FROM, view: facing, box, opacity: 1 },
+      { kind: 'back', view: facing, box, strength: 0.5, glow: REST },
+      { kind: 'face', face: FROM, view: facing, box, opacity: 1, glow: REST },
     ]);
     expect(turnedOver(away, facing)).toEqual([
-      { kind: 'back', view: facing, box, strength: 0.5 },
-      { kind: 'face', face: TO, view: facing, box, opacity: 1 },
+      { kind: 'back', view: facing, box, strength: 0.5, glow: REST },
+      { kind: 'face', face: TO, view: facing, box, opacity: 1, glow: REST },
     ]);
     for (const draw of [...turnedOver(facing, away), ...turnedOver(away, facing)]) {
       expect(draw.view.front).toBe(true);
@@ -314,8 +345,16 @@ describe('cardDraws', () => {
     const fade = nearFade(near.nearest);
     expect(fade).toBeGreaterThan(0);
     expect(fade).toBeLessThan(1);
-    const [face] = cardDraws({ view: near, face: THUMB, box, opacity: 0.8, back: 0.3 });
+    const [face] = cardDraws({
+      view: near,
+      face: THUMB,
+      box,
+      opacity: 0.8,
+      back: 0.3,
+      glow: glowOf(1),
+    });
     expect(face?.kind === 'face' ? face.opacity : 0).toBeCloseTo(0.8 * fade, 12);
+    expect(face?.glow.strength).toBeCloseTo(0.8 * fade, 12);
   });
 });
 
@@ -326,10 +365,14 @@ describe('liveCards', () => {
   const ahead = seen([0, 0, -PERSPECTIVE_PX]);
 
   test('draws the card left and the card flown to at their opacities, their backs with the energy', () => {
-    const cards = liveCards(camera, { from: CAMERA, to: ahead }, frame, faces, {
-      travel: 0.3,
-      energy: 0.6,
-    });
+    const cards = liveCards(
+      camera,
+      { from: CAMERA, to: ahead },
+      frame,
+      faces,
+      { travel: 0.3, energy: 0.6 },
+      GRADIENTS,
+    );
     expect(cards.map((card) => [card.face, card.opacity, card.back])).toEqual([
       [FROM, 1, 0.6],
       [TO, 0.6, 0.6 * 0.6],
@@ -340,21 +383,42 @@ describe('liveCards', () => {
   test('leaves out a card out of view or at no opacity', () => {
     const behind = seen([0, 0, PERSPECTIVE_PX * 2]);
     const both = { travel: 0.5, energy: 1 };
-    expect(liveCards(camera, { from: CAMERA, to: behind }, frame, faces, both)).toHaveLength(1);
+    expect(
+      liveCards(camera, { from: CAMERA, to: behind }, frame, faces, both, GRADIENTS),
+    ).toHaveLength(1);
     const rest = { travel: 0, energy: 0 };
-    expect(liveCards(camera, { from: CAMERA, to: ahead }, frame, faces, rest)).toHaveLength(1);
+    expect(
+      liveCards(camera, { from: CAMERA, to: ahead }, frame, faces, rest, GRADIENTS),
+    ).toHaveLength(1);
+  });
+
+  test('glows not at rest and more with the energy, each card in its own slide gradient', () => {
+    const poses = { from: CAMERA, to: ahead };
+    const live = (travel: number, energy: number) =>
+      liveCards(camera, poses, frame, faces, { travel, energy }, GRADIENTS);
+    expect(live(0, 0).map((card) => card.glow)).toEqual([{ strength: 0, gradient: RED_GREEN }]);
+    expect(live(1, 0).map((card) => card.glow)).toEqual([{ strength: 0, gradient: BLUE_WHITE }]);
+    expect(live(0.3, 0.4).map((card) => card.glow)).toEqual([
+      { strength: 0.4, gradient: RED_GREEN },
+      { strength: 0.4, gradient: BLUE_WHITE },
+    ]);
+    const drawnGlow = (energy: number): number =>
+      live(0.3, energy)
+        .flatMap(cardDraws)
+        .reduce((most, draw) => Math.max(most, draw.glow.strength), 0);
+    expect(drawnGlow(0.2)).toBeGreaterThan(0);
+    expect(drawnGlow(0.9)).toBeGreaterThan(drawnGlow(0.2));
   });
 
   test('masks the cells of an effect on the faces of a masked flight', () => {
     const state = { travel: 0.3, energy: 0.6 };
     const poses = { from: CAMERA, to: ahead };
-    expect(liveCards(camera, poses, frame, faces, state, true).map((card) => card.mask)).toEqual([
-      'from',
-      'to',
-    ]);
-    expect(liveCards(camera, poses, frame, faces, state).some((card) => 'mask' in card)).toBe(
-      false,
-    );
+    expect(
+      liveCards(camera, poses, frame, faces, state, GRADIENTS, true).map((card) => card.mask),
+    ).toEqual(['from', 'to']);
+    expect(
+      liveCards(camera, poses, frame, faces, state, GRADIENTS).some((card) => 'mask' in card),
+    ).toBe(false);
   });
 });
 
@@ -366,27 +430,54 @@ describe('overviewLiveCard and turnedCard', () => {
   test('draws the one live card of an overview move in full, its back with the energy', () => {
     const ahead = seen([0, 0, -PERSPECTIVE_PX]);
     for (const energy of [0, 0.4, 1]) {
-      const [card, ...rest] = overviewLiveCard(camera, ahead, frame, FROM, energy);
+      const [card, ...rest] = overviewLiveCard(camera, ahead, frame, FROM, energy, RED_GREEN);
       expect(rest).toEqual([]);
       expect(card?.face).toBe(FROM);
       expect(card?.opacity).toBe(1);
       expect(card?.back).toBe(energy);
+      expect(card?.glow).toEqual({ strength: energy, gradient: RED_GREEN });
     }
-    expect(overviewLiveCard(camera, behind, frame, FROM, 1)).toEqual([]);
+    expect(overviewLiveCard(camera, behind, frame, FROM, 1, RED_GREEN)).toEqual([]);
   });
 
   test('draws a turned card with the page left in front and the other page on its back', () => {
     const front = seen([0, 0, -PERSPECTIVE_PX], [0, 30 * DEGREE, 0]);
     const back = seen([0, 0, -PERSPECTIVE_PX], [0, -150 * DEGREE, 0]);
     const faces = { from: FROM, to: TO };
-    const [card, ...rest] = turnedCard(camera, { from: front, to: back }, frame, faces, 0.7);
+    const poses = { from: front, to: back };
+    const [card, ...rest] = turnedCard(camera, poses, frame, faces, 0.7, RED_GREEN);
     expect(rest).toEqual([]);
     expect(card?.face).toBe(FROM);
     expect(card?.back).toBe(0.7);
+    expect(card?.glow).toEqual({ strength: 0.7, gradient: RED_GREEN });
     expect(card?.reverse?.face).toBe(TO);
     expect(card?.view.front).toBe(true);
     expect(card?.reverse?.view.front).toBe(false);
-    expect(turnedCard(camera, { from: behind, to: behind }, frame, faces, 1)).toEqual([]);
+    expect(turnedCard(camera, { from: behind, to: behind }, frame, faces, 1, RED_GREEN)).toEqual(
+      [],
+    );
+  });
+});
+
+describe('slideGradient', () => {
+  test("follows the slide's accent pair, sRGB-encoded", () => {
+    for (const accent of [
+      { a: '#ff2bd6', b: '#00a8ff' },
+      { a: '#3dff6e', b: '#ffc800' },
+    ]) {
+      expect(slideGradient({ accent, spectrum: false })).toEqual({
+        a: hexToSrgb(accent.a),
+        b: hexToSrgb(accent.b),
+      });
+    }
+  });
+
+  test('runs from the first color of the spectrum to its last on a spectrum slide', () => {
+    const { spectrum } = PRESETS.neon.colors;
+    expect(slideGradient({ accent: { a: '#ffffff', b: '#000000' }, spectrum: true })).toEqual({
+      a: hexToSrgb(spectrum[0] ?? ''),
+      b: hexToSrgb(spectrum.at(-1) ?? ''),
+    });
   });
 });
 

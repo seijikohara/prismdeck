@@ -2,7 +2,7 @@
  * The cards of the spatial deck (`space/card-pass.ts`) on WebGPU: a face from its card target,
  * read through the target's mip chain, and a back as the plate (`shaders/card.wgsl`), both on
  * the stage quad and blended 'over' in the order given (no depth buffer: the caller sorts them
- * back to front); and the fade of a card target across its bleed (`shaders/card-bleed.wgsl`),
+ * back to front), each over its edge glow in its slide gradient (`CardDraw.glow`); and the fade of a card target across its bleed (`shaders/card-bleed.wgsl`),
  * blended 'multiply'. Each draw pushes its uniform block to the frame's ring (`uniforms.ts`)
  * and draws nothing while its pipeline is not built: the backend builds the cards' pipelines
  * with the still frame's, so the first move waits for none.
@@ -45,9 +45,9 @@ import type { UniformRing } from './uniforms.ts';
 const FLOAT_BYTES = Float32Array.BYTES_PER_ELEMENT;
 
 /** Bytes of the Card uniform block of card.wgsl, padded to its 16-byte alignment. */
-export const CARD_UNIFORM_BYTES = 176;
+export const CARD_UNIFORM_BYTES = 208;
 /** Offsets of the Card block's members, in floats. */
-const CARD_AT = {
+export const CARD_AT = {
   transform: 0,
   quad: 16,
   canvas: 20,
@@ -61,6 +61,9 @@ const CARD_AT = {
   progress: 37,
   layerSide: 38,
   layerDepth: 40,
+  glowA: 44,
+  glow: 47,
+  glowB: 48,
 } as const;
 
 /** Bytes of the Bleed uniform block of card-bleed.wgsl, padded to its 16-byte alignment. */
@@ -442,8 +445,9 @@ export class CardsPass {
     if (pipeline === null) {
       return;
     }
+    // The plate and the rim are in the block already.
     const block = this.#backBlock;
-    writeBack(block, draw, css);
+    writeQuad(block, draw, css, draw.strength);
     this.#bind(pass, pipeline, this.#backGroup, block);
     pass.draw(QUAD_VERTICES);
   }
@@ -466,7 +470,7 @@ export class CardsPass {
     if (draw.kind === 'back') {
       key = cardSplitBackKey(format);
       block = this.#layerBackBlock;
-      writeBack(block, draw, css);
+      writeQuad(block, draw, css, draw.strength);
       block[CARD_AT.maskSide] = NO_MASK;
       block[CARD_AT.progress] = 0;
     } else {
@@ -574,9 +578,13 @@ export class CardsPass {
   }
 }
 
-/** Writes the members of a draw over `draw`'s quad through its view, at `opacity`. */
+/**
+ * Writes the members of a draw over `draw`'s quad through its view, at `opacity`: the quad, the
+ * card's size, the bleed past each side and the edge glow. Element by element, so a draw
+ * allocates nothing.
+ */
 function writeQuad(block: Float32Array, draw: CardDraw, css: CssSize, opacity: number): void {
-  const { box } = draw;
+  const { box, glow } = draw;
   block.set(draw.view.transform, CARD_AT.transform);
   block[CARD_AT.quad] = box.x;
   block[CARD_AT.quad + 1] = box.y;
@@ -584,19 +592,18 @@ function writeQuad(block: Float32Array, draw: CardDraw, css: CssSize, opacity: n
   block[CARD_AT.quad + 3] = box.height;
   block[CARD_AT.canvas] = css.width;
   block[CARD_AT.canvas + 1] = css.height;
-  block[CARD_AT.opacity] = opacity;
-}
-
-/**
- * Writes the members of a back's draw: its quad at its strength, the card's size and the bleed
- * past each side. The plate and the rim are in the block already.
- */
-function writeBack(block: Float32Array, draw: BackDraw, css: CssSize): void {
-  writeQuad(block, draw, css, draw.strength);
-  const { box } = draw;
   block[CARD_AT.cardSize] = css.width;
   block[CARD_AT.cardSize + 1] = css.height;
   // The box reaches as far past the stage rectangle on each side.
   block[CARD_AT.bleed] = -box.x * css.width;
   block[CARD_AT.bleed + 1] = -box.y * css.height;
+  block[CARD_AT.opacity] = opacity;
+  block[CARD_AT.glow] = glow.strength;
+  const { a, b } = glow.gradient;
+  block[CARD_AT.glowA] = a[0];
+  block[CARD_AT.glowA + 1] = a[1];
+  block[CARD_AT.glowA + 2] = a[2];
+  block[CARD_AT.glowB] = b[0];
+  block[CARD_AT.glowB + 1] = b[1];
+  block[CARD_AT.glowB + 2] = b[2];
 }

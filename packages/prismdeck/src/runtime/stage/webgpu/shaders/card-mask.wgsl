@@ -30,17 +30,22 @@ fn cellTimesAt(uv: vec2f) -> vec2f {
   return textureLoad(cellMap, texel, 0).xy;
 }
 
-// A fragment the mask hides or the pass does not keep is discarded: it neither reads the face
-// nor blends.
+// A fragment the pass does not keep is discarded: it neither reads the face nor blends. One the
+// mask hides draws the card's edge glow alone (card.wgsl glowColor), which belongs to the card,
+// not to its cells; the glow is worked out first, as it reads derivatives.
 @fragment
 fn maskedFace(varyings: QuadVertex) -> @location(0) vec4f {
   let reading = faceReading(varyings.local);
+  let glow = glowColor(varyings.local);
   let times = cellTimesAt(reading.uv);
   let fromShows = fromCardShows(times, card.progress);
   let toShows = toCardShows(times, card.progress);
   let shows = (card.maskSide == MASK_FROM && fromShows) || (card.maskSide == MASK_TO && toShows);
-  if (!(shows && keptBesideLayer(varyings.local))) {
+  if (!keptBesideLayer(varyings.local)) {
     discard;
   }
-  return keptFaceColor(reading);
+  if (!shows) {
+    return glow;
+  }
+  return overGlow(keptFaceColor(reading), glow);
 }
