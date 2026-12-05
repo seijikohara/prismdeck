@@ -227,3 +227,53 @@ test('warns about and ignores effect on an end slide', async () => {
 test('passes a syntax error of the source through', async () => {
   await expect(compile('---\ntitle: [\n---\n# A\n')).rejects.toBeInstanceOf(SlidesSyntaxError);
 });
+
+test('reuses the highlighter across compiles without the Shiki singleton warning', async () => {
+  const warn = vi.spyOn(console, 'warn');
+  try {
+    // Concurrent compiles also check that they share one creation of the highlighter.
+    await Promise.all(
+      Array.from({ length: 12 }, (_, count) =>
+        compile(`# A\n\n\`\`\`ts\nconst a = ${count}\n\`\`\`\n`),
+      ),
+    );
+    await compile('# B\n\n```ts\nconst b = 1\n```\n');
+    const shikiWarnings = warn.mock.calls.filter(([message]) =>
+      String(message).includes('[Shiki]'),
+    );
+    expect(shikiWarnings).toEqual([]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('reports an unknown code theme with its source and key path', async () => {
+  const error = await rejection(
+    compileDeck({ source: '# A\n', file: 'slides.md', config: { codeTheme: 'github-drak' } }),
+  );
+  expect(error.issues).toEqual([
+    {
+      source: 'deck.config.ts',
+      path: 'codeTheme',
+      message: 'unknown code theme "github-drak"; did you mean "github-dark"?',
+    },
+  ]);
+});
+
+test('reports an unknown code theme without a near name and the slide issues together', async () => {
+  const error = await rejection(
+    compileDeck({
+      source: '# A\n---\nefect: x\n---\nb\n',
+      file: 'slides.md',
+      config: { codeTheme: 'no-such-theme' },
+    }),
+  );
+  expect(error.issues).toEqual([
+    { source: 'deck.config.ts', path: 'codeTheme', message: 'unknown code theme "no-such-theme"' },
+    {
+      source: 'slides.md slide 2 (line 3)',
+      path: 'efect',
+      message: 'unknown key "efect"; did you mean "effect"?',
+    },
+  ]);
+});

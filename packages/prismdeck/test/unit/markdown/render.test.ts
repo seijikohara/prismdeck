@@ -2,6 +2,7 @@ import {
   collectFenceLanguages,
   createMarkdownRenderer,
   firstHeadingText,
+  sharedHighlighter,
   type MarkdownRenderer,
 } from '../../../src/markdown/render.ts';
 
@@ -43,6 +44,27 @@ test('renders an unknown language as plain text', async () => {
   const html = (await renderer(langs)).renderBlock(markdown);
   expect(html).toContain('class="shiki');
   expect(html).toContain('>x<');
+});
+
+/** The distinct token colors in `html`; plain text has one. */
+function tokenColors(html: string): Set<string> {
+  return new Set([...html.matchAll(/color:(#[0-9a-f]+)/gi)].map((match) => match[1] ?? ''));
+}
+
+test('serves every renderer of one theme from one highlighter, created once', async () => {
+  const [first, second] = await Promise.all([
+    sharedHighlighter('github-dark'),
+    sharedHighlighter('github-dark'),
+  ]);
+  expect(second).toBe(first);
+  expect(await sharedHighlighter('github-dark')).toBe(first);
+  expect(await sharedHighlighter('github-light')).not.toBe(first);
+});
+
+test('loads the languages of a later renderer into the shared highlighter', async () => {
+  await renderer();
+  const html = (await renderer(['python'])).renderBlock('```python\ndef f():\n    return 1\n```');
+  expect(tokenColors(html).size).toBeGreaterThan(1);
 });
 
 test('renders *** as a horizontal rule', async () => {

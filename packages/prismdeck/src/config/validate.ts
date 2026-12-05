@@ -43,7 +43,8 @@ export class ConfigError extends Error {
   }
 }
 
-const CONFIG_FILE = 'deck.config.ts';
+/** The configuration file, as the source of its issues and in messages. */
+export const CONFIG_FILE = 'deck.config.ts';
 const NOT_A_CONFIG_OBJECT = 'must export an object made with defineConfig()';
 /** The largest seed: the seed is an unsigned 32-bit integer. */
 const MAX_SEED = 2 ** 32 - 1;

@@ -3,9 +3,11 @@ import { createHash } from 'node:crypto';
 import type { PrismdeckConfig, SlideKeys } from '../config/define.ts';
 import { DEFAULT_PRESET, PRESETS } from '../config/presets.ts';
 import { resolveOptions } from '../config/resolve.ts';
+import { suggestKey } from '../config/suggest.ts';
 import {
   checkHeadmatter,
   checkSlideKeys,
+  CONFIG_FILE,
   ConfigError,
   type ConfigIssue,
 } from '../config/validate.ts';
@@ -14,6 +16,7 @@ import { assignAccents } from './accents.ts';
 import { extractAssets, findUndrawable, type AssetRef } from './assets.ts';
 import { extractNotes, splitSteps } from './notes.ts';
 import {
+  CODE_THEMES,
   collectFenceLanguages,
   createMarkdownRenderer,
   firstHeadingText,
@@ -58,6 +61,24 @@ interface ParsedSlide {
   readonly body: string;
   readonly steps: readonly string[];
   readonly notes: string | null;
+}
+
+const CODE_THEME_PATH = 'codeTheme';
+
+/**
+ * Checks the `codeTheme` of `deck.config.ts` against the themes that Shiki bundles. The check
+ * lives here, not in `src/config/`, so that the configuration code does not load Shiki.
+ */
+function checkCodeTheme(codeTheme: string | undefined): ConfigIssue[] {
+  if (codeTheme === undefined || CODE_THEMES.includes(codeTheme)) {
+    return [];
+  }
+  const suggestion = suggestKey(codeTheme, CODE_THEMES);
+  const message =
+    suggestion === null
+      ? `unknown code theme "${codeTheme}"`
+      : `unknown code theme "${codeTheme}"; did you mean "${suggestion}"?`;
+  return [{ source: CONFIG_FILE, path: CODE_THEME_PATH, message }];
 }
 
 function slideSource(file: string, number: number, line: number): string {
@@ -135,7 +156,8 @@ async function createRenderer(
  * (spec §5.1). Values follow the precedence slide frontmatter > headmatter > `deck.config.ts` >
  * preset. The deck title falls back to the title of slide 1.
  *
- * @throws {ConfigError} with the issues of the headmatter and of every slide.
+ * @throws {ConfigError} with the issues of the headmatter, of every slide, and of a `codeTheme`
+ * that Shiki does not bundle.
  * @throws {SlidesSyntaxError} for a source that cannot be split into slides.
  */
 export async function compileDeck(input: {
@@ -146,7 +168,7 @@ export async function compileDeck(input: {
   const { source, file, config } = input;
   const { headmatter, slides: rawSlides } = splitSlides(source, file);
 
-  const issues: ConfigIssue[] = [];
+  const issues: ConfigIssue[] = checkCodeTheme(config.codeTheme);
   const checkedHeadmatter = checkHeadmatter(headmatter, `${file} headmatter`);
   issues.push(...checkedHeadmatter.issues);
   const slides = parseSlides(rawSlides, headmatter, checkedHeadmatter.value.slide, file, issues);
