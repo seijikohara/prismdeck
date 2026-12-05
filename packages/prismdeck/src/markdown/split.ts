@@ -9,7 +9,12 @@ export interface RawSlide {
   readonly frontmatter: Readonly<Record<string, unknown>>;
   /** The Markdown after the frontmatter, notes and step markers included. */
   readonly body: string;
-  /** The 1-based line of the first body line in the source file. */
+  /**
+   * The 1-based line where the slide's own text starts in the source file: the line after its
+   * separator, which is the first frontmatter line for a slide with frontmatter and the first body
+   * line otherwise. The first slide starts at line 2 when the file opens with `---` and at line 1
+   * otherwise. Lines count after CRLF and byte order mark normalization.
+   */
   readonly line: number;
   /** The slide's text as written, frontmatter, body and notes included, with LF line endings. */
   readonly source: string;
@@ -160,7 +165,7 @@ export function splitSlides(source: string, file: string): SplitSlides {
       slides.push({
         frontmatter: value,
         body,
-        line: lineNumber(bodyIndex),
+        line: lineNumber(sourceIndex),
         source: text.slice(lineAt(sourceIndex), lineAt(endIndex)),
       });
     }

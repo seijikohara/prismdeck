@@ -73,14 +73,34 @@ test('records the 1-based line of each slide', () => {
   expect(slides.map((s) => s.line)).toEqual([1, 3]);
 });
 
-test('records the line after the headmatter for the first slide', () => {
+test('records line 2 for the first slide when the file has a headmatter', () => {
   const { slides } = splitSlides('---\ntitle: A\n---\n# One\n---\n# Two\n', 'slides.md');
-  expect(slides.map((s) => s.line)).toEqual([4, 6]);
+  expect(slides.map((s) => s.line)).toEqual([2, 6]);
 });
 
-test('records the line after the frontmatter for a slide with frontmatter', () => {
-  const { slides } = splitSlides('# One\n---\nlayout: end\n---\n# Two\n', 'slides.md');
-  expect(slides[1]?.line).toBe(5);
+test('records line 1 for the first slide when the file has no headmatter', () => {
+  const { slides } = splitSlides(
+    '# A\n---\nlayout: end\neffect: particles\n---\nbye\n',
+    'slides.md',
+  );
+  expect(slides[0]?.line).toBe(1);
+});
+
+test('records the first frontmatter line for slides with frontmatter', () => {
+  const { slides } = splitSlides(
+    '# A\n---\nlayout: wide\n---\nb\n---\nefect: x\n---\nc\n',
+    'slides.md',
+  );
+  expect(slides[1]?.line).toBe(3);
+  expect(slides[2]?.line).toBe(7);
+});
+
+test('records the first frontmatter line for a slide with several frontmatter keys', () => {
+  const { slides } = splitSlides(
+    '# A\n---\nlayout: end\neffect: particles\n---\nbye\n',
+    'slides.md',
+  );
+  expect(slides[1]?.line).toBe(3);
 });
 
 test('keeps the source text of each slide with its frontmatter and notes', () => {
