@@ -2,10 +2,21 @@
  * Chrome contracts of WebGPU that the stage relies on: an adapter and a device, the element
  * upload of HTML in Canvas with its premultiplied rounding and its error for a plain element,
  * a device destroyed inside a `paint` handler, and the stage backend's shaders compiled and
- * drawn on the device.
+ * drawn on the device: compositing, the backgrounds under their luminance cap, and the hero
+ * effects.
  */
-import { onTestFinished } from 'vitest';
+import { type TestContext, onTestFinished } from 'vitest';
+import { BACKGROUND_IDS, type BackgroundId } from '../../src/deck-data.ts';
+import { type AccentUniforms, accentUniforms } from '../../src/runtime/stage/accent-uniforms.ts';
+import type { StageBackend } from '../../src/runtime/stage/backend.ts';
+import { CENTER } from '../../src/runtime/stage/background-motion.ts';
+import { hexToSrgb, luminance, srgbToLinear } from '../../src/runtime/stage/color.ts';
+import { BACKGROUND_MAX_LUMINANCE } from '../../src/runtime/stage/constants.ts';
+import { BackgroundPass, backgroundKey } from '../../src/runtime/stage/webgpu/background.ts';
 import { createWebgpuBackend } from '../../src/runtime/stage/webgpu/backend.ts';
+import { PipelineCache } from '../../src/runtime/stage/webgpu/pipelines.ts';
+import { LDR_FORMAT } from '../../src/runtime/stage/webgpu/textures.ts';
+import { UniformRing } from '../../src/runtime/stage/webgpu/uniforms.ts';
 import {
   configureCanvas,
   drawableBox,
@@ -44,6 +55,33 @@ const SOURCE_BOX = { x: 4, y: 2, width: 2, height: 2 };
 const OPAQUE_BLACK = [0, 0, 0, 1] as const;
 const TRANSPARENT = [0, 0, 0, 0] as const;
 
+/** The background target of the cap test, in texels. */
+const BACKGROUND_SIZE = { width: 192, height: 108 };
+/** Uniform bytes the cap test's draws push together, one aligned block each. */
+const BACKGROUND_UNIFORM_BYTES = 4096;
+/**
+ * The frames of the cap test: animation times, the full spectrum and the two brightest accent
+ * colors of the preset, and the pointer at the center and in a corner.
+ */
+const BACKGROUND_FRAMES: readonly (readonly [number, AccentUniforms, { x: number; y: number }])[] =
+  [
+    [6000, accentUniforms({ a: '#ff2bd6', b: '#a033ff' }, true), CENTER],
+    [23_000, accentUniforms({ a: '#00f0e0', b: '#c8ff00' }, false), { x: 1, y: 0 }],
+    [61_000, accentUniforms({ a: '#ffc800', b: '#3dff6e' }, false), CENTER],
+  ];
+/** A pixel of a background below this luminance everywhere would show the test drew nothing. */
+const SOME_LIGHT = 0.002;
+
+/** The hero test's canvas, and the boxes of its slab and glyph, in CSS px and texels alike. */
+const HERO_STAGE = { width: 200, height: 100 };
+const SLAB_BOX = { x: 20, y: 20, width: 60, height: 40 };
+const GLYPH_BOX = { x: 120, y: 30, width: 40, height: 40 };
+const HERO_UNIT_PX = 2;
+const MAGENTA = hexToSrgb('#ff2bd6');
+const WHITE = [255, 255, 255, 255] as const;
+/** An 8-bit channel this bright or brighter reads as lit. */
+const LIT = 200;
+
 /** An rgba8unorm 2×2 texture of `device` holding QUADRANTS. */
 function quadrantTexture(device: GPUDevice): GPUTexture {
   const texture = device.createTexture({
@@ -64,6 +102,47 @@ function quadrantTexture(device: GPUDevice): GPUTexture {
 function rgbaOf(texel: readonly number[], format: GPUTextureFormat): number[] {
   const [first = 0, green = 0, third = 0, alpha = 0] = texel;
   return format === 'bgra8unorm' ? [third, green, first, alpha] : [first, green, third, alpha];
+}
+
+/**
+ * A stage backend on `canvas` that draws `background`, its pipelines built, with the device it
+ * draws with and the errors it reports; the test is skipped without an adapter.
+ */
+async function stageBackend(
+  context: Pick<TestContext, 'skip'>,
+  canvas: HTMLCanvasElement,
+  background: BackgroundId,
+): Promise<{ backend: StageBackend; device: GPUDevice; errors: unknown[] }> {
+  await requireAdapter(context);
+  // The backend keeps its device to itself; the test reads back through the same device.
+  const requestDevice = vi.spyOn(GPUAdapter.prototype, 'requestDevice');
+  const errors: unknown[] = [];
+  const backend = await createWebgpuBackend(canvas, {
+    background,
+    onLost: () => undefined,
+    onError: (error) => {
+      errors.push(error);
+    },
+  });
+  const requested = requestDevice.mock.results[0]?.value;
+  requestDevice.mockRestore();
+  if (backend === null || requested === undefined) {
+    return context.skip('no WebGPU adapter is available');
+  }
+  onTestFinished(() => {
+    backend.dispose();
+  });
+  const device = await requested;
+  await backend.ready;
+  return { backend, device, errors };
+}
+
+/** The relative luminance of an 8-bit sRGB-encoded texel. */
+function texelLuminance(texel: readonly number[]): number {
+  const [red = 0, green = 0, blue = 0] = texel.map((channel) =>
+    srgbToLinear(channel / CHANNEL_MAX),
+  );
+  return luminance([red, green, blue]);
 }
 
 /** A drawable grid of 1×1 CSS px cells: row r has COLORS[r], column c has ALPHAS[c]. */
@@ -165,28 +244,8 @@ test('device.destroy() inside paint does not crash', async (context) => {
 });
 
 test('the stage backend composites a texture through a target into the canvas', async (context) => {
-  await requireAdapter(context);
   const canvas = mountCanvas(STAGE_SIZE);
-  // The backend keeps its device to itself; the test reads back through the same device.
-  const requestDevice = vi.spyOn(GPUAdapter.prototype, 'requestDevice');
-  const errors: unknown[] = [];
-  const backend = await createWebgpuBackend(canvas, {
-    onLost: () => undefined,
-    onError: (error) => {
-      errors.push(error);
-    },
-  });
-  const requested = requestDevice.mock.results[0]?.value;
-  requestDevice.mockRestore();
-  if (backend === null || requested === undefined) {
-    context.skip('no WebGPU adapter is available');
-    return;
-  }
-  onTestFinished(() => {
-    backend.dispose();
-  });
-  const device = await requested;
-  await backend.ready;
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
   const source = quadrantTexture(device);
   const target = backend.createTarget(STAGE_SIZE);
   const gpuContext = canvas.getContext('webgpu');
@@ -215,5 +274,95 @@ test('the stage backend composites a texture through a target into the canvas', 
   ] as const) {
     expect(read(x, y)).toEqual([0, 0, 0, 255]);
   }
+  expect(errors).toEqual([]);
+});
+
+test('every background keeps every pixel at or below the luminance cap', async (context) => {
+  const device = await requireDevice(context);
+  const pipelines = new PipelineCache(device);
+  const uniforms = new UniformRing(device, BACKGROUND_UNIFORM_BYTES);
+  await Promise.all(BACKGROUND_IDS.map((id) => pipelines.build(backgroundKey(id, LDR_FORMAT))));
+  const encoder = device.createCommandEncoder();
+  const drawn = BACKGROUND_IDS.flatMap((id) => {
+    const background = new BackgroundPass(device, pipelines, uniforms, id);
+    return BACKGROUND_FRAMES.map(([timeMs, accent, pointer]) => {
+      const target = snapshotTexture(device, BACKGROUND_SIZE);
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }],
+      });
+      expect(background.draw(pass, LDR_FORMAT, BACKGROUND_SIZE, timeMs, accent, pointer)).toBe(
+        true,
+      );
+      pass.end();
+      return { name: `${id} at ${timeMs} ms`, target };
+    });
+  });
+  device.queue.submit([encoder.finish()]);
+  const read = await Promise.all(drawn.map(({ target }) => readTexels(device, target)));
+  const brightest = read.map((texels) => {
+    let frameBrightest = 0;
+    for (let at = 0; at < texels.length; at += 4) {
+      frameBrightest = Math.max(frameBrightest, texelLuminance([...texels.subarray(at, at + 3)]));
+    }
+    return frameBrightest;
+  });
+  // Named per frame, so that a failure says which background and time broke the cap.
+  const overCap = drawn
+    .map(({ name }, index) => ({ name, luminance: brightest[index] ?? 0 }))
+    .filter(({ luminance: level }) => level > BACKGROUND_MAX_LUMINANCE);
+  expect(overCap).toEqual([]);
+  expect(Math.max(...brightest)).toBeGreaterThan(SOME_LIGHT);
+});
+
+test('the stage backend draws the hero slab and the glyph tube into the canvas', async (context) => {
+  const canvas = mountCanvas(HERO_STAGE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  const slab = drawableBox(canvas, SLAB_BOX, 'rgb(255 255 255)');
+  const glyph = drawableBox(canvas, GLYPH_BOX, 'rgb(255 255 255)');
+  await nextPaint(canvas);
+  expect(backend.store.upload(slab, { mipmaps: false })).toBe(true);
+  expect(backend.store.upload(glyph, { mipmaps: false })).toBe(true);
+  const colors = { a: MAGENTA, b: MAGENTA };
+  backend.frame((frame) => {
+    frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+      pass.slab({
+        element: slab,
+        box: SLAB_BOX,
+        unitPx: HERO_UNIT_PX,
+        pose: { x: 0, y: 0 },
+        light: { x: 0, y: 0 },
+        colors,
+        timeMs: 0,
+        canvas: HERO_STAGE,
+      });
+      pass.glyph({
+        element: glyph,
+        box: GLYPH_BOX,
+        unitPx: HERO_UNIT_PX,
+        colors,
+        level: 1,
+        canvas: HERO_STAGE,
+      });
+    });
+  });
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  const texels = await readTexels(device, gpuContext.getCurrentTexture());
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const read = (x: number, y: number): number[] =>
+    rgbaOf(texelAt(texels, HERO_STAGE.width, x, y), format);
+  // The slab's white face just below its top edge, which the tilt keeps in place.
+  expect(read(SLAB_BOX.x + SLAB_BOX.width / 2, SLAB_BOX.y + 4)).toEqual(WHITE);
+  // The tube runs along the glyph's edge; deep inside and far away it adds no light.
+  const [edgeRed = 0] = read(GLYPH_BOX.x, GLYPH_BOX.y + GLYPH_BOX.height / 2);
+  const [insideRed = 0] = read(
+    GLYPH_BOX.x + GLYPH_BOX.width / 2,
+    GLYPH_BOX.y + GLYPH_BOX.height / 2,
+  );
+  expect(edgeRed).toBeGreaterThanOrEqual(LIT);
+  expect(insideRed).toBeLessThan(edgeRed / 4);
+  expect(read(HERO_STAGE.width - 1, 0)).toEqual([0, 0, 0, 255]);
   expect(errors).toEqual([]);
 });

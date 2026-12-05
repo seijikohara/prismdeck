@@ -7,13 +7,18 @@ import {
   stubNavigatorGpu,
 } from '../../fakes/gpu.ts';
 import type { StageBackend } from '../../../src/runtime/stage/backend.ts';
-import { createWebgpuBackend } from '../../../src/runtime/stage/webgpu/backend.ts';
+import type { AccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
+import { CENTER } from '../../../src/runtime/stage/background-motion.ts';
+import { createWebgpuBackend, stillFrameKeys } from '../../../src/runtime/stage/webgpu/backend.ts';
 import type { Gpu } from '../../../src/runtime/stage/webgpu/device.ts';
 
 const BOX = { x: 0, y: 0, width: 1920, height: 1080 };
 const CSS = { width: 1920, height: 1080 };
 const WHOLE = { u: 1, v: 1 };
 const BLACK = [0, 0, 0, 1] as const;
+const ACCENT: AccentUniforms = { colorA: [1, 1, 1], colorB: [1, 1, 1], spectrumMix: 0 };
+/** Pipelines of the still frame of an aurora deck on the fake canvas. */
+const STILL_FRAME_PIPELINES = stillFrameKeys(FAKE_CANVAS_FORMAT, 'aurora').length;
 
 beforeEach(() => {
   stubGpuGlobals();
@@ -33,7 +38,11 @@ async function backendOn(...gpus: readonly (Gpu | null)[]) {
   }
   const onLost = vi.fn<() => void>();
   const onError = vi.fn<(error: unknown) => void>();
-  const backend = await createWebgpuBackend(fakeCanvas(context), { onLost, onError });
+  const backend = await createWebgpuBackend(fakeCanvas(context), {
+    background: 'aurora',
+    onLost,
+    onError,
+  });
   if (backend === null) {
     throw new Error('a backend on a fake adapter exists');
   }
@@ -70,6 +79,12 @@ test('builds the still-frame pipelines before ready resolves', async () => {
     'composite (over|bgra8unorm|none)',
     'composite (over|rgba8unorm|none)',
     'mips (replace|rgba8unorm|none)',
+    'background aurora (replace|rgba8unorm|none)',
+    'hero slab (over|bgra8unorm|none)',
+    'hero glyph (additive|bgra8unorm|none)',
+    'hero slab (over|rgba8unorm|none)',
+    'hero glyph (additive|rgba8unorm|none)',
+    'glyph field (replace|rgba8unorm|none)',
   ]);
   calls.finishBuilds();
   await backend.ready;
@@ -80,6 +95,7 @@ test('resolves null without an adapter', async () => {
   stubNavigatorGpu(null);
   const { gpu } = fakeGpu();
   const backend = await createWebgpuBackend(fakeCanvas(gpu.context), {
+    background: 'aurora',
     onLost: () => undefined,
     onError: () => undefined,
   });
@@ -196,6 +212,32 @@ test('leaves out the draws into an hdr target until its pipelines are built', as
   expect(onError).not.toHaveBeenCalled();
 });
 
+test('draws the deck background into an ldr target only, at the target size', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  const target = backend.createTarget({ width: 960, height: 540 });
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.pass(target, 'keep', (pass) => {
+      pass.background(1000, ACCENT, CENTER);
+    });
+    frame.pass('canvas', 'keep', (pass) => {
+      expect(() => {
+        pass.background(1000, ACCENT, CENTER);
+      }).toThrow(FAKE_CANVAS_FORMAT);
+    });
+  });
+  expect(drawLines(calls, start).slice(0, 4)).toEqual([
+    'render prismdeck target into prismdeck target 960×540@0 load',
+    '  pipeline background aurora (replace|rgba8unorm|none)',
+    '  draw 3',
+    'end',
+  ]);
+  const frameBlock = calls.writes.findLast(({ buffer }) => buffer === 'prismdeck uniforms');
+  expect(frameBlock?.data.slice(0, 2)).toEqual([960, 540]);
+});
+
 test('throws from the draws of later passes, and from outside-only calls inside a pass', async () => {
   const { gpu } = fakeGpu();
   const { backend } = await backendOn(gpu);
@@ -204,14 +246,7 @@ test('throws from the draws of later passes, and from outside-only calls inside 
   const thrown: string[] = [];
   backend.frame((frame) => {
     frame.pass('canvas', 'keep', (pass) => {
-      for (const draw of [
-        pass.background,
-        pass.slab,
-        pass.glyph,
-        pass.cards,
-        pass.transition,
-        pass.effect,
-      ]) {
+      for (const draw of [pass.cards, pass.transition, pass.effect]) {
         try {
           draw();
         } catch (error) {
@@ -227,7 +262,7 @@ test('throws from the draws of later passes, and from outside-only calls inside 
       }).toThrow('another pass');
     });
   });
-  expect(thrown).toEqual(Array.from({ length: 6 }, () => 'Error: not available'));
+  expect(thrown).toEqual(Array.from({ length: 3 }, () => 'Error: not available'));
 });
 
 test('a lost device stops drawing, calls onLost, and restore() configures a new device', async () => {
@@ -347,7 +382,7 @@ test.each([
   const restored = backend.restore();
   if (holdBuilds) {
     adapter.resolve(second.gpu.adapter);
-    await vi.waitUntil(() => second.calls.builds.length === 3);
+    await vi.waitUntil(() => second.calls.builds.length === STILL_FRAME_PIPELINES);
     backend.dispose();
     await nextTask();
     second.calls.finishBuilds();

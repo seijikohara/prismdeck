@@ -17,13 +17,21 @@ export const IDENTITY_MATRIX: Float32Array = new Float32Array([
   1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 ]);
 
-/** A sampler that filters linearly and clamps to the edge, labeled `label`. */
-export function linearClampSampler(device: GPUDevice, label: string): GPUSampler {
+/**
+ * A sampler that filters linearly and clamps to the edge, labeled `label`. `mipmapFilter`
+ * 'linear' also blends between mip levels; levels are not blended when it is omitted.
+ */
+export function linearClampSampler(
+  device: GPUDevice,
+  label: string,
+  mipmapFilter?: GPUMipmapFilterMode,
+): GPUSampler {
   return device.createSampler({
     label,
     magFilter: 'linear',
     minFilter: 'linear',
     addressModeU: 'clamp-to-edge',
     addressModeV: 'clamp-to-edge',
+    ...(mipmapFilter === undefined ? {} : { mipmapFilter }),
   });
 }

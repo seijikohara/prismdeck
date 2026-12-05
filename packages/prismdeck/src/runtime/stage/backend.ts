@@ -7,6 +7,9 @@
  *
  * Textures and targets hold their top in row 0. Colors are premultiplied by alpha.
  */
+import type { AccentUniforms } from './accent-uniforms.ts';
+import type { PointerPosition } from './background-motion.ts';
+import type { GlyphFrame, SlabFrame } from './hero-effects.ts';
 import type { TexelSize, TextureExtent } from './texels.ts';
 
 /** A rectangle in CSS px. */
@@ -148,9 +151,24 @@ export interface PassRecorder {
     css: CssSize,
     options?: CompositeOptions,
   ): void;
-  readonly background: UnavailableDraw;
-  readonly slab: UnavailableDraw;
-  readonly glyph: UnavailableDraw;
+  /**
+   * Draws the deck's background over all of the pass's target at animation time `timeMs`, in
+   * the colors `accent`, its parallax following `pointer`. The target must be an 'ldr' target:
+   * a pass into the canvas or an 'hdr' target throws. Draws nothing while the pipeline is not
+   * built yet.
+   */
+  background(timeMs: number, accent: AccentUniforms, pointer: PointerPosition): void;
+  /**
+   * Draws the keynote slab from its element's snapshot, blending over the target. Draws
+   * nothing while the element has no snapshot or the pipeline is not built yet.
+   */
+  slab(frame: SlabFrame): void;
+  /**
+   * Adds the light of the monolith glyph's neon tube to the target. The glyph's distance field
+   * is built from its snapshot once per upload, in a command buffer submitted before the
+   * frame's. Draws nothing while the element has no snapshot or a pipeline is not built yet.
+   */
+  glyph(frame: GlyphFrame): void;
   readonly cards: UnavailableDraw;
   readonly transition: UnavailableDraw;
   readonly effect: UnavailableDraw;

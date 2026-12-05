@@ -2,11 +2,14 @@
  * The stage backend on WebGPU. `frame()` records one command encoder and submits it once:
  * each pass is a render pass over all of its target (the canvas's current texture for
  * 'canvas'), cleared or kept, and each draw takes the pipeline of its blend and the pass's
- * format from the device's PipelineCache. The still frame's pipelines (compositing into the
- * canvas and into rgba8unorm targets, and the rgba8unorm mip chains) are built before `ready`
- * resolves; a draw or a mip chain whose pipeline is still building (a target format the still
- * frame does not use, right after `createTarget`) is left out of its frame. Targets hold their
- * top in row 0, like the element snapshots, so a composite reads both alike.
+ * format from the device's PipelineCache. The still frame's pipelines are built before `ready`
+ * resolves: the deck's background into rgba8unorm targets; compositing, the hero slab and the
+ * hero glyph into the canvas and into rgba8unorm targets; the glyph's distance field; and the
+ * rgba8unorm mip chains. A draw or a mip chain whose pipeline is still building (a target
+ * format the still frame does not use, right after `createTarget`) is left out of its frame.
+ * A glyph's distance field, built once per upload, goes in a command buffer of its own,
+ * submitted before the frame's. Targets hold their top in row 0, like the element snapshots,
+ * so a composite reads both alike.
  *
  * A lost device (`device.lost`, unless the backend destroyed it) takes the pipelines, the
  * targets and the element textures with it: drawing stops and `onLost` callbacks run.
@@ -28,10 +31,13 @@ import type {
   TargetOptions,
   UnavailableDraw,
 } from '../backend.ts';
+import type { BackgroundId } from '../../../deck-data.ts';
 import { PassGuard } from '../pass-guard.ts';
 import type { TexelSize } from '../texels.ts';
+import { BackgroundPass, backgroundKey } from './background.ts';
 import { CompositePass, compositeKey } from './composite.ts';
 import { type Gpu, Retirement, requestGpu } from './device.ts';
+import { GLYPH_FIELD_KEY, HeroPass, glyphKey, slabKey } from './hero.ts';
 import { MipGenerator, mipsKey } from './mips.ts';
 import { PipelineCache, type PipelineKey } from './pipelines.ts';
 import { LDR_FORMAT, createTargetTexture, gpuElementTextures, targetFormat } from './textures.ts';
@@ -43,6 +49,8 @@ const UNIFORM_BLOCKS_PER_FRAME = 1024;
 
 /** What `createWebgpuBackend` tells the stage about. */
 export interface WebgpuBackendOptions {
+  /** The background the deck draws: `parseDevParams(...).background ?? settings.background`. */
+  readonly background: BackgroundId;
   /** Called once each time the device is lost; `restore()` brings drawing back. */
   readonly onLost: () => void;
   /** Called with an error the device reports later; the stage cannot go on drawing. */
@@ -55,6 +63,8 @@ interface DeviceState {
   readonly pipelines: PipelineCache;
   readonly uniforms: UniformRing;
   readonly composite: CompositePass;
+  readonly background: BackgroundPass;
+  readonly hero: HeroPass;
   readonly mips: MipGenerator;
   readonly timer: GpuTimer | null;
 }
@@ -65,7 +75,14 @@ interface OwnTarget {
   readonly view: GPUTextureView;
 }
 
-function createState(gpu: Gpu): DeviceState {
+/** What the passes of every device share: the backend's store, its background, its retirement. */
+interface StateInputs {
+  readonly store: ElementTextureStore;
+  readonly background: BackgroundId;
+  readonly retire: (texture: GPUTexture) => void;
+}
+
+function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
   const { device } = gpu;
   const pipelines = new PipelineCache(device);
   const uniforms = new UniformRing(
@@ -77,18 +94,32 @@ function createState(gpu: Gpu): DeviceState {
     pipelines,
     uniforms,
     composite: new CompositePass(device, pipelines, uniforms),
+    background: new BackgroundPass(device, pipelines, uniforms, inputs.background),
+    hero: new HeroPass(device, pipelines, uniforms, inputs.store, inputs.retire),
     mips: new MipGenerator(device, pipelines),
     timer: gpu.timestamps ? new GpuTimer(device) : null,
   };
 }
 
-/** The pipelines a still frame draws with. */
-function stillFrameKeys(gpu: Gpu): readonly PipelineKey[] {
-  return [compositeKey(gpu.format), compositeKey(LDR_FORMAT), mipsKey(LDR_FORMAT)];
+/** The pipelines a still frame draws with, for the deck's `background`. */
+export function stillFrameKeys(
+  canvasFormat: GPUTextureFormat,
+  background: BackgroundId,
+): readonly PipelineKey[] {
+  const formats = [canvasFormat, LDR_FORMAT];
+  return [
+    ...formats.map(compositeKey),
+    mipsKey(LDR_FORMAT),
+    backgroundKey(background, LDR_FORMAT),
+    ...formats.flatMap((format) => [slabKey(format), glyphKey(format)]),
+    GLYPH_FIELD_KEY,
+  ];
 }
 
-async function buildStillFrame(state: DeviceState): Promise<void> {
-  await Promise.all(stillFrameKeys(state.gpu).map((key) => state.pipelines.build(key)));
+async function buildStillFrame(state: DeviceState, background: BackgroundId): Promise<void> {
+  await Promise.all(
+    stillFrameKeys(state.gpu.format, background).map((key) => state.pipelines.build(key)),
+  );
 }
 
 function isTarget(source: GPUTexture | Target): source is Target {
@@ -116,6 +147,7 @@ class WebgpuBackend implements StageBackend {
   readonly ready: Promise<void>;
   readonly store: ElementTextureStore;
   readonly #canvas: HTMLCanvasElement;
+  readonly #background: BackgroundId;
   /**
    * The canvas's 'webgpu' context, kept past a lost device so that `dispose()` unconfigures it.
    * A canvas has one context of a kind, so every device of the backend configures this one.
@@ -143,6 +175,7 @@ class WebgpuBackend implements StageBackend {
   /** Throws when the device's objects cannot be made; the device is destroyed then. */
   constructor(canvas: HTMLCanvasElement, gpu: Gpu, options: WebgpuBackendOptions) {
     this.#canvas = canvas;
+    this.#background = options.background;
     this.#context = gpu.context;
     this.#lostCallbacks.push(options.onLost);
     this.#errorCallbacks.push(options.onError);
@@ -157,13 +190,13 @@ class WebgpuBackend implements StageBackend {
     this.#watch(gpu.device);
     let state: DeviceState;
     try {
-      state = createState(gpu);
+      state = createState(gpu, this.#stateInputs());
     } catch (error) {
       this.#destroyNow(gpu.device);
       throw error;
     }
     this.#state = state;
-    this.ready = buildStillFrame(state).catch((error: unknown) => {
+    this.ready = buildStillFrame(state, this.#background).catch((error: unknown) => {
       // Mount awaits this outside a `paint` event, so the device can go at once.
       if (this.#state === state) {
         this.#state = null;
@@ -297,6 +330,11 @@ class WebgpuBackend implements StageBackend {
     }
   }
 
+  /** What every device's passes share. */
+  #stateInputs(): StateInputs {
+    return { store: this.store, background: this.#background, retire: this.#retireTexture };
+  }
+
   /** The device's objects; throws while the device is lost. */
   #current(): DeviceState {
     const state = this.#state;
@@ -413,8 +451,8 @@ class WebgpuBackend implements StageBackend {
     this.#candidate = gpu.device;
     this.#watch(gpu.device);
     try {
-      const state = createState(gpu);
-      await buildStillFrame(state);
+      const state = createState(gpu, this.#stateInputs());
+      await buildStillFrame(state, this.#background);
       if (this.#disposed) {
         this.#discard(gpu);
         return false;
@@ -442,11 +480,15 @@ class WebgpuBackend implements StageBackend {
         guard.pass(() => {
           let view: GPUTextureView;
           let format: GPUTextureFormat;
+          let size: TexelSize;
           if (target === 'canvas') {
-            view = state.gpu.context.getCurrentTexture().createView();
+            const texture = state.gpu.context.getCurrentTexture();
+            view = texture.createView();
             format = state.gpu.format;
+            size = texture;
           } else {
             ({ view, format } = this.#own(target));
+            size = target;
           }
           const timestampWrites =
             timed === null
@@ -462,7 +504,7 @@ class WebgpuBackend implements StageBackend {
             ...(timestampWrites === undefined ? {} : { timestampWrites }),
           });
           try {
-            draw(this.#passRecorder(state, pass, format));
+            draw(this.#passRecorder(state, pass, format, size));
           } finally {
             pass.end();
           }
@@ -479,11 +521,12 @@ class WebgpuBackend implements StageBackend {
     };
   }
 
-  /** The recorder of one pass into a target of `format`. */
+  /** The recorder of one pass into a target of `format` and `size` texels. */
   #passRecorder(
     state: DeviceState,
     pass: GPURenderPassEncoder,
     format: GPUTextureFormat,
+    size: TexelSize,
   ): PassRecorder {
     return {
       composite: (source, box, uv, css, options = {}) => {
@@ -493,9 +536,15 @@ class WebgpuBackend implements StageBackend {
         const texture = isTarget(source) ? source.texture : source;
         state.composite.draw(pass, format, texture, box, uv, css, options);
       },
-      background: unavailable,
-      slab: unavailable,
-      glyph: unavailable,
+      background: (timeMs, accent, pointer) => {
+        state.background.draw(pass, format, size, timeMs, accent, pointer);
+      },
+      slab: (frame) => {
+        state.hero.slab(pass, format, frame);
+      },
+      glyph: (frame) => {
+        state.hero.glyph(pass, format, frame);
+      },
       cards: unavailable,
       transition: unavailable,
       effect: unavailable,
