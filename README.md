@@ -84,7 +84,7 @@ The syntax follows the conventions of [Slidev](https://sli.dev/guide/syntax).
 
 Example:
 
-```markdown
+```text
 ---
 title: Shipping small
 lang: en
@@ -97,7 +97,6 @@ seed: 7
 Release habits for busy teams
 
 ---
-
 title: Batch size
 glyph: 小
 slab: Small batches fail small.
