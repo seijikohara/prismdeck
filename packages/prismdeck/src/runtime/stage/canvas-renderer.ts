@@ -60,6 +60,7 @@ import {
   type ScreenTransitionId,
   type SideColor,
   type SideColors,
+  TRANSITION_UNIFORM_FLOATS,
   isScreenTransitionId,
   transitionUniforms,
 } from '../effects/transitions/transition.ts';
@@ -499,6 +500,8 @@ export class CanvasRenderer implements Renderer {
   /** The transition the canvas pass of a screen-space move draws, and its uniform block. */
   #frameTransition: ScreenTransitionId | null = null;
   #frameTransitionUniforms: Float32Array | null = null;
+  /** The block every frame of a screen-space move writes its uniforms into. */
+  readonly #transitionUniformBlock = new Float32Array(TRANSITION_UNIFORM_FLOATS);
   #slabPointer: PointerPosition = CENTER;
   /** When the current slide showed; its glyph flickers on from then. */
   #presentedAtMs = 0;
@@ -1836,6 +1839,7 @@ export class CanvasRenderer implements Renderer {
       screen.colors,
       move.seed,
       this.#backing,
+      this.#transitionUniformBlock,
     );
     frame.pass('canvas', CLEAR_BLACK, this.#drawTransitionPass);
     this.#frameTransition = null;

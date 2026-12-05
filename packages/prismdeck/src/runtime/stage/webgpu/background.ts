@@ -1,11 +1,12 @@
 /**
  * BackgroundPass: the animated background of the stage. One fullscreen fragment shader per
- * background (`shaders/bg-*.wgsl` after `shaders/bg-common.wgsl`), colored by the slide's
- * accent and capped in brightness. It covers the whole target of its pass with opaque pixels.
- * The stage draws it into its half-resolution background target, an 'ldr' target, the one
- * format whose pipeline the backend builds: a draw into any other format throws. Each draw
- * writes its frame block in place and pushes it to the frame's ring (`uniforms.ts`); the
- * spectrum and the cap, which never change, sit in a buffer of their own, written once.
+ * background (`shaders/bg-*.wgsl` after `shaders/shared.wgsl` and `shaders/bg-common.wgsl`),
+ * colored by the slide's accent and capped in brightness. It covers the whole target of its
+ * pass with opaque pixels. The stage draws it into its half-resolution background target, an
+ * 'ldr' target, the one format whose pipeline the backend builds: a draw into any other format
+ * throws. Each draw writes its frame block in place and pushes it to the frame's ring
+ * (`uniforms.ts`); the spectrum and the cap, which never change, sit in a buffer of their own,
+ * written once.
  */
 import { PRESETS } from '../../../config/presets.ts';
 import type { BackgroundId } from '../../../deck-data.ts';
@@ -21,6 +22,7 @@ import BOKEH from './shaders/bg-bokeh.wgsl?raw';
 import COMMON from './shaders/bg-common.wgsl?raw';
 import NEBULA from './shaders/bg-nebula.wgsl?raw';
 import FULLSCREEN from './shaders/fullscreen.wgsl?raw';
+import SHARED from './shaders/shared.wgsl?raw';
 import { LDR_FORMAT } from './textures.ts';
 import type { UniformRing } from './uniforms.ts';
 
@@ -75,13 +77,17 @@ const VARIANT_SHADERS: Readonly<Record<BackgroundId, string>> = {
   bokeh: BOKEH,
 };
 
-/** The program of background `id`: the fullscreen triangle, the shared head and the variant. */
+/**
+ * The program of background `id`: the fullscreen triangle, the chunk shared with the
+ * transitions, the shared head and the variant.
+ */
 function backgroundProgram(id: BackgroundId): StageProgram {
   return {
     label: `background ${id}`,
     code: [
       FULLSCREEN,
       `const SPECTRUM_SIZE: u32 = ${SPECTRUM_SIZE}u;`,
+      SHARED,
       COMMON,
       VARIANT_SHADERS[id],
     ].join('\n'),

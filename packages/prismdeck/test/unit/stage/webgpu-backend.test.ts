@@ -328,6 +328,25 @@ test('builds the transitions after the still frame and draws one from the prepar
   expect(pushed?.data).toEqual([...uniforms]);
 });
 
+/** Whether a shader module of `label` is a transition's. */
+function isTransition(label: string): boolean {
+  return label.startsWith('transition ');
+}
+
+test('compiles no transition shader before the still frame’s pipelines are built', async () => {
+  const { gpu, calls } = fakeGpu({ holdBuilds: true });
+  const modules = vi.spyOn(gpu.device, 'createShaderModule');
+  const { backend } = await backendOn(gpu);
+  const compiled = (): string[] => modules.mock.calls.map(([{ label }]) => label ?? '');
+  await Promise.resolve();
+  expect(compiled().filter(isTransition)).toEqual([]);
+  calls.finishBuilds();
+  await backend.ready;
+  const transitions = compiled().filter(isTransition);
+  expect(transitions).toEqual(SCREEN_TRANSITION_IDS.map((id) => `transition ${id}`));
+  expect(compiled().slice(-transitions.length)).toEqual(transitions);
+});
+
 test('no transition is ready while the device is lost', async () => {
   const { gpu, calls } = fakeGpu();
   const { backend, onLost } = await backendOn(gpu, null);

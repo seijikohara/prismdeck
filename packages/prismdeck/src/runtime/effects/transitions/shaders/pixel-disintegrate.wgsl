@@ -28,8 +28,6 @@ const LIFT_CELLS = 0.9;
 const SPREAD = 0.6;
 // Cells the search may miss by rounding and to the side, in cells.
 const SEARCH_SLACK = 1.5;
-// Relative luminance weights of R, G and B.
-const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 // Share of the particles that burn white-hot, and how white they burn.
 const HOT_SHARE = 0.18;
 const HOT_WHITE = 0.55;
@@ -128,6 +126,7 @@ fn transition(uv: vec2f) -> vec4f {
       let energy = smoothstep(0.0, ENERGY_RISE, life) * (1.0 - ENERGY_DECAY * life);
       let hot = step(1.0 - HOT_SHARE, h.y);
       let glow = mix(fromAccent(h.x), WHITE, HOT_WHITE * hot);
+      // The luma of the sRGB-encoded pixel (LUMA, shared.wgsl).
       let lit = LIT_FLOOR + LIT_RANGE * dot(pixel, LUMA);
       var color = pixel * (1.0 - energy) + glow * energy * PARTICLE_GLOW_GAIN * lit;
       // A brighter core keeps the particle crisp against the dark gap.

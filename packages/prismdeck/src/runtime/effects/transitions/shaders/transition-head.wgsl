@@ -1,8 +1,9 @@
 // The shared head of the screen-space transitions: the uniform block, the two views, the
 // palette, noise and easing. Each transition body defines `fn transition(uv: vec2f) -> vec4f`
 // and reads the two views with getFromColor() and getToColor(). transition.ts joins
-// `const SPECTRUM_SIZE`, the fullscreen triangle, this head, one body and the fragment entry
-// point, which shows the view left at progress 0 and the view flown to at progress 1.
+// `const SPECTRUM_SIZE`, the fullscreen triangle, stage/webgpu/shaders/shared.wgsl (TAU, LUMA,
+// OCTAVE, hash12 and hash22), this head, one body and the fragment entry point, which shows
+// the view left at progress 0 and the view flown to at progress 1.
 //
 // Coordinates: uv runs 0..1 across the stage with y growing downward, as the views hold their
 // top in row 0 and @builtin(position) counts rows from the top. Lengths stated in "stage
@@ -37,10 +38,7 @@ struct Transition {
 @group(1) @binding(1) var toView: texture_2d<f32>;
 
 const PI = 3.14159265359;
-const TAU = 6.28318530718;
 const WHITE = vec3f(1.0);
-// Each octave of fbm() turns by about 37 degrees and doubles the frequency.
-const OCTAVE = mat2x2f(1.6, 1.2, -1.2, 1.6);
 
 // ---------- Views ----------
 
@@ -91,42 +89,6 @@ fn toAccent(t: f32) -> vec3f {
 }
 
 // ---------- Noise ----------
-
-// Pseudo-random numbers in 0..1 for a point, from a hash without sine, which stays stable on
-// GPUs whose sine is imprecise for large arguments. The constants are those of hash12 and
-// hash22 in "Hash without Sine" by David Hoskins, https://www.shadertoy.com/view/4djSRW
-// (MIT License):
-//
-// Copyright (c)2014 David Hoskins.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-fn hash12(p: vec2f) -> f32 {
-  var p3 = fract(p.xyx * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-fn hash22(p: vec2f) -> vec2f {
-  var p3 = fract(p.xyx * vec3f(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.xx + p3.yz) * p3.zy);
-}
 
 // Value noise, 0..1, with a smoothstep fade between the lattice points.
 fn valueNoise(p: vec2f) -> f32 {

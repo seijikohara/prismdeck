@@ -5,16 +5,18 @@
  * view it moves to, each over the live background, into two targets, and one WGSL pass mixes
  * them onto the canvas. The camera cuts to the destination as the move ends.
  *
- * Each transition is a program of its own: the fullscreen triangle, the shared head
+ * Each transition is a program of its own: the fullscreen triangle, the chunk it shares with
+ * the backgrounds (`stage/webgpu/shaders/shared.wgsl`), the shared head
  * (`shaders/transition-head.wgsl`), its body, which defines `fn transition(uv: vec2f) ->
  * vec4f`, and the fragment entry point (TRANSITION_ENTRY), which shows the view left at
  * progress 0 and the view moved to at progress 1 whatever the body draws. The uniform block
  * comes from transitionUniforms.
  *
- * TransitionPass builds the pipelines after the still frame's (`build`), so no slide waits for
- * them; a move whose pipeline is not built yet flies the camera instead (`ready`). The bind
- * group of the two views is made as a move is readied (`prepare`), so a frame makes no GPU
- * object.
+ * TransitionPass compiles its shaders and builds its pipelines after the still frame's
+ * (`build`), so no slide waits for them; a move whose pipeline is not built yet flies the
+ * camera instead (`ready`). The bind group of the two views is made as a move is readied
+ * (`prepare`), so a frame makes no GPU object, and each frame's uniforms go into a block the
+ * caller reuses (transitionUniforms).
  */
 import { PRESETS } from '../../../config/presets.ts';
 import { PAGE_MOVE_IDS, type PageMoveId } from '../../../deck-data.ts';
@@ -24,6 +26,7 @@ import type { TexelSize } from '../../stage/texels.ts';
 import { FULLSCREEN_VERTICES, linearClampSampler } from '../../stage/webgpu/common.ts';
 import type { PipelineCache, PipelineKey, StageProgram } from '../../stage/webgpu/pipelines.ts';
 import FULLSCREEN from '../../stage/webgpu/shaders/fullscreen.wgsl?raw';
+import SHARED from '../../stage/webgpu/shaders/shared.wgsl?raw';
 import type { UniformRing } from '../../stage/webgpu/uniforms.ts';
 import GLITCH_SLIT from './shaders/glitch-slit.wgsl?raw';
 import LIQUID_RIPPLE from './shaders/liquid-ripple.wgsl?raw';
@@ -89,7 +92,9 @@ export const REFERENCE_STAGE_HEIGHT_PX = 1080;
 
 /** Bytes of the Transition uniform block of transition-head.wgsl. */
 export const TRANSITION_UNIFORM_BYTES = 256;
-const BLOCK_FLOATS = TRANSITION_UNIFORM_BYTES / Float32Array.BYTES_PER_ELEMENT;
+/** Floats of the Transition uniform block: the length of a block transitionUniforms writes. */
+export const TRANSITION_UNIFORM_FLOATS: number =
+  TRANSITION_UNIFORM_BYTES / Float32Array.BYTES_PER_ELEMENT;
 /** Offsets of the block's members, in floats (the struct in transition-head.wgsl). */
 const PROGRESS_AT = 0;
 const RATIO_AT = 1;
@@ -104,11 +109,11 @@ const FROM_B_AT = 16;
 const TO_A_AT = 20;
 const TO_B_AT = 24;
 const SPECTRUM_AT = 28;
-/** Floats of a vec4f in the block. */
-const VEC4_FLOATS = 4;
 
 /** The spectrum of the `neon` preset, sRGB-encoded 0..1 as the views hold their colors. */
 const SPECTRUM_SRGB = PRESETS.neon.colors.spectrum.map((hex) => hexToSrgb(hex));
+/** SPECTRUM_SRGB as the block holds it: one vec4f per color, rgb and a 0. */
+const SPECTRUM_FLOATS = Float32Array.from(SPECTRUM_SRGB.flatMap((color) => [...color, 0]));
 
 /** The WGSL body of each transition. */
 export const TRANSITION_BODIES: Readonly<Record<ScreenTransitionId, string>> = {
@@ -150,11 +155,15 @@ export function transitionOutput<T>(progress: number, from: T, mixed: T, to: T):
   return progress > 0 ? mixed : from;
 }
 
-/** The complete WGSL of a transition body: the head, `body` and the entry point. */
+/**
+ * The complete WGSL of a transition body: the chunk shared with the backgrounds, the head,
+ * `body` and the entry point.
+ */
 export function transitionSource(body: string): string {
   return [
     `const SPECTRUM_SIZE = ${SPECTRUM_SRGB.length};`,
     FULLSCREEN,
+    SHARED,
     HEAD,
     body,
     TRANSITION_ENTRY,
@@ -209,7 +218,9 @@ function transitionKey(id: ScreenTransitionId, format: GPUTextureFormat): Pipeli
  * `size` texels (the canvas), with `seed` in [0, 1) and the two sides' `colors`: the progress,
  * the stage's ratio, the seed, the stage in reference px (REFERENCE_STAGE_HEIGHT_PX tall), the
  * transition's origin, the target's size, both sides' accents and spectrum flags, and the
- * spectrum, at the offsets of transition-head.wgsl.
+ * spectrum, at the offsets of transition-head.wgsl. Writes into `into`, a block of
+ * TRANSITION_UNIFORM_FLOATS, and returns it; a caller that draws every frame passes the same
+ * block each time, so a frame allocates nothing. Every float of the block is written.
  */
 export function transitionUniforms(
   id: ScreenTransitionId,
@@ -217,26 +228,29 @@ export function transitionUniforms(
   colors: SideColors,
   seed: number,
   size: TexelSize,
+  into: Float32Array = new Float32Array(TRANSITION_UNIFORM_FLOATS),
 ): Float32Array {
-  const block = new Float32Array(BLOCK_FLOATS);
   const ratio = size.height > 0 ? size.width / size.height : 1;
   const origin = TRANSITION_ORIGINS[id];
-  block[PROGRESS_AT] = Math.min(Math.max(progress, 0), 1);
-  block[RATIO_AT] = ratio;
-  block[SEED_AT] = seed;
-  block[FROM_SPECTRUM_AT] = colors.from.spectrum ? 1 : 0;
-  block.set([ratio * REFERENCE_STAGE_HEIGHT_PX, REFERENCE_STAGE_HEIGHT_PX], SIZE_AT);
-  block.set([origin.x, origin.y], ORIGIN_AT);
-  block.set([size.width, size.height], RESOLUTION_AT);
-  block[TO_SPECTRUM_AT] = colors.to.spectrum ? 1 : 0;
-  block.set(colors.from.a, FROM_A_AT);
-  block.set(colors.from.b, FROM_B_AT);
-  block.set(colors.to.a, TO_A_AT);
-  block.set(colors.to.b, TO_B_AT);
-  SPECTRUM_SRGB.forEach((color, index) => {
-    block.set(color, SPECTRUM_AT + index * VEC4_FLOATS);
-  });
-  return block;
+  // The padding floats too, so a reused block holds what a new one would.
+  into.fill(0);
+  into[PROGRESS_AT] = Math.min(Math.max(progress, 0), 1);
+  into[RATIO_AT] = ratio;
+  into[SEED_AT] = seed;
+  into[FROM_SPECTRUM_AT] = colors.from.spectrum ? 1 : 0;
+  into[SIZE_AT] = ratio * REFERENCE_STAGE_HEIGHT_PX;
+  into[SIZE_AT + 1] = REFERENCE_STAGE_HEIGHT_PX;
+  into[ORIGIN_AT] = origin.x;
+  into[ORIGIN_AT + 1] = origin.y;
+  into[RESOLUTION_AT] = size.width;
+  into[RESOLUTION_AT + 1] = size.height;
+  into[TO_SPECTRUM_AT] = colors.to.spectrum ? 1 : 0;
+  into.set(colors.from.a, FROM_A_AT);
+  into.set(colors.from.b, FROM_B_AT);
+  into.set(colors.to.a, TO_A_AT);
+  into.set(colors.to.b, TO_B_AT);
+  into.set(SPECTRUM_FLOATS, SPECTRUM_AT);
+  return into;
 }
 
 /** The transition whose bind group layouts the shared bind groups are made with. */
@@ -255,7 +269,7 @@ interface PreparedViews {
 /**
  * Draws the screen-space transitions onto the canvas. Its bind groups are made with the
  * layouts of one transition and serve all six: their layouts are made from equal entries,
- * which WebGPU treats as group-equivalent.
+ * which WebGPU treats as group-equivalent. It makes no GPU object before `build`.
  */
 export class TransitionPass {
   readonly #device: GPUDevice;
@@ -263,7 +277,11 @@ export class TransitionPass {
   readonly #uniforms: UniformRing;
   /** The canvas's format: the only target the transitions draw into. */
   readonly #format: GPUTextureFormat;
-  readonly #frameGroup: GPUBindGroup;
+  /**
+   * The bind group of the uniform ring and the sampler. `build` makes it: its layout compiles
+   * a transition's shader, which waits until the still frame's pipelines are built.
+   */
+  #frameGroup: GPUBindGroup | null = null;
   /** The dynamic offset of the frame group, written per draw. */
   readonly #offsets = new Uint32Array(1);
   #views: PreparedViews | null = null;
@@ -278,18 +296,25 @@ export class TransitionPass {
     this.#pipelines = pipelines;
     this.#uniforms = uniforms;
     this.#format = format;
-    this.#frameGroup = device.createBindGroup({
-      label: 'prismdeck transition frame',
-      layout: pipelines.bindGroupLayout(LAYOUT_PROGRAM, FRAME_GROUP),
-      entries: [
-        { binding: 0, resource: { buffer: uniforms.buffer, size: TRANSITION_UNIFORM_BYTES } },
-        { binding: 1, resource: linearClampSampler(device, 'prismdeck transition') },
-      ],
-    });
   }
 
-  /** Builds every transition's pipeline onto the canvas; rejects when one fails. */
+  /**
+   * Compiles every transition's shader and builds its pipeline onto the canvas, and makes the
+   * frame bind group; rejects when one fails. The backend calls it once the still frame's
+   * pipelines are built.
+   */
   async build(): Promise<void> {
+    this.#frameGroup ??= this.#device.createBindGroup({
+      label: 'prismdeck transition frame',
+      layout: this.#pipelines.bindGroupLayout(LAYOUT_PROGRAM, FRAME_GROUP),
+      entries: [
+        {
+          binding: 0,
+          resource: { buffer: this.#uniforms.buffer, size: TRANSITION_UNIFORM_BYTES },
+        },
+        { binding: 1, resource: linearClampSampler(this.#device, 'prismdeck transition') },
+      ],
+    });
     await Promise.all(
       SCREEN_TRANSITION_IDS.map((id) => this.#pipelines.build(transitionKey(id, this.#format))),
     );
@@ -328,13 +353,14 @@ export class TransitionPass {
    */
   draw(pass: GPURenderPassEncoder, id: ScreenTransitionId, uniforms: Float32Array): void {
     const pipeline = this.#pipelines.get(transitionKey(id, this.#format));
+    const frameGroup = this.#frameGroup;
     const views = this.#views;
-    if (pipeline === null || views === null) {
+    if (pipeline === null || frameGroup === null || views === null) {
       return;
     }
     this.#offsets[0] = this.#uniforms.push(uniforms);
     pass.setPipeline(pipeline);
-    pass.setBindGroup(FRAME_GROUP, this.#frameGroup, this.#offsets, 0, this.#offsets.length);
+    pass.setBindGroup(FRAME_GROUP, frameGroup, this.#offsets, 0, this.#offsets.length);
     pass.setBindGroup(VIEWS_GROUP, views.group);
     pass.draw(FULLSCREEN_VERTICES);
   }

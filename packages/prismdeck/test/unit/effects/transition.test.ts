@@ -123,6 +123,25 @@ test('the uniform block holds the progress, the stage, the seed and both sidesâ€
   });
 });
 
+test('a block written into a reused block keeps that buffer and the values of a new block', () => {
+  const into = new Float32Array(TRANSITION_UNIFORM_BYTES / Float32Array.BYTES_PER_ELEMENT);
+  into.fill(Number.NaN);
+  const fresh = [...transitionUniforms('page-curl', 0.4, COLORS, 0.3, CANVAS)];
+  const first = transitionUniforms('page-curl', 0.4, COLORS, 0.3, CANVAS, into);
+  const swapped = { from: COLORS.to, to: COLORS.from };
+  const other = transitionUniforms(
+    'neon-burn',
+    0.9,
+    swapped,
+    0.8,
+    { width: 800, height: 600 },
+    into,
+  );
+  const again = transitionUniforms('page-curl', 0.4, COLORS, 0.3, CANVAS, into);
+  expect([first, other, again].map((block) => block === into)).toEqual([true, true, true]);
+  expect([...again]).toEqual(fresh);
+});
+
 /** A TransitionPass on a fake device, and the fakes' calls. */
 function transitionPassOn(holdBuilds = false) {
   const fake = fakeGpu({ holdBuilds });
@@ -189,6 +208,17 @@ test('preparing a move makes the bind group once; frames create no GPU objects',
   const pushed = calls.writes.filter(({ buffer }) => buffer === 'prismdeck uniforms');
   expect(pushed).toHaveLength(SCREEN_TRANSITION_IDS.length);
   expect(pushed[0]?.data).toHaveLength(TRANSITION_UNIFORM_BYTES / Float32Array.BYTES_PER_ELEMENT);
+});
+
+test('a TransitionPass makes no GPU object until it builds', async () => {
+  const { device } = fakeGpu().gpu;
+  const pipelines = new PipelineCache(device);
+  const uniforms = new UniformRing(device, 4 * 256);
+  const made = objectsMade(device, []);
+  const pass = new TransitionPass(device, pipelines, uniforms, FAKE_CANVAS_FORMAT);
+  expect(made()).toBe(0);
+  await pass.build();
+  expect(made()).toBeGreaterThan(0);
 });
 
 test('a transition is ready once its pipeline is built and draws nothing before', async () => {
