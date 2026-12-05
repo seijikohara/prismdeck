@@ -25,6 +25,9 @@
     "test:browser": "vitest run --project browser",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "yaml": "catalog:"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "@vitest/browser-playwright": "catalog:",
