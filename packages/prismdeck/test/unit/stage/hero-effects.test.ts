@@ -63,6 +63,29 @@ test('the slab transform writes in place at the given offset', () => {
   expect([...block.subarray(4)]).toEqual([...alone]);
 });
 
+test('the slab transform keeps its output for a known pose', () => {
+  const matrix = new Float32Array(16);
+  slabTransform(SLAB_BOX, UNIT_PX, { x: 3, y: -5 }, matrix, 0);
+  expect([...matrix]).toEqual([
+    0.973_205_208_778_381_3, -0.108_809_858_560_562_13, 0.046_489_030_122_756_96,
+    -0.000_022_011_850_887_793_116, -0.161_256_030_201_911_93, 0.731_263_041_496_276_9,
+    0.488_558_977_842_330_93, -0.000_231_325_262_575_410_3, -0.483_197_331_428_527_83,
+    -0.731_116_056_442_260_7, 0.871_291_518_211_364_7, -0.000_412_543_333_368_375_9,
+    399.433_807_373_046_9, 664.190_124_511_718_8, -26.777_681_350_708_008, 1.012_678_861_618_042,
+  ]);
+});
+
+test('repeated slab transforms overwrite the same output buffer', () => {
+  const reused = new Float32Array(16);
+  slabTransform(SLAB_BOX, UNIT_PX, { x: 3, y: -5 }, reused, 0);
+  const before = reused.buffer;
+  slabTransform(SLAB_BOX, UNIT_PX, REST, reused, 0);
+  const fresh = new Float32Array(16);
+  slabTransform(SLAB_BOX, UNIT_PX, REST, fresh, 0);
+  expect(reused.buffer).toBe(before);
+  expect([...reused]).toEqual([...fresh]);
+});
+
 test('a pose toward the right turns the face right: the right edge recedes', () => {
   const [, topRight, , bottomRight] = corners({ x: 0, y: 8 });
   const [, restTopRight, , restBottomRight] = corners();

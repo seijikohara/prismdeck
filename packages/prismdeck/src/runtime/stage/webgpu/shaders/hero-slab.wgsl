@@ -75,7 +75,10 @@ fn fs(varyings: QuadVertex) -> @location(0) vec4f {
   let e = p / (0.5 * size);
   let lit = clamp(0.5 + 0.5 * dot(e / max(length(e), 1e-3), slab.light), 0.0, 1.0);
   let angle = atan2(e.y, e.x);
-  let sweep = pow(0.5 + 0.5 * cos(angle - TAU * slab.time / SWEEP_PERIOD), SWEEP_SHARPNESS);
+  // Rounding can leave 0.5 + 0.5 * cos() a hair below 0, and pow() is undefined for a
+  // negative base, so max() keeps the base at or above 0.
+  let wave = max(0.5 + 0.5 * cos(angle - TAU * slab.time / SWEEP_PERIOD), 0.0);
+  let sweep = pow(wave, SWEEP_SHARPNESS);
 
   let rimOffset = d / slab.rimWidth;
   let rim = exp(-rimOffset * rimOffset);

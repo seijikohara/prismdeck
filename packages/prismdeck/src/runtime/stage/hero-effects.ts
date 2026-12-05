@@ -64,18 +64,23 @@ function clamp01(value: number): number {
 
 /**
  * Writes at `at` the column of T(origin) · P that holds the rotated axis (x, y, z): the
- * perspective turns depth z into w = 1 − z / d, and the origin then moves by w.
+ * perspective turns depth z into w = 1 − z / d, and the origin (ox, oy) then moves by w.
+ * `inverseDistance` is 1 / d. Scalars, not objects, so the per-frame path allocates nothing.
  */
 function writeColumn(
   out: Float32Array,
   at: number,
-  axis: { readonly x: number; readonly y: number; readonly z: number },
-  origin: { readonly x: number; readonly y: number; readonly inverseDistance: number },
+  x: number,
+  y: number,
+  z: number,
+  ox: number,
+  oy: number,
+  inverseDistance: number,
 ): void {
-  out[at] = axis.x - origin.x * axis.z * origin.inverseDistance;
-  out[at + 1] = axis.y - origin.y * axis.z * origin.inverseDistance;
-  out[at + 2] = axis.z;
-  out[at + 3] = -axis.z * origin.inverseDistance;
+  out[at] = x - ox * z * inverseDistance;
+  out[at + 1] = y - oy * z * inverseDistance;
+  out[at + 2] = z;
+  out[at + 3] = -z * inverseDistance;
 }
 
 /**
@@ -101,30 +106,37 @@ export function slabTransform(
   const sy = Math.sin(ay);
   const cz = Math.cos(az);
   const sz = Math.sin(az);
-  const origin = {
-    x: box.x + box.width / 2,
-    y: box.y,
-    inverseDistance: 1 / (SLAB_PERSPECTIVE_U * unitPx),
-  };
+  // The origin of the transform: the top center of `box`.
+  const ox = box.x + box.width / 2;
+  const oy = box.y;
+  const inverseDistance = 1 / (SLAB_PERSPECTIVE_U * unitPx);
   // The columns of Rx · Ry · Rz.
   writeColumn(
     out,
     offset,
-    { x: cy * cz, y: cx * sz + sx * sy * cz, z: sx * sz - cx * sy * cz },
-    origin,
+    cy * cz,
+    cx * sz + sx * sy * cz,
+    sx * sz - cx * sy * cz,
+    ox,
+    oy,
+    inverseDistance,
   );
   writeColumn(
     out,
     offset + COLUMN_FLOATS,
-    { x: -cy * sz, y: cx * cz - sx * sy * sz, z: sx * cz + cx * sy * sz },
-    origin,
+    -cy * sz,
+    cx * cz - sx * sy * sz,
+    sx * cz + cx * sy * sz,
+    ox,
+    oy,
+    inverseDistance,
   );
-  writeColumn(out, offset + 2 * COLUMN_FLOATS, { x: sy, y: -sx * cy, z: cx * cy }, origin);
+  writeColumn(out, offset + 2 * COLUMN_FLOATS, sy, -sx * cy, cx * cy, ox, oy, inverseDistance);
   // The last column: the origin, less half the width along the first column.
   const half = box.width / 2;
   const last = offset + 3 * COLUMN_FLOATS;
-  out[last] = origin.x - half * (out[offset] ?? 0);
-  out[last + 1] = origin.y - half * (out[offset + 1] ?? 0);
+  out[last] = ox - half * (out[offset] ?? 0);
+  out[last + 1] = oy - half * (out[offset + 1] ?? 0);
   out[last + 2] = -half * (out[offset + 2] ?? 0);
   out[last + 3] = 1 - half * (out[offset + 3] ?? 0);
 }
