@@ -12,7 +12,9 @@
  * still frame does not use, right after `createTarget`; a transition) is left out of its frame.
  * A glyph's distance field, built once per upload, goes in a command buffer of its own,
  * submitted before the frame's. Targets hold their top in row 0, like the element snapshots,
- * so a composite reads both alike.
+ * so a composite reads both alike. The views and bind groups a frame reads a texture through
+ * are made outside the frames: a mipmapped target's chain as the target is made, a snapshot's
+ * composite group as it is copied, a card face's group by `prepareCards`.
  *
  * A lost device (`device.lost`, unless the backend destroyed it) takes the pipelines, the
  * targets and the element textures with it: drawing stops and `onLost` callbacks run.
@@ -201,7 +203,7 @@ class WebgpuBackend implements StageBackend {
       () => this.#state?.gpu.device ?? null,
       this.#retireTexture,
       (texture) => {
-        this.#fillMips(texture);
+        this.#readySnapshot(texture);
       },
     );
     this.#watch(gpu.device);
@@ -328,6 +330,8 @@ class WebgpuBackend implements StageBackend {
         this.#reportFrom(device, error);
       });
     }
+    // The views and groups that fill its chain, made now so no frame that fills it makes them.
+    state.mips.prepare(texture);
     const target: Target = { texture, width: size.width, height: size.height };
     this.#targets.set(target, {
       format,
@@ -354,6 +358,15 @@ class WebgpuBackend implements StageBackend {
     this.#own(from);
     this.#own(to);
     state.transitions.prepare(from.texture, to.texture);
+  }
+
+  prepareCards(faces: readonly Target[]): void {
+    this.#passes.outside('prepareCards');
+    const state = this.#current();
+    for (const face of faces) {
+      this.#own(face);
+    }
+    state.cards.prepareFaces(faces.map(({ texture }) => texture));
   }
 
   frame(record: (frame: FrameRecorder) => void): void {
@@ -445,12 +458,18 @@ class WebgpuBackend implements StageBackend {
   };
 
   /**
-   * Fills the mip chain of an element snapshot just copied, in a command buffer of its own,
-   * submitted at once. Uploads run in `paint` events, outside any frame, and the queue runs the
-   * copy, this submit and the next frame's in that order, so no pass reads a chain half filled.
+   * Readies an element snapshot just copied for the frames that read it: makes the bind group a
+   * composite reads it through, and fills its mip chain, if it has one, in a command buffer of
+   * its own, submitted at once. Uploads run in `paint` events, outside any frame, and the queue
+   * runs the copy, this submit and the next frame's in that order, so no pass reads a chain half
+   * filled.
    */
-  #fillMips(texture: GPUTexture): void {
-    const { gpu, mips } = this.#current();
+  #readySnapshot(texture: GPUTexture): void {
+    const { gpu, mips, composite } = this.#current();
+    composite.prepare(texture);
+    if (texture.mipLevelCount <= 1) {
+      return;
+    }
     const encoder = gpu.device.createCommandEncoder({ label: 'prismdeck element mips' });
     mips.generate(encoder, texture);
     gpu.device.queue.submit([encoder.finish()]);

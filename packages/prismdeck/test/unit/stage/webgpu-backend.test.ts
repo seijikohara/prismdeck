@@ -6,10 +6,18 @@ import {
   stubGpuGlobals,
   stubNavigatorGpu,
 } from '../../fakes/gpu.ts';
-import type { StageBackend } from '../../../src/runtime/stage/backend.ts';
+import type { FrameRecorder, StageBackend, Target } from '../../../src/runtime/stage/backend.ts';
 import type { AccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
 import { CENTER } from '../../../src/runtime/stage/background-motion.ts';
-import { type CardDraw, cardFrame } from '../../../src/runtime/stage/space/card-pass.ts';
+import {
+  type CardDraw,
+  type CardFrame,
+  type CardMaskSide,
+  type CardTargetPair,
+  cardFrame,
+} from '../../../src/runtime/stage/space/card-pass.ts';
+import { studioOf } from '../../../src/runtime/stage/space/studio.ts';
+import { thumbnailFrame } from '../../../src/runtime/stage/space/thumbnails.ts';
 import {
   SCREEN_TRANSITION_IDS,
   transitionUniforms,
@@ -651,4 +659,345 @@ test.each([
   expect(log).toContain('configure second');
   expect(log.lastIndexOf('unconfigure')).toBeGreaterThan(log.lastIndexOf('configure second'));
   expect(second.calls.log.at(-1)).toBe('destroy second');
+});
+
+// ---------- No GPU object in a move's frames ----------
+
+/** The device's calls that make a GPU object; a frame makes only its command encoder. */
+const MAKERS = [
+  'createTexture',
+  'createBuffer',
+  'createSampler',
+  'createBindGroup',
+  'createBindGroupLayout',
+  'createPipelineLayout',
+  'createShaderModule',
+  'createQuerySet',
+  'createRenderPipelineAsync',
+  'createComputePipelineAsync',
+] as const;
+
+/** The label of a descriptor a fake was called with. */
+function descriptorLabel(descriptor: unknown): string {
+  const label: unknown = Reflect.get(Object(descriptor), 'label');
+  return typeof label === 'string' ? label : '?';
+}
+
+/**
+ * Watches what the device of `gpu` makes: each call of MAKERS, and each view of a texture it
+ * made (the canvas's texture of a frame, which the frame acquires and views, is the context's).
+ * `during(run)` lists, by call and label, what `run` made.
+ */
+function watchMakers(gpu: Gpu) {
+  const { device } = gpu;
+  const spies = MAKERS.map((name) => ({ name, spy: vi.spyOn(device, name) }));
+  const textures = vi.spyOn(device, 'createTexture');
+  const views = new Map<GPUTexture, { readonly mock: { readonly calls: readonly unknown[] } }>();
+  return {
+    during(run: () => void): string[] {
+      for (const result of textures.mock.results) {
+        if (result.type === 'return' && !views.has(result.value)) {
+          views.set(result.value, vi.spyOn(result.value, 'createView'));
+        }
+      }
+      const calls = spies.map(({ spy }) => spy.mock.calls.length);
+      const viewed = [...views].map(([made, spy]) => [made, spy.mock.calls.length] as const);
+      run();
+      return [
+        ...spies.flatMap(({ name, spy }, index) =>
+          spy.mock.calls
+            .slice(calls[index])
+            .map(([descriptor]) => `${name} ${descriptorLabel(descriptor)}`),
+        ),
+        ...viewed.flatMap(([made, count]) =>
+          Array.from(
+            { length: (views.get(made)?.mock.calls.length ?? count) - count },
+            () => `createView ${made.label}`,
+          ),
+        ),
+      ];
+    },
+  };
+}
+
+const TRANSPARENT = [0, 0, 0, 0] as const;
+/** A small stage, so the effect's grid stays small. */
+const MOVE_CSS = { width: 64, height: 36 };
+const MOVE_POSE = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 } as const;
+const MOVE_VIEW = {
+  transform: new Float32Array([64, 0, 0, 0, 0, 36, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+  front: true,
+  depth: 1,
+  nearest: 1,
+};
+const MOVE_GLOW = { strength: 0.5, gradient: { a: [1, 0, 0], b: [0, 0, 1] } } as const;
+
+/** A drawable element: the fake canvas snapshots any object. */
+function drawable(name: string): Element {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a key of the store only
+  return { name } as unknown as Element;
+}
+
+/** Uploads `element` as a paint does, outside any frame; returns its snapshot's texture. */
+function uploaded(backend: StageBackend, element: Element): GPUTexture {
+  backend.store.upload(element, { mipmaps: false });
+  const snapshot = backend.store.snapshot(element);
+  if (snapshot === null) {
+    throw new Error('an uploaded element has a snapshot');
+  }
+  return snapshot.texture;
+}
+
+/** Composes `snapshot` into the card target `target` laid out as `card`, as a move does. */
+function compose(
+  frame: FrameRecorder,
+  target: Target,
+  card: CardFrame,
+  snapshot: GPUTexture,
+): void {
+  frame.pass(target, { clear: TRANSPARENT }, (pass) => {
+    pass.composite(snapshot, { ...card.bleedPx, ...MOVE_CSS }, WHOLE, card.css);
+  });
+  frame.fadeBleed(target, card);
+  frame.generateMips(target);
+}
+
+/** The draw of the face `face` over the stage, masked with `mask` when given. */
+function faceOf(face: GPUTexture, mask?: CardMaskSide): CardDraw {
+  const draw = { face, view: MOVE_VIEW, box: UNIT_BOX, opacity: 1, glow: MOVE_GLOW };
+  return mask === undefined ? { ...draw, kind: 'face' } : { ...draw, kind: 'face', mask };
+}
+
+/** The card targets of a move, laid out as `card`, as the stage makes them. */
+function cardTargets(backend: StageBackend, card: CardFrame): CardTargetPair {
+  return {
+    from: backend.createTarget(card.target, { mipmaps: true }),
+    to: backend.createTarget(card.target, { mipmaps: true }),
+  };
+}
+
+/**
+ * A backend on a fake GPU, watched, with every transition and effect built, showing the
+ * snapshot of `shown` at rest; `next` is uploaded, never drawn yet.
+ */
+async function stageAtRest() {
+  const { gpu } = fakeGpu();
+  const watch = watchMakers(gpu);
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  await vi.waitFor(() => {
+    expect(backend.effects.ready('particles')).toBe(true);
+    expect(SCREEN_TRANSITION_IDS.every((id) => backend.transitionReady(id))).toBe(true);
+  });
+  const shown = uploaded(backend, drawable('shown'));
+  const next = uploaded(backend, drawable('next'));
+  drawFrame(backend, shown);
+  return { backend, watch, shown, next };
+}
+
+type MovingStage = Awaited<ReturnType<typeof stageAtRest>>;
+
+/**
+ * The particles move from `shown` to `next` on `targets`, as the stage records it: both cards
+ * composed in a frame of their own, the effect prepared, then three frames that compose the
+ * card flown to and draw the cards among the layer, with `others` (thumbnails) unmasked. Lists
+ * what each frame made.
+ */
+function particlesMove(
+  stage: MovingStage,
+  targets: CardTargetPair,
+  card: CardFrame,
+  others: readonly GPUTexture[] = [],
+): string[][] {
+  const { backend, watch, shown, next } = stage;
+  const { from, to } = targets;
+  const made = [
+    watch.during(() => {
+      backend.frame((frame) => {
+        compose(frame, from, card, shown);
+        compose(frame, to, card, next);
+      });
+    }),
+  ];
+  backend.effects.prepare({
+    id: 'particles',
+    from,
+    to,
+    fromPose: MOVE_POSE,
+    toPose: MOVE_POSE,
+    camera: () => MOVE_POSE,
+    frame: card,
+    stage: MOVE_CSS,
+    seed: 0.5,
+  });
+  const draws = [
+    faceOf(from.texture, 'from'),
+    faceOf(to.texture, 'to'),
+    ...others.map((face) => faceOf(face)),
+  ];
+  for (const t of [0.1, 0.5, 0.9]) {
+    made.push(
+      watch.during(() => {
+        backend.frame((frame) => {
+          compose(frame, to, card, next);
+          frame.effect(t);
+          frame.pass('canvas', { clear: BLACK }, (pass) => {
+            pass.effect(0.5, draws, MOVE_CSS);
+          });
+        });
+      }),
+    );
+  }
+  backend.effects.release();
+  return made;
+}
+
+/**
+ * A camera move from `shown` to `next` on `targets`, readied as the stage readies it, then
+ * recorded as the stage records it: both cards composed in its first frame, the card flown to
+ * in every later one, and the cards drawn with `others` (thumbnails). Lists what each frame
+ * made.
+ */
+function swoopMove(
+  stage: MovingStage,
+  targets: CardTargetPair,
+  card: CardFrame,
+  others: readonly GPUTexture[] = [],
+): string[][] {
+  const { backend, watch, shown, next } = stage;
+  const { from, to } = targets;
+  backend.prepareCards([from, to]);
+  const draws = [faceOf(from.texture), faceOf(to.texture), ...others.map((face) => faceOf(face))];
+  return [0, 0.5, 1].map((t) =>
+    watch.during(() => {
+      backend.frame((frame) => {
+        if (t === 0) {
+          compose(frame, from, card, shown);
+        }
+        compose(frame, to, card, next);
+        frame.pass('canvas', { clear: BLACK }, (pass) => {
+          pass.cards(draws, MOVE_CSS);
+        });
+      });
+    }),
+  );
+}
+
+/** What the preparing frame and the three frames of a particles move make: nothing. */
+const NOTHING_IN_PARTICLES = [[], [], [], []];
+/** What the three frames of a camera move make: nothing. */
+const NOTHING_IN_SWOOP = [[], [], []];
+
+test('a first particles move makes no GPU object in its frames, the one composing its cards included', async () => {
+  const stage = await stageAtRest();
+  const card = cardFrame(MOVE_CSS, 1);
+  expect(particlesMove(stage, cardTargets(stage.backend, card), card)).toEqual(
+    NOTHING_IN_PARTICLES,
+  );
+});
+
+test.each([
+  ['particles', particlesMove, NOTHING_IN_PARTICLES],
+  ['swoop', swoopMove, NOTHING_IN_SWOOP],
+])(
+  'a %s move on card targets made anew makes no GPU object in its frames',
+  async (_, move, nothing) => {
+    const stage = await stageAtRest();
+    const { backend } = stage;
+    const card = cardFrame(MOVE_CSS, 1);
+    const first = cardTargets(backend, card);
+    move(stage, first, card);
+    // A new backing store makes the card targets anew, as a restored device does.
+    backend.deleteTarget(first.from);
+    backend.deleteTarget(first.to);
+    const larger = cardFrame(MOVE_CSS, 2);
+    expect(move(stage, cardTargets(backend, larger), larger)).toEqual(nothing);
+  },
+);
+
+test('a move that shows a thumbnail for the first time makes no GPU object in its frames', async () => {
+  const stage = await stageAtRest();
+  const { backend } = stage;
+  // The thumbnail is captured at rest, from a slide on the shelf.
+  const studio = studioOf(backend);
+  const shelf = uploaded(backend, drawable('shelf'));
+  const thumbnailCard = thumbnailFrame(MOVE_CSS, 4);
+  const thumbnail = studio.createTarget(thumbnailCard.target);
+  studio.compose(thumbnail, thumbnailCard, (pass) => {
+    pass.composite(shelf, { ...thumbnailCard.bleedPx, ...MOVE_CSS }, WHOLE, thumbnailCard.css);
+  });
+  const card = cardFrame(MOVE_CSS, 1);
+  const targets = cardTargets(backend, card);
+  expect(swoopMove(stage, targets, card, [thumbnail.texture])).toEqual(NOTHING_IN_SWOOP);
+  const another = studio.createTarget(thumbnailCard.target);
+  studio.compose(another, thumbnailCard, (pass) => {
+    pass.composite(shelf, { ...thumbnailCard.bleedPx, ...MOVE_CSS }, WHOLE, thumbnailCard.css);
+  });
+  expect(particlesMove(stage, targets, card, [another.texture])).toEqual(NOTHING_IN_PARTICLES);
+});
+
+test('a screen-space move makes no GPU object in its frames', async () => {
+  const stage = await stageAtRest();
+  const { backend, watch, shown, next } = stage;
+  // The background's target, drawn and composited at rest as the still frame does.
+  const background = backend.createTarget({ width: 32, height: 18 });
+  const drawBackground = (frame: FrameRecorder): void => {
+    frame.pass(background, { clear: BLACK }, (pass) => {
+      pass.background(0, ACCENT, CENTER);
+    });
+  };
+  backend.frame((frame) => {
+    drawBackground(frame);
+    frame.pass('canvas', { clear: BLACK }, (pass) => {
+      pass.composite(background, BOX, WHOLE, CSS);
+      pass.composite(shown, BOX, WHOLE, CSS);
+    });
+  });
+  const views = {
+    from: backend.createTarget({ width: 64, height: 36 }),
+    to: backend.createTarget({ width: 64, height: 36 }),
+  };
+  backend.prepareTransition(views.from, views.to);
+  const colors = {
+    from: { a: [1, 0, 0], b: [0, 1, 0], spectrum: false },
+    to: { a: [0, 0, 1], b: [1, 1, 1], spectrum: false },
+  } as const;
+  const made = [0.1, 0.5, 0.9].map((t) =>
+    watch.during(() => {
+      backend.frame((frame) => {
+        for (const [view, snapshot] of [
+          [views.from, shown],
+          [views.to, next],
+        ] as const) {
+          drawBackground(frame);
+          frame.pass(view, { clear: BLACK }, (pass) => {
+            pass.composite(background, BOX, WHOLE, CSS);
+            pass.composite(snapshot, BOX, WHOLE, CSS);
+          });
+        }
+        frame.pass('canvas', { clear: BLACK }, (pass) => {
+          pass.transition('glitch-slit', transitionUniforms('glitch-slit', t, colors, 0.5, CSS));
+        });
+      });
+    }),
+  );
+  expect(made).toEqual(NOTHING_IN_SWOOP);
+});
+
+test('prepareCards throws inside a pass and for a target the backend did not make', async () => {
+  const { gpu } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  const target = backend.createTarget({ width: 16, height: 9 }, { mipmaps: true });
+  const stranger = { texture: texture(gpu, 'stranger'), width: 4, height: 4 };
+  expect(() => {
+    backend.prepareCards([stranger]);
+  }).toThrow('not made by this backend');
+  backend.frame((frame) => {
+    frame.pass('canvas', 'keep', () => {
+      expect(() => {
+        backend.prepareCards([target]);
+      }).toThrow('prepareCards()');
+    });
+  });
 });

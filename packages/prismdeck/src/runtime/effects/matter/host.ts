@@ -10,7 +10,7 @@
  * One effect runs at a time. prepare() readies it for a move before the move's first frame:
  * the layer made at the card targets' stage rectangle and used for the first time in a submit
  * of its own (EffectLayer.prime), the bind groups the frames bind made (the composite's, the
- * cards' among the layer), and the effect's own preparation submitted. Each frame then records
+ * live cards' faces, the cards' among the layer), and the effect's own preparation submitted. Each frame then records
  * the effect's simulation and its layer (record), whose composite, cells and depth that
  * frame's passes use, and makes no GPU object; release() ends the move. A restored device gets
  * a host of its own.
@@ -50,8 +50,13 @@ export interface EffectFrame {
   ): void;
 }
 
-/** What the host readies of the cards drawn among a move's layer (`CardsPass.prepareLayer`). */
+/**
+ * What the host readies of the cards drawn among a move's layer: the live cards' faces
+ * (`CardsPass.prepareFaces`), and the groups of the layer and its cells
+ * (`CardsPass.prepareLayer`).
+ */
 export interface LayerCards {
+  prepareFaces(faces: readonly GPUTexture[]): void;
   prepareLayer(effect: CardEffect): void;
 }
 
@@ -179,6 +184,7 @@ export class GpuEffectHost implements EffectHost {
     const composite = this.#made();
     const color = layer.color;
     composite.prepare(color);
+    this.#cards.prepareFaces([state.from.texture, state.to.texture]);
     this.#cards.prepareLayer(moving);
     this.#active = effect;
     this.#moving = moving;

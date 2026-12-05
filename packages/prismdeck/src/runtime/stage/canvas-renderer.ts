@@ -1199,10 +1199,11 @@ export class CanvasRenderer implements Renderer {
    * Starts `id` from the card `from` (null: the overview) to the card `to` (null: the
    * overview), with the page move `pick` picked ahead; resolves once it ends on `to`. A
    * screen-space move whose transition the backend can draw holds the camera and draws its
-   * two views; any other move flies the camera. The targets a move draws into, and for a
-   * screen-space move the transition's bind group, are made before its first frame. A throw
-   * while they are made fails the stage once the move has started, so the move ends as it
-   * would then. Where no move can be drawn, the destination shows at once.
+   * two views; any other move flies the camera. The targets a move draws into, and the bind
+   * groups its frames read them through (the transition's for a screen-space move, the live
+   * cards' faces for a camera move), are made before its first frame. A throw while they are
+   * made fails the stage once the move has started, so the move ends as it would then. Where
+   * no move can be drawn, the destination shows at once.
    */
   #fly(id: MoveId, from: MoveEnd | null, to: MoveEnd | null, pick?: PageMovePick): Promise<void> {
     this.#flights.finish();
@@ -1236,6 +1237,7 @@ export class CanvasRenderer implements Renderer {
       screen = this.#readyScreenMove(backend, id, from, to);
       if (screen === null) {
         const targets = this.#cardTargets.get(backend, this.#liveCardFrame().target);
+        backend.prepareCards([targets.from, targets.to]);
         effect = this.#readyEffect(backend, id, from, to, targets, seed, space.overview);
       }
     } catch (error) {

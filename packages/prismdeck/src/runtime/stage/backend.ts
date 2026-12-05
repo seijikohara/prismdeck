@@ -160,6 +160,13 @@ export interface StageBackend {
    * Only outside a pass; throws while the device is lost and for a target it did not make.
    */
   prepareTransition(from: Target, to: Target): void;
+  /**
+   * Readies the cards' draws (`PassRecorder.cards`, `PassRecorder.effect`) to read `faces`,
+   * card targets made by `createTarget` (the live cards', a thumbnail's), before a frame draws
+   * them: a frame that draws them makes no GPU object for them. Only outside a pass; throws
+   * while the device is lost and for a target it did not make.
+   */
+  prepareCards(faces: readonly Target[]): void;
   /** The page moves' effects. */
   readonly effects: EffectHost;
   /**

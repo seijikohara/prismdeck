@@ -107,6 +107,11 @@ export class CompositePass {
     return true;
   }
 
+  /** Makes the bind group `draw` reads `texture` through, so no frame that draws it makes one. */
+  prepare(texture: GPUTexture): void {
+    this.#textureGroupOf(texture);
+  }
+
   #textureGroupOf(texture: GPUTexture): GPUBindGroup {
     let group = this.#textureGroups.get(texture);
     if (group === undefined) {

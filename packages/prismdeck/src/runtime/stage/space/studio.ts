@@ -1,8 +1,8 @@
 /**
  * The studio that captures thumbnails (`thumbnails.ts`) through the stage backend: it uploads
  * a shelved slide into the backend's store, makes and frees the thumbnails' targets through
- * the backend's retirement, and composes a card in a frame of its own, faded across its bleed
- * and with its mip chain filled.
+ * the backend's retirement, readied as card faces as they are made, and composes a card in a
+ * frame of its own, faded across its bleed and with its mip chain filled.
  */
 import type { Rgba, StageBackend } from '../backend.ts';
 import type { ThumbnailStudio } from './thumbnails.ts';
@@ -25,7 +25,10 @@ export function studioOf(backend: StageBackend): ThumbnailStudio {
       return steps;
     },
     createTarget(size) {
-      return backend.createTarget(size, { mipmaps: true });
+      const target = backend.createTarget(size, { mipmaps: true });
+      // A move draws the thumbnail as a card's face: its group is made now, outside the move.
+      backend.prepareCards([target]);
+      return target;
     },
     deleteTarget(target) {
       backend.deleteTarget(target);

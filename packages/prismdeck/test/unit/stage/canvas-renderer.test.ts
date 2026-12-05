@@ -262,6 +262,8 @@ function frameRecorder(frame: RecordedFrame): FrameRecorder {
  */
 function fakeBackend() {
   const frames: RecordedFrame[] = [];
+  /** The count of frames recorded as each `prepareCards` ran. */
+  const readied: number[] = [];
   const uploads: Upload[] = [];
   const shown = new Set<Element>();
   const textures = new WeakMap<Element, GPUTexture>();
@@ -311,6 +313,10 @@ function fakeBackend() {
     deleteTarget: vi.fn<(target: Target) => void>(),
     transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
     prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
+    /** Notes the frames recorded so far as it readies `faces`. */
+    prepareCards: vi.fn<(faces: readonly Target[]) => void>(() => {
+      readied.push(frames.length);
+    }),
     effects: {
       ready: vi.fn<(id: 'particles') => boolean>(() => effectsReady),
       prepare: vi.fn<(state: EffectState) => void>(),
@@ -331,6 +337,7 @@ function fakeBackend() {
   return {
     backend,
     frames,
+    readied,
     uploads,
     /** Loses the device: the store forgets its textures and the stage hears of it. */
     lose(): void {
@@ -728,6 +735,47 @@ test('a particles move whose effect is not ready flies the plain swoop camera', 
   expect(frames.every((frame) => frame.effects.length === 0)).toBe(true);
   expect(lastFrameView(backend)).toEqual(view(1));
 });
+
+/** The faces the cards of `frame` drew, among an effect layer or not. */
+function facesDrawn(frame: RecordedFrame): unknown[] {
+  return frame.passes
+    .flatMap((pass) => pass.draws)
+    .flatMap((draw) => {
+      if (draw.kind === 'cards') {
+        return (draw.cards ?? []).map(({ face }) => face);
+      }
+      const draws: unknown =
+        draw.kind === 'effect' ? Reflect.get(Object(draw.source), 'draws') : [];
+      return Array.isArray(draws) ? draws.map((each) => Reflect.get(Object(each), 'face')) : [];
+    })
+    .filter((face) => face !== undefined);
+}
+
+test.each([
+  ['a camera move', false, { transition: 'neon-burn' }],
+  ['a particles move', true, { transition: 'particles' }],
+] as const)(
+  '%s readies the faces of its live cards before its first frame, at each move',
+  async (_, effects, params) => {
+    effectsReady = effects;
+    const { renderer, backend } = await mounted({ params });
+    const { prepareCards } = backend.backend;
+    for (const [move, to] of [view(0, 1), view(2)].entries()) {
+      const before = backend.frames.length;
+      // oxlint-disable-next-line no-await-in-loop -- one move after the other
+      await renderer.show(to, move === 0 ? 'step' : 'page');
+      expect(prepareCards).toHaveBeenCalledTimes(move + 1);
+      const faces = new Set<unknown>(
+        (prepareCards.mock.calls[move]?.[0] ?? []).map(({ texture }) => texture),
+      );
+      const drawing = backend.frames.slice(before).filter((frame) => facesDrawn(frame).length > 0);
+      expect(drawing.length).toBeGreaterThan(0);
+      expect(drawing.flatMap(facesDrawn).every((face) => faces.has(face))).toBe(true);
+      // Readied outside the frames, before the first that draws a card.
+      expect(backend.readied[move]).toBeLessThanOrEqual(backend.frames.indexOf(drawing[0]!));
+    }
+  },
+);
 
 test('a hidden document ends the running move at its destination', async () => {
   // `?freeze=` holds the move halfway until something ends it.

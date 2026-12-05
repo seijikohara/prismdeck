@@ -10,7 +10,8 @@
  * A draw allocates nothing once each texture it reads has its bind group: the uniform blocks
  * are preallocated, the plate and the rim are written into them once at construction, a draw
  * writes only the members that change, and the dynamic offset goes through a preallocated
- * array.
+ * array. The stage makes a face's group before a frame draws it (prepareFaces): the live
+ * cards' as a move starts, a thumbnail's as it is captured.
  *
  * In a move that draws an effect layer, every card is drawn among the layer: twice, before the
  * layer's composite and after it, each time only its fragments on that side of the layer's
@@ -319,8 +320,8 @@ export class CardsPass {
   readonly #sampler: GPUSampler;
   /**
    * The bind groups of each texture (a face, a cell map, or an effect layer's depth in the
-   * frame group of a card drawn among the layer) by the layout they were made for: made on the
-   * texture's first draw and kept as long as the texture lives.
+   * frame group of a card drawn among the layer) by the layout they were made for: made as the
+   * texture is prepared (on its first draw otherwise) and kept as long as the texture lives.
    */
   readonly #textureGroups = new WeakMap<GPUBindGroupLayout, WeakMap<GPUTexture, GPUBindGroup>>();
   /** The blocks of each kind of draw; a draw writes only the members that change. */
@@ -506,6 +507,17 @@ export class CardsPass {
   }
 
   /**
+   * Makes the bind group each of `faces` (a card target: a live card's, a thumbnail's) is read
+   * through as a face, so no frame that draws it makes one: the face program's, which every
+   * face program binds.
+   */
+  prepareFaces(faces: readonly GPUTexture[]): void {
+    for (const face of faces) {
+      this.#textureGroupOf(CARD_FACE_PROGRAM, 1, face);
+    }
+  }
+
+  /**
    * Makes the bind groups the cards drawn among the layer of `effect` read, so the frames of a
    * move make none: the frame group of each kind with the layer's depth, and the group of the
    * cell map.
@@ -582,7 +594,7 @@ export class CardsPass {
     );
   }
 
-  /** The bind group made under `layout` for `texture` on its first draw, or undefined. */
+  /** The bind group made under `layout` for `texture` already, or undefined. */
   #keptGroup(layout: GPUBindGroupLayout, texture: GPUTexture): GPUBindGroup | undefined {
     return this.#textureGroups.get(layout)?.get(texture);
   }

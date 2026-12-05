@@ -61,6 +61,8 @@ test('the host allocates the layer when the move is prepared, not in its first f
 
   const prepared = calls.log.length;
   host.prepare(state);
+  // The live cards' faces are readied too: the frames that draw them make no group.
+  expect(groups.mock.calls.filter(([{ label }]) => label === 'card face texture')).toHaveLength(2);
   const preparing = calls.log.slice(prepared);
   expect(preparing).toContain(`texture prismdeck effect layer ${layer.width}×${layer.height}`);
   expect(preparing).toContain(

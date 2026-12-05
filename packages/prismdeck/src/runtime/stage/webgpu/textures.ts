@@ -68,17 +68,18 @@ const NO_EXTENT: TextureExtent = { width: 0, height: 0, u: 1, v: 1 };
  * The textures of the drawable elements of `canvas`, on the device `device()` returns now (a
  * restored device replaces a lost one; null while it is lost). An upload copies the element's
  * latest snapshot into its texture with premultiplied alpha, allocating storage again when the
- * size changed. With `mipmaps` the texture keeps a full chain: the copy writes level 0, and
- * `fillMips` draws the levels below right after each copy. An element without a snapshot
- * (`noSnapshotYet`) or of zero size shows nothing from then on. A texture replaced or released
- * goes to `retire`, which destroys it once no frame being recorded uses it. Versions come from
- * one count of the store's uploads, which a reset does not restart.
+ * size changed. With `mipmaps` the texture keeps a full chain: the copy writes level 0.
+ * `copied` gets the texture right after each copy, outside any frame, to draw the levels below
+ * and ready what the frames read it through. An element without a snapshot (`noSnapshotYet`)
+ * or of zero size shows nothing from then on. A texture replaced or released goes to `retire`,
+ * which destroys it once no frame being recorded uses it. Versions come from one count of the
+ * store's uploads, which a reset does not restart.
  */
 export function gpuElementTextures(
   canvas: HTMLCanvasElement,
   device: () => GPUDevice | null,
   retire: (texture: GPUTexture) => void,
-  fillMips: (texture: GPUTexture) => void,
+  copied: (texture: GPUTexture) => void,
 ): ElementTextureStore {
   // Weak: a slide taken out of the document leaves no entry behind.
   let entries = new WeakMap<Element, ElementTexture>();
@@ -176,9 +177,7 @@ export function gpuElementTextures(
       } catch (error) {
         return forgetSnapshot(element, entry, error);
       }
-      if (mipmaps) {
-        fillMips(texture);
-      }
+      copied(texture);
       uploads += 1;
       entry.extent = extent;
       entry.version = uploads;

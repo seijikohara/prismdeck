@@ -78,13 +78,19 @@ function recordingBackend() {
       calls.push(`effect ${t}`);
     },
   };
-  const backend: Pick<StageBackend, 'store' | 'createTarget' | 'deleteTarget' | 'frame'> = {
+  const backend: Pick<
+    StageBackend,
+    'store' | 'createTarget' | 'deleteTarget' | 'frame' | 'prepareCards'
+  > = {
     store,
     createTarget(size: TexelSize, options: TargetOptions = {}): Target {
       const target = { texture: tag(`target ${made.length + 1}`), ...size };
       made.push({ target, mipmaps: options.mipmaps === true });
       calls.push(`createTarget ${target.texture.label}`);
       return target;
+    },
+    prepareCards(faces) {
+      calls.push(`prepareCards ${faces.map(({ texture }) => texture.label).join(', ')}`);
     },
     deleteTarget(target) {
       deleted.push(target);
@@ -131,11 +137,13 @@ describe('studioOf', () => {
     expect(fakes.calls).toEqual(layer.drawables.map(() => 'upload mipmaps false'));
   });
 
-  test('makes mipmapped targets through the backend and deletes them there', () => {
+  test('makes mipmapped targets through the backend, readied as card faces, and deletes them there', () => {
     const fakes = recordingBackend();
     const studio = studioOf(fakes.backend);
     const target = studio.createTarget(CARD.target);
     expect(fakes.made).toEqual([{ target, mipmaps: true }]);
+    // Readied as it is made, outside any frame: a move draws it without making its group.
+    expect(fakes.calls).toEqual(['createTarget target 1', 'prepareCards target 1']);
     studio.deleteTarget(target);
     expect(fakes.deleted).toEqual([target]);
   });

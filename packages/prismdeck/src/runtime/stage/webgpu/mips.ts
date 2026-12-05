@@ -86,6 +86,16 @@ export class MipGenerator {
     }
   }
 
+  /**
+   * Makes the views and bind groups `generate` fills the chain of `texture` with, so no frame
+   * that fills it makes them; nothing for a texture of one level.
+   */
+  prepare(texture: GPUTexture): void {
+    if (texture.mipLevelCount > 1) {
+      this.#chainOf(texture);
+    }
+  }
+
   #chainOf(texture: GPUTexture): Chain {
     const known = this.#chains.get(texture);
     if (known !== undefined) {

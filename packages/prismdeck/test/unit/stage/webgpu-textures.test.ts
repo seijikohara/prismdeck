@@ -27,7 +27,7 @@ function sectionThat(drawable: boolean): Element {
 function storeOf(snapshot: { width: number; height: number } = { width: 2, height: 2 }) {
   const fake = fakeGpu();
   const canvas = fakeCanvas(fake.gpu.context, snapshot);
-  const filled: string[] = [];
+  const copied: string[] = [];
   let device: GPUDevice | null = fake.gpu.device;
   const store = gpuElementTextures(
     canvas,
@@ -36,14 +36,14 @@ function storeOf(snapshot: { width: number; height: number } = { width: 2, heigh
       texture.destroy();
     },
     (texture) => {
-      filled.push(texture.label);
+      copied.push(`${texture.label} (${texture.mipLevelCount} levels)`);
     },
   );
   return {
     ...fake,
     canvas,
     store,
-    filled,
+    copied,
     loseDevice: () => {
       device = null;
     },
@@ -135,15 +135,19 @@ test('retires the storage it replaces or releases', () => {
   expect(store.snapshot(element)).toBeNull();
 });
 
-test('keeps a mip chain when asked to and fills it right after each copy', () => {
-  const { store, filled, gpu } = storeOf({ width: 300, height: 100 });
+test('keeps a mip chain when asked to and hands every texture on right after each copy', () => {
+  const { store, copied, gpu } = storeOf({ width: 300, height: 100 });
   const createTexture = vi.spyOn(gpu.device, 'createTexture');
   const glyph = sectionThat(true);
   store.upload(glyph, { mipmaps: true });
   store.upload(glyph, { mipmaps: true });
   store.upload(sectionThat(true), plain);
   expect(createTexture.mock.calls.map(([descriptor]) => descriptor.mipLevelCount)).toEqual([9, 1]);
-  expect(filled).toEqual(['prismdeck element 300×100', 'prismdeck element 300×100']);
+  expect(copied).toEqual([
+    'prismdeck element 300×100 (9 levels)',
+    'prismdeck element 300×100 (9 levels)',
+    'prismdeck element 300×100 (1 levels)',
+  ]);
 });
 
 test('copies nothing while the device is lost', () => {

@@ -557,7 +557,7 @@ describe('CardsPass', () => {
     expect(made.slice(constructed)).toEqual(first);
   });
 
-  test('makes the groups of a layer’s depth and cells as a move is prepared, none in its frames', () => {
+  test('makes the groups of the faces, a layer’s depth and cells as a move is prepared, none in its frames', () => {
     const { pass, recorder, made } = fakes();
     const face = {
       kind: 'face',
@@ -571,11 +571,11 @@ describe('CardsPass', () => {
       face,
       { kind: 'back', view: viewOf(0), box: BOX, strength: 1, glow: GLOW },
     ];
-    // The faces were drawn outside a layer before: their texture groups exist.
-    pass.draw(recorder, CANVAS_FORMAT, frame, STAGE);
     const before = made.length;
+    pass.prepareFaces([face.face]);
     pass.prepareLayer(EFFECT);
     expect(made.slice(before)).toEqual([
+      'card face texture',
       'card masked face frame',
       'card split face frame',
       'card split back frame',
@@ -586,6 +586,8 @@ describe('CardsPass', () => {
     for (const side of ['behind', 'front'] as const) {
       pass.draw(recorder, CANVAS_FORMAT, [masked, ...frame], STAGE, { effect: EFFECT, side });
     }
+    // Outside a layer, as a camera move draws it, the face's group serves too.
+    pass.draw(recorder, CANVAS_FORMAT, frame, STAGE);
     expect(made.length).toBe(prepared);
   });
 
