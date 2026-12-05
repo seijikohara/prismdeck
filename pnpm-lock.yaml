@@ -183,6 +183,15 @@ settings:
 
 catalogs:
   default:
+    '@fontsource/dela-gothic-one':
+      specifier: 5.3.0
+      version: 5.3.0
+    '@fontsource/m-plus-1-code':
+      specifier: 5.3.1
+      version: 5.3.1
+    '@fontsource/zen-kaku-gothic-new':
+      specifier: 5.3.1
+      version: 5.3.1
     '@shikijs/markdown-it':
       specifier: ^4.6.0
       version: 4.6.0
@@ -228,6 +237,9 @@ catalogs:
     typescript:
       specifier: ^7.0.2
       version: 7.0.2
+    vite:
+      specifier: ^8.4.1
+      version: 8.4.1
     vitest:
       specifier: ^5.1.2
       version: 5.1.2
@@ -278,6 +290,15 @@ importers:
 
   packages/prismdeck:
     dependencies:
+      '@fontsource/dela-gothic-one':
+        specifier: 'catalog:'
+        version: 5.3.0
+      '@fontsource/m-plus-1-code':
+        specifier: 'catalog:'
+        version: 5.3.1
+      '@fontsource/zen-kaku-gothic-new':
+        specifier: 'catalog:'
+        version: 5.3.1
       '@shikijs/markdown-it':
         specifier: 'catalog:'
         version: 4.6.0
@@ -312,6 +333,9 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.1)
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@24.19.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(happy-dom@21.0.4)(vite@8.4.1(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.1))
@@ -329,6 +353,15 @@ packages:
 
   '@emnapi/wasi-threads@1.2.2':
     resolution: {integrity: sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA==}
+
+  '@fontsource/dela-gothic-one@5.3.0':
+    resolution: {integrity: sha512-4A26Qs7TqYFWegJfYHx7KKWy01YybW/e7uhFDM8A8e1neVPm721laLnh0en60wtKihfNdCbJt0VVcEMHC4pHjw==}
+
+  '@fontsource/m-plus-1-code@5.3.1':
+    resolution: {integrity: sha512-3ecDjm3buUu0tf8Fcb2VPe3PQDCDNlC75ATfAdmr638Vo/izd553DkkZbrP5DFwwXszXlzPHfhNjoCfk1MAJww==}
+
+  '@fontsource/zen-kaku-gothic-new@5.3.1':
+    resolution: {integrity: sha512-L69mE6bkzeVK3UdTenxOmCIWvTwMxohJRNm1dAj+W+UiCULQ91b7M77ENVw+pjGmFL6zKPFYFeH3g8x2ugAJNw==}
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -1980,6 +2013,12 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@fontsource/dela-gothic-one@5.3.0': {}
+
+  '@fontsource/m-plus-1-code@5.3.1': {}
+
+  '@fontsource/zen-kaku-gothic-new@5.3.1': {}
 
   '@jridgewell/resolve-uri@3.1.3': {}
 

@@ -6,6 +6,14 @@
     },
     "packages/*": {
       "project": ["src/**/*.ts", "test/**/*.ts"]
+    },
+    "packages/prismdeck": {
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+      "ignoreDependencies": [
+        "@fontsource/dela-gothic-one",
+        "@fontsource/m-plus-1-code",
+        "@fontsource/zen-kaku-gothic-new"
+      ]
     }
   }
 }

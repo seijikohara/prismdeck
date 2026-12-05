@@ -33,6 +33,16 @@ export interface CompileWarning {
   readonly message: string;
 }
 
+/** The input of {@link compileDeck}. */
+export interface CompileDeckOptions {
+  /** The text of `slides.md`. */
+  readonly source: string;
+  /** The name of the source in messages, such as `slides.md`. */
+  readonly file: string;
+  /** The object that `deck.config.ts` default-exports. */
+  readonly config: PrismdeckConfig;
+}
+
 /** The result of {@link compileDeck}. */
 export interface CompiledDeck {
   /** The deck without notes; image sources hold the placeholders of `assets`. */
@@ -160,11 +170,7 @@ async function createRenderer(
  * that Shiki does not bundle.
  * @throws {SlidesSyntaxError} for a source that cannot be split into slides.
  */
-export async function compileDeck(input: {
-  readonly source: string;
-  readonly file: string;
-  readonly config: PrismdeckConfig;
-}): Promise<CompiledDeck> {
+export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDeck> {
   const { source, file, config } = input;
   const { headmatter, slides: rawSlides } = splitSlides(source, file);
 

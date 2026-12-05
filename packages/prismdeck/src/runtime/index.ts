@@ -30,6 +30,11 @@ import { mountHelp } from './ui/help.ts';
 import { HUD_CLASS, mountHud } from './ui/hud.ts';
 
 export type { ModeEnvironment } from './detect.ts';
+export {
+  mountPresenter,
+  type MountPresenterOptions,
+  type PresenterHandle,
+} from './presenter/index.ts';
 export type { Position } from './deck/position.ts';
 export type {
   CanvasRendererArgs,

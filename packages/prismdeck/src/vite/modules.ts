@@ -1,0 +1,175 @@
+/**
+ * The code of the virtual modules (spec §5.2). Each function returns the source text that the
+ * plugin's `load` hook serves.
+ */
+import { createRequire } from 'node:module';
+import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { normalizePath } from 'vite';
+
+import { presetCss, type Preset } from '../config/presets.ts';
+import type { CompiledDeck } from '../markdown/compile.ts';
+import { MOUNT_ROOT_ID } from './html.ts';
+import { VIRTUAL_IDS } from './virtual.ts';
+
+/** The runtime style sheets, in the order the page loads them. */
+const RUNTIME_STYLESHEETS: readonly string[] = [
+  'tokens.css',
+  'base.css',
+  'layouts.css',
+  'static.css',
+];
+
+/**
+ * The directory of the runtime style sheets. The plugin lives in `src/vite/` and, once built,
+ * in `dist/vite/`; the style sheets live in `src/runtime/styles/` and `dist/runtime/styles/`.
+ */
+const RUNTIME_STYLES_DIRECTORY = new URL('../runtime/styles/', import.meta.url);
+
+const ASSET_BINDING_PREFIX = '__prismdeck_asset_';
+const ATTRIBUTE_ESCAPE_FUNCTION = '__prismdeck_attribute';
+
+/**
+ * Escapes an imported URL for the double-quoted `src` attribute that the compiler wrote
+ * around each asset placeholder.
+ */
+const ATTRIBUTE_ESCAPE_SOURCE = `const ${ATTRIBUTE_ESCAPE_FUNCTION} = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;");`;
+
+/** The options of the generated entry modules. */
+export interface EntryModuleOptions {
+  /** The preset whose fonts the page loads. */
+  readonly preset: Preset;
+  /** The module specifier of the browser runtime. */
+  readonly runtime: string;
+}
+
+function importStatement(specifier: string): string {
+  return `import ${JSON.stringify(specifier)};`;
+}
+
+/**
+ * Returns `compiled` with each relative asset specifier resolved against `directory`, the
+ * directory of `slides.md`. A virtual module has no directory of its own, so it imports the
+ * assets by absolute path.
+ */
+export function resolveAssets(compiled: CompiledDeck, directory: string): CompiledDeck {
+  return {
+    ...compiled,
+    assets: compiled.assets.map((asset) => ({
+      ...asset,
+      specifier: isAbsolute(asset.specifier)
+        ? asset.specifier
+        : normalizePath(resolve(directory, asset.specifier)),
+    })),
+  };
+}
+
+/**
+ * The module `virtual:prismdeck/deck`: the deck without notes, with an import of each asset in
+ * place of its placeholder.
+ */
+export function deckModule(compiled: CompiledDeck): string {
+  // A placeholder occurs only inside JSON string values, so splitting the string literal
+  // around it and concatenating the imported URL keeps the code valid.
+  const body = compiled.assets.reduce(
+    (json, asset, index) =>
+      json
+        .split(asset.placeholder)
+        .join(`" + ${ATTRIBUTE_ESCAPE_FUNCTION}(${ASSET_BINDING_PREFIX}${index}) + "`),
+    JSON.stringify(compiled.deck),
+  );
+  const imports = compiled.assets.map(
+    (asset, index) =>
+      `import ${ASSET_BINDING_PREFIX}${index} from ${JSON.stringify(asset.specifier)};`,
+  );
+  return [...imports, ATTRIBUTE_ESCAPE_SOURCE, `export default ${body};`, ''].join('\n');
+}
+
+/** The module `virtual:prismdeck/notes`: the speaker notes. */
+export function notesModule(compiled: CompiledDeck): string {
+  return `export default ${JSON.stringify(compiled.notes)};\n`;
+}
+
+/** The style sheet `virtual:prismdeck/theme.css`: the color and font tokens of `preset`. */
+export function themeModule(preset: Preset): string {
+  return presetCss(preset);
+}
+
+/**
+ * The absolute paths of the runtime style sheets and of the `@fontsource` style sheets of
+ * `preset`. The fonts resolve from this package, because the author's project does not depend
+ * on `@fontsource` directly.
+ */
+export function styleImports(preset: Preset): readonly string[] {
+  const require = createRequire(import.meta.url);
+  const runtime = RUNTIME_STYLESHEETS.map((name) =>
+    normalizePath(fileURLToPath(new URL(name, RUNTIME_STYLES_DIRECTORY))),
+  );
+  const fonts = preset.fonts.stylesheets.map((specifier) =>
+    normalizePath(require.resolve(specifier)),
+  );
+  return [...fonts, ...runtime];
+}
+
+/** The style imports and the lookup of the mount root that both entry modules start with. */
+function entryPrelude(preset: Preset): string[] {
+  return [
+    ...styleImports(preset).map(importStatement),
+    importStatement(VIRTUAL_IDS.theme),
+    `const root = document.getElementById(${JSON.stringify(MOUNT_ROOT_ID)});`,
+    'if (root === null) {',
+    `  throw new Error(${JSON.stringify(`the page has no element with the id "${MOUNT_ROOT_ID}"`)});`,
+    '}',
+  ];
+}
+
+/**
+ * The module `virtual:prismdeck/audience`: mounts the deck and, in development, shows each
+ * new deck on the same slide through `updateDeck`.
+ */
+export function audienceModule(options: EntryModuleOptions): string {
+  const deck = JSON.stringify(VIRTUAL_IDS.deck);
+  return [
+    `import deck from ${deck};`,
+    `import { mountDeck } from ${JSON.stringify(options.runtime)};`,
+    ...entryPrelude(options.preset),
+    'const handle = mountDeck({ deck, root });',
+    'if (import.meta.hot) {',
+    `  import.meta.hot.accept(${deck}, (module) => {`,
+    '    if (module !== undefined) {',
+    '      handle.updateDeck(module.default);',
+    '    }',
+    '  });',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The module `virtual:prismdeck/presenter`: mounts the presenter with the deck and the notes
+ * and, in development, mounts it again with each new deck or notes.
+ */
+export function presenterModule(options: EntryModuleOptions): string {
+  const deck = JSON.stringify(VIRTUAL_IDS.deck);
+  const notes = JSON.stringify(VIRTUAL_IDS.notes);
+  return [
+    `import deck from ${deck};`,
+    `import notes from ${notes};`,
+    `import { mountPresenter } from ${JSON.stringify(options.runtime)};`,
+    ...entryPrelude(options.preset),
+    'let current = { deck, notes };',
+    'let handle = mountPresenter({ ...current, root });',
+    'if (import.meta.hot) {',
+    `  import.meta.hot.accept([${deck}, ${notes}], ([deckModule, notesModule]) => {`,
+    '    current = {',
+    '      deck: deckModule === undefined ? current.deck : deckModule.default,',
+    '      notes: notesModule === undefined ? current.notes : notesModule.default,',
+    '    };',
+    '    handle.dispose();',
+    '    handle = mountPresenter({ ...current, root });',
+    '  });',
+    '}',
+    '',
+  ].join('\n');
+}

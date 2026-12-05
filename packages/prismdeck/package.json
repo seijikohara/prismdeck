@@ -17,6 +17,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./vite": {
+      "types": "./dist/vite/index.d.ts",
+      "default": "./dist/vite/index.js"
+    },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
       "default": "./dist/runtime/index.js"
@@ -30,6 +34,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/dela-gothic-one": "catalog:",
+    "@fontsource/m-plus-1-code": "catalog:",
+    "@fontsource/zen-kaku-gothic-new": "catalog:",
     "@shikijs/markdown-it": "catalog:",
     "@shikijs/transformers": "catalog:",
     "markdown-it": "catalog:",
@@ -43,7 +50,11 @@
     "playwright": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "vite": "^8.4.1"
   },
   "engines": {
     "node": ">=24"
