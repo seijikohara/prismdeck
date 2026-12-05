@@ -59,10 +59,20 @@ export function isPageMoveId(value: unknown): value is PageMoveId {
 }
 
 /**
- * The move from `from` to `to`: `step-descend` within one slide, `grand-tour` into an `end`
- * slide from any other slide, else the `effect` of the later of the two slides, so a move
- * and its reverse look alike. `random` asks the picker for a page move. Throws a
- * RangeError for a position outside the deck.
+ * The move from `from` to `to`, by these rules in order:
+ *
+ * 1. Within one slide: `step-descend`.
+ * 2. Into an `end` slide from any other slide, by → and End alike: `grand-tour`, a fixed
+ *    move that never reaches the picker.
+ * 3. Between adjacent slides (→ or ← across a slide boundary, including ← and → out of the
+ *    overview): the `effect` of the later of the two slides, so a move and its reverse look
+ *    alike.
+ * 4. A jump: the `effect` of the destination slide. The callers of this function pass
+ *    positions only, so a jump is a move between slides that are not adjacent, such as
+ *    Home, End, a hash change or a pick from the presenter's slide list.
+ *
+ * `random` asks the picker for a page move. Throws a RangeError for a position outside the
+ * deck.
  */
 export function moveForStep(
   deck: DeckData,
@@ -77,5 +87,9 @@ export function moveForStep(
   if (from.slide === to.slide) {
     return 'step-descend';
   }
-  return destination.layout === 'end' ? 'grand-tour' : later.effect;
+  if (destination.layout === 'end') {
+    return 'grand-tour';
+  }
+  const adjacent = Math.abs(from.slide - to.slide) === 1;
+  return adjacent ? later.effect : destination.effect;
 }
