@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "warn"
+  },
+  "options": {
+    "typeAware": true
+  },
+  "env": {
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/coverage/**",
+    "test-results/**",
+    "playwright-report/**",
+    ".superpowers/**",
+    "docs/**",
+    "packages/create-prismdeck/template/**"
+  ],
+  "overrides": [
+    {
+      "files": ["packages/prismdeck/src/**"],
+      "env": {
+        "browser": true,
+        "node": true
+      }
+    },
+    {
+      "files": ["scripts/**", "packages/create-prismdeck/**", "**/*.config.ts"],
+      "env": {
+        "node": true
+      }
+    },
+    {
+      "files": ["**/test/**"],
+      "env": {
+        "node": true,
+        "vitest": true
+      }
+    }
+  ]
+}

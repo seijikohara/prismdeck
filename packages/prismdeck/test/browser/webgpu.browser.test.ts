@@ -1,0 +1,530 @@
+/**
+ * Chrome contracts of WebGPU that the stage relies on: an adapter and a device, the element
+ * upload of HTML in Canvas with its premultiplied rounding and its error for a plain element,
+ * a device destroyed inside a `paint` handler, and the stage backend's shaders compiled and
+ * drawn on the device: compositing, the backgrounds under their luminance cap, the hero
+ * effects, the cards of the spatial deck, and the screen-space transitions.
+ */
+import { type TestContext, onTestFinished } from 'vitest';
+import { BACKGROUND_IDS, type BackgroundId } from '../../src/deck-data.ts';
+import {
+  SCREEN_TRANSITION_IDS,
+  type SideColors,
+  transitionUniforms,
+} from '../../src/runtime/effects/transitions/transition.ts';
+import { type AccentUniforms, accentUniforms } from '../../src/runtime/stage/accent-uniforms.ts';
+import type { Box, StageBackend } from '../../src/runtime/stage/backend.ts';
+import { CENTER } from '../../src/runtime/stage/background-motion.ts';
+import { hexToSrgb, luminance, srgbToLinear } from '../../src/runtime/stage/color.ts';
+import { BACKGROUND_MAX_LUMINANCE } from '../../src/runtime/stage/constants.ts';
+import {
+  CARD_BACK_ALPHA,
+  CARD_BACK_RGB,
+  type CardView,
+  cardFrame,
+  deckCamera,
+  viewCard,
+} from '../../src/runtime/stage/space/card-pass.ts';
+import type { Pose } from '../../src/runtime/stage/space/math.ts';
+import { BackgroundPass, backgroundKey } from '../../src/runtime/stage/webgpu/background.ts';
+import { createWebgpuBackend } from '../../src/runtime/stage/webgpu/backend.ts';
+import { effectCardKeys } from '../../src/runtime/stage/webgpu/cards.ts';
+import { PipelineCache } from '../../src/runtime/stage/webgpu/pipelines.ts';
+import { LDR_FORMAT } from '../../src/runtime/stage/webgpu/textures.ts';
+import { UniformRing } from '../../src/runtime/stage/webgpu/uniforms.ts';
+import {
+  configureCanvas,
+  drawableBox,
+  mountCanvas,
+  nextPaint,
+  readTexels,
+  requireAdapter,
+  requireDevice,
+  snapshotTexture,
+  texelAt,
+} from './support.ts';
+
+const CANVAS_SIZE = { width: 400, height: 300 };
+/** Alphas of the swatch columns, in 8-bit steps. */
+const ALPHAS = [255, 192, 128, 64, 1] as const;
+/** Colors of the swatch rows. */
+const COLORS = [
+  [255, 255, 255],
+  [200, 100, 50],
+  [17, 128, 254],
+  [1, 2, 3],
+] as const;
+const CHANNEL_MAX = 255;
+
+/** The 2×2 source of the backend test, row by row from the top: red, green; blue, white. */
+const QUADRANTS = [
+  [255, 0, 0, 255],
+  [0, 255, 0, 255],
+  [0, 0, 255, 255],
+  [255, 255, 255, 255],
+] as const;
+/** The stage canvas of the backend test, and its target, in texels and CSS px alike. */
+const STAGE_SIZE = { width: 8, height: 4 };
+/** Where the source lands in the target: one target texel per source texel. */
+const SOURCE_BOX = { x: 4, y: 2, width: 2, height: 2 };
+const OPAQUE_BLACK = [0, 0, 0, 1] as const;
+const TRANSPARENT = [0, 0, 0, 0] as const;
+
+/** The background target of the cap test, in texels. */
+const BACKGROUND_SIZE = { width: 192, height: 108 };
+/** Uniform bytes the cap test's draws push together, one aligned block each. */
+const BACKGROUND_UNIFORM_BYTES = 4096;
+/**
+ * The frames of the cap test: animation times, the full spectrum and the two brightest accent
+ * colors of the preset, and the pointer at the center and in a corner.
+ */
+const BACKGROUND_FRAMES: readonly (readonly [number, AccentUniforms, { x: number; y: number }])[] =
+  [
+    [6000, accentUniforms({ a: '#ff2bd6', b: '#a033ff' }, true), CENTER],
+    [23_000, accentUniforms({ a: '#00f0e0', b: '#c8ff00' }, false), { x: 1, y: 0 }],
+    [61_000, accentUniforms({ a: '#ffc800', b: '#3dff6e' }, false), CENTER],
+  ];
+/** A pixel of a background below this luminance everywhere would show the test drew nothing. */
+const SOME_LIGHT = 0.002;
+
+/** The hero test's canvas, and the boxes of its slab and glyph, in CSS px and texels alike. */
+const HERO_STAGE = { width: 200, height: 100 };
+const SLAB_BOX = { x: 20, y: 20, width: 60, height: 40 };
+const GLYPH_BOX = { x: 120, y: 30, width: 40, height: 40 };
+const HERO_UNIT_PX = 2;
+const MAGENTA = hexToSrgb('#ff2bd6');
+const WHITE = [255, 255, 255, 255] as const;
+/** An 8-bit channel this bright or brighter reads as lit. */
+const LIT = 200;
+
+/** An rgba8unorm 2×2 texture of `device` holding QUADRANTS. */
+function quadrantTexture(device: GPUDevice): GPUTexture {
+  const texture = device.createTexture({
+    size: [2, 2],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture(
+    { texture },
+    new Uint8Array(QUADRANTS.flat()),
+    { bytesPerRow: 8 },
+    [2, 2],
+  );
+  return texture;
+}
+
+/** `texel` of a canvas texture of `format` in RGBA order. */
+function rgbaOf(texel: readonly number[], format: GPUTextureFormat): number[] {
+  const [first = 0, green = 0, third = 0, alpha = 0] = texel;
+  return format === 'bgra8unorm' ? [third, green, first, alpha] : [first, green, third, alpha];
+}
+
+/**
+ * A stage backend on `canvas` that draws `background`, its pipelines built, with the device it
+ * draws with and the errors it reports; the test is skipped without an adapter.
+ */
+async function stageBackend(
+  context: Pick<TestContext, 'skip'>,
+  canvas: HTMLCanvasElement,
+  background: BackgroundId,
+): Promise<{ backend: StageBackend; device: GPUDevice; errors: unknown[] }> {
+  await requireAdapter(context);
+  // The backend keeps its device to itself; the test reads back through the same device.
+  const requestDevice = vi.spyOn(GPUAdapter.prototype, 'requestDevice');
+  const errors: unknown[] = [];
+  const backend = await createWebgpuBackend(canvas, {
+    background,
+    onLost: () => undefined,
+    onError: (error) => {
+      errors.push(error);
+    },
+  });
+  const requested = requestDevice.mock.results[0]?.value;
+  requestDevice.mockRestore();
+  if (backend === null || requested === undefined) {
+    return context.skip('no WebGPU adapter is available');
+  }
+  onTestFinished(() => {
+    backend.dispose();
+  });
+  const device = await requested;
+  await backend.ready;
+  return { backend, device, errors };
+}
+
+/** The relative luminance of an 8-bit sRGB-encoded texel. */
+function texelLuminance(texel: readonly number[]): number {
+  const [red = 0, green = 0, blue = 0] = texel.map((channel) =>
+    srgbToLinear(channel / CHANNEL_MAX),
+  );
+  return luminance([red, green, blue]);
+}
+
+/** A drawable grid of 1×1 CSS px cells: row r has COLORS[r], column c has ALPHAS[c]. */
+function swatches(canvas: HTMLCanvasElement): HTMLDivElement {
+  const grid = drawableBox(canvas, { width: ALPHAS.length, height: COLORS.length });
+  Object.assign(grid.style, {
+    display: 'grid',
+    gridTemplateColumns: `repeat(${ALPHAS.length}, 1px)`,
+    gridAutoRows: '1px',
+  });
+  for (const [red, green, blue] of COLORS) {
+    for (const alpha of ALPHAS) {
+      const cell = document.createElement('div');
+      cell.style.background = `rgb(${red} ${green} ${blue} / ${alpha / CHANNEL_MAX})`;
+      grid.append(cell);
+    }
+  }
+  return grid;
+}
+
+test('an adapter and a device are available', async (context) => {
+  const adapter = await requireAdapter(context);
+  const device = await adapter.requestDevice();
+  expect(device.queue).toBeInstanceOf(GPUQueue);
+  expect(['bgra8unorm', 'rgba8unorm']).toContain(navigator.gpu.getPreferredCanvasFormat());
+  device.destroy();
+});
+
+test('GPUQueue.prototype.drawElementImageToTexture exists', () => {
+  expect(typeof GPUQueue.prototype.drawElementImageToTexture).toBe('function');
+});
+
+test('drawElementImageToTexture writes round(c*a/255) with premultipliedAlpha', async (context) => {
+  const device = await requireDevice(context);
+  const canvas = mountCanvas(CANVAS_SIZE);
+  configureCanvas(canvas, device);
+  const grid = swatches(canvas);
+  await nextPaint(canvas);
+  const size = { width: ALPHAS.length, height: COLORS.length };
+  expect(canvas.getElementImageDefaultSize(grid)).toEqual(size);
+  const texture = snapshotTexture(device, size);
+  device.queue.drawElementImageToTexture({ source: grid }, { texture, premultipliedAlpha: true });
+  const texels = await readTexels(device, texture);
+  const expected = COLORS.flatMap((color) =>
+    ALPHAS.map((alpha) => [
+      ...color.map((channel) => Math.round((channel * alpha) / CHANNEL_MAX)),
+      alpha,
+    ]),
+  );
+  const read = COLORS.flatMap((_, row) =>
+    ALPHAS.map((__, column) => texelAt(texels, size.width, column, row)),
+  );
+  expect(read).toEqual(expected);
+});
+
+test('drawElementImageToTexture throws TypeError for an element without drawable', async (context) => {
+  const device = await requireDevice(context);
+  const canvas = mountCanvas(CANVAS_SIZE);
+  configureCanvas(canvas, device);
+  const holder = drawableBox(canvas, { width: 32, height: 32 });
+  const plain = document.createElement('div');
+  plain.style.height = '8px';
+  holder.append(plain);
+  await nextPaint(canvas);
+  const texture = snapshotTexture(device, { width: 32, height: 32 });
+  // The canvas uploads its drawable element, so the error below is the plain element's own.
+  device.queue.drawElementImageToTexture({ source: holder }, { texture });
+  expect(() => {
+    device.queue.drawElementImageToTexture({ source: plain }, { texture });
+  }).toThrow(TypeError);
+});
+
+test('device.destroy() inside paint does not crash', async (context) => {
+  const device = await requireDevice(context);
+  const canvas = mountCanvas(CANVAS_SIZE);
+  const gpuContext = configureCanvas(canvas, device);
+  drawableBox(canvas, { width: 32, height: 32 }, 'rgb(0 128 0)');
+  await nextPaint(canvas);
+  // Draws into the canvas, submits, then destroys the device, all inside the handler.
+  canvas.addEventListener(
+    'paint',
+    () => {
+      const encoder = device.createCommandEncoder();
+      const view = gpuContext.getCurrentTexture().createView();
+      encoder
+        .beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] })
+        .end();
+      device.queue.submit([encoder.finish()]);
+      device.destroy();
+    },
+    { once: true },
+  );
+  canvas.requestPaint();
+  expect((await device.lost).reason).toBe('destroyed');
+  // The page goes on painting.
+  const later = nextPaint(canvas);
+  canvas.requestPaint();
+  await expect(later).resolves.toBeInstanceOf(Event);
+});
+
+test('the stage backend composites a texture through a target into the canvas', async (context) => {
+  const canvas = mountCanvas(STAGE_SIZE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  const source = quadrantTexture(device);
+  const target = backend.createTarget(STAGE_SIZE);
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  backend.frame((frame) => {
+    frame.pass(target, { clear: TRANSPARENT }, (pass) => {
+      pass.composite(source, SOURCE_BOX, { u: 1, v: 1 }, STAGE_SIZE);
+    });
+    frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+      pass.composite(target, { x: 0, y: 0, ...STAGE_SIZE }, { u: 1, v: 1 }, STAGE_SIZE);
+    });
+  });
+  // The current texture stays the frame's until the task ends; the copy is recorded before.
+  const texels = await readTexels(device, gpuContext.getCurrentTexture());
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const read = (x: number, y: number): number[] =>
+    rgbaOf(texelAt(texels, STAGE_SIZE.width, x, y), format);
+  expect([read(4, 2), read(5, 2), read(4, 3), read(5, 3)]).toEqual(QUADRANTS);
+  for (const [x, y] of [
+    [0, 0],
+    [3, 2],
+    [6, 3],
+    [4, 1],
+  ] as const) {
+    expect(read(x, y)).toEqual([0, 0, 0, 255]);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('every background keeps every pixel at or below the luminance cap', async (context) => {
+  const device = await requireDevice(context);
+  const pipelines = new PipelineCache(device);
+  const uniforms = new UniformRing(device, BACKGROUND_UNIFORM_BYTES);
+  await Promise.all(BACKGROUND_IDS.map((id) => pipelines.build(backgroundKey(id, LDR_FORMAT))));
+  const encoder = device.createCommandEncoder();
+  const drawn = BACKGROUND_IDS.flatMap((id) => {
+    const background = new BackgroundPass(device, pipelines, uniforms, id);
+    return BACKGROUND_FRAMES.map(([timeMs, accent, pointer]) => {
+      const target = snapshotTexture(device, BACKGROUND_SIZE);
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }],
+      });
+      expect(background.draw(pass, LDR_FORMAT, BACKGROUND_SIZE, timeMs, accent, pointer)).toBe(
+        true,
+      );
+      pass.end();
+      return { name: `${id} at ${timeMs} ms`, target };
+    });
+  });
+  device.queue.submit([encoder.finish()]);
+  const read = await Promise.all(drawn.map(({ target }) => readTexels(device, target)));
+  const brightest = read.map((texels) => {
+    let frameBrightest = 0;
+    for (let at = 0; at < texels.length; at += 4) {
+      frameBrightest = Math.max(frameBrightest, texelLuminance([...texels.subarray(at, at + 3)]));
+    }
+    return frameBrightest;
+  });
+  // Named per frame, so that a failure says which background and time broke the cap.
+  const overCap = drawn
+    .map(({ name }, index) => ({ name, luminance: brightest[index] ?? 0 }))
+    .filter(({ luminance: level }) => level > BACKGROUND_MAX_LUMINANCE);
+  expect(overCap).toEqual([]);
+  expect(Math.max(...brightest)).toBeGreaterThan(SOME_LIGHT);
+});
+
+test('the stage backend draws the hero slab and the glyph tube into the canvas', async (context) => {
+  const canvas = mountCanvas(HERO_STAGE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  const slab = drawableBox(canvas, SLAB_BOX, 'rgb(255 255 255)');
+  const glyph = drawableBox(canvas, GLYPH_BOX, 'rgb(255 255 255)');
+  await nextPaint(canvas);
+  expect(backend.store.upload(slab, { mipmaps: false })).toBe(true);
+  expect(backend.store.upload(glyph, { mipmaps: false })).toBe(true);
+  const colors = { a: MAGENTA, b: MAGENTA };
+  backend.frame((frame) => {
+    frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+      pass.slab({
+        element: slab,
+        box: SLAB_BOX,
+        unitPx: HERO_UNIT_PX,
+        pose: { x: 0, y: 0 },
+        light: { x: 0, y: 0 },
+        colors,
+        timeMs: 0,
+        canvas: HERO_STAGE,
+      });
+      pass.glyph({
+        element: glyph,
+        box: GLYPH_BOX,
+        unitPx: HERO_UNIT_PX,
+        colors,
+        level: 1,
+        canvas: HERO_STAGE,
+      });
+    });
+  });
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  const texels = await readTexels(device, gpuContext.getCurrentTexture());
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const read = (x: number, y: number): number[] =>
+    rgbaOf(texelAt(texels, HERO_STAGE.width, x, y), format);
+  // The slab's white face just below its top edge, which the tilt keeps in place.
+  expect(read(SLAB_BOX.x + SLAB_BOX.width / 2, SLAB_BOX.y + 4)).toEqual(WHITE);
+  // The tube runs along the glyph's edge; deep inside and far away it adds no light.
+  const [edgeRed = 0] = read(GLYPH_BOX.x, GLYPH_BOX.y + GLYPH_BOX.height / 2);
+  const [insideRed = 0] = read(
+    GLYPH_BOX.x + GLYPH_BOX.width / 2,
+    GLYPH_BOX.y + GLYPH_BOX.height / 2,
+  );
+  expect(edgeRed).toBeGreaterThanOrEqual(LIT);
+  expect(insideRed).toBeLessThan(edgeRed / 4);
+  expect(read(HERO_STAGE.width - 1, 0)).toEqual([0, 0, 0, 255]);
+  expect(errors).toEqual([]);
+});
+
+/** The cards test's canvas, in CSS px and texels alike. */
+const CARDS_STAGE = { width: 128, height: 64 };
+/** The camera of the cards test, and a card at its center at half the stage's size. */
+const CARDS_CAMERA: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 1 };
+const HALF_CARD: Pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 0.5 };
+/** A card at a quarter of the stage's size whose center lands on (16, 8) of the canvas. */
+const QUARTER_CARD: Pose = { position: [-48, -24, 0], rotation: [0, 0, 0], scale: 0.25 };
+/** An 8-bit channel of the plate may differ by this much from its premultiplied color. */
+const PLATE_TOLERANCE = 2;
+/** The edge glow of the half-size card: in full, red from edge to edge, so it tints the bleed. */
+const RED_GLOW = { strength: 1, gradient: { a: [1, 0, 0], b: [1, 0, 0] } } as const;
+/** The quarter-size card at rest: no glow. */
+const NO_GLOW = { strength: 0, gradient: { a: [1, 0, 0], b: [1, 0, 0] } } as const;
+
+/** `card` as the cards test's camera sees it, drawn over `box`. */
+function cardInView(card: Pose, box: Box): CardView {
+  const view = viewCard(deckCamera(CARDS_CAMERA, CARDS_STAGE), card, box);
+  if (view === null) {
+    throw new Error('The card is in view');
+  }
+  return view;
+}
+
+test('the stage backend fades a card target across its bleed and draws faces and backs', async (context) => {
+  const canvas = mountCanvas(CARDS_STAGE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  // The cards drawn among an effect layer compile on the device too.
+  const pipelines = new PipelineCache(device);
+  await Promise.all(effectCardKeys(format).map((key) => pipelines.build(key)));
+  const card = cardFrame(CARDS_STAGE, 1);
+  const target = backend.createTarget(card.target, { mipmaps: true });
+  const face = cardInView(HALF_CARD, card.box);
+  const back = cardInView(QUARTER_CARD, card.box);
+  backend.frame((frame) => {
+    frame.pass(target, { clear: [1, 1, 1, 1] }, () => undefined);
+    frame.fadeBleed(target, card);
+    frame.generateMips(target);
+    frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+      pass.cards(
+        [
+          { kind: 'back', view: back, box: card.box, strength: 1, glow: NO_GLOW },
+          {
+            kind: 'face',
+            face: target.texture,
+            view: face,
+            box: card.box,
+            opacity: 1,
+            glow: RED_GLOW,
+          },
+        ],
+        CARDS_STAGE,
+      );
+    });
+  });
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  const texels = await readTexels(device, gpuContext.getCurrentTexture());
+  const read = (x: number, y: number): number[] =>
+    rgbaOf(texelAt(texels, CARDS_STAGE.width, x, y), format);
+  // The half-size card covers 32..96 × 16..48 CSS px; its bleed fades out 4 CSS px past that,
+  // over the red edge glow, which leaves the card itself untouched.
+  expect(read(64, 32)).toEqual(WHITE);
+  expect(read(40, 20)).toEqual(WHITE);
+  const [glowRed = 0, inBleed = 0] = read(64, 14);
+  expect(inBleed).toBeGreaterThan(0);
+  expect(inBleed).toBeLessThan(CHANNEL_MAX);
+  expect(glowRed).toBeGreaterThan(inBleed);
+  expect(read(64, 8)).toEqual([0, 0, 0, 255]);
+  expect(read(CARDS_STAGE.width - 1, CARDS_STAGE.height - 1)).toEqual([0, 0, 0, 255]);
+  // The quarter-size card shows its plate, premultiplied over black.
+  const drawn = read(16, 8);
+  const off = CARD_BACK_RGB.map((channel, index) =>
+    Math.abs((drawn[index] ?? 0) - channel * CARD_BACK_ALPHA * CHANNEL_MAX),
+  );
+  expect(Math.max(...off)).toBeLessThanOrEqual(PLATE_TOLERANCE);
+  expect(errors).toEqual([]);
+});
+
+/** The canvas of the transition test, and its views, in CSS px and texels alike. */
+const TRANSITION_STAGE = { width: 64, height: 36 };
+/** The views of the transition test: the view left is red, the view moved to blue. */
+const VIEW_LEFT = [1, 0, 0, 1] as const;
+const VIEW_ARRIVING = [0, 0, 1, 1] as const;
+const TRANSITION_COLORS: SideColors = {
+  from: { a: MAGENTA, b: [0, 1, 1], spectrum: false },
+  to: { a: [1, 1, 0], b: [0, 1, 0], spectrum: true },
+};
+/** Longest wait for the transitions' pipelines, which build after the still frame's. */
+const TRANSITION_BUILD_TIMEOUT_MS = 10_000;
+
+test('the stage backend draws every transition from the view left at 0 to the view moved to at 1', async (context) => {
+  const canvas = mountCanvas(TRANSITION_STAGE);
+  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  await vi.waitFor(
+    () => {
+      expect(SCREEN_TRANSITION_IDS.every((id) => backend.transitionReady(id))).toBe(true);
+    },
+    { timeout: TRANSITION_BUILD_TIMEOUT_MS },
+  );
+  const from = backend.createTarget(TRANSITION_STAGE);
+  const to = backend.createTarget(TRANSITION_STAGE);
+  backend.frame((frame) => {
+    frame.pass(from, { clear: VIEW_LEFT }, () => undefined);
+    frame.pass(to, { clear: VIEW_ARRIVING }, () => undefined);
+  });
+  backend.prepareTransition(from, to);
+  const gpuContext = canvas.getContext('webgpu');
+  if (gpuContext === null) {
+    throw new Error('The backend configured no WebGPU context');
+  }
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const center = { x: TRANSITION_STAGE.width / 2, y: TRANSITION_STAGE.height / 2 };
+  const shown = new Map<string, number[][]>();
+  for (const id of SCREEN_TRANSITION_IDS) {
+    const reads: number[][] = [];
+    shown.set(id, reads);
+    for (const progress of [0, 0.5, 1]) {
+      backend.frame((frame) => {
+        frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+          pass.transition(id, transitionUniforms(id, progress, TRANSITION_COLORS, 0.5, canvas));
+        });
+      });
+      // oxlint-disable-next-line no-await-in-loop -- each frame is read before the next
+      const texels = await readTexels(device, gpuContext.getCurrentTexture());
+      reads.push(rgbaOf(texelAt(texels, TRANSITION_STAGE.width, center.x, center.y), format));
+    }
+  }
+  // At 0 the view left, at 1 the view moved to, opaque in between.
+  expect(
+    SCREEN_TRANSITION_IDS.map((id) => {
+      const [start, middle, end] = shown.get(id) ?? [];
+      return { id, start, end, opaque: middle?.[3] === CHANNEL_MAX };
+    }),
+  ).toEqual(
+    SCREEN_TRANSITION_IDS.map((id) => ({
+      id,
+      start: [255, 0, 0, 255],
+      end: [0, 0, 255, 255],
+      opaque: true,
+    })),
+  );
+  expect(errors).toEqual([]);
+});

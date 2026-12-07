@@ -1,0 +1,309 @@
+/*
+ * The plain DOM around and instead of the stage canvas: the header, the HUD, the key list,
+ * the unsupported notice, and the static display (every step card in one scrolling column).
+ * The header and its parts sit above the stage, so moves never redraw them.
+ */
+
+:root {
+  /* Space between the viewport edge and the header content. */
+  --chrome-gutter: 24px;
+  /* Backdrop tint behind the header, the HUD and the key list. */
+  --chrome-veil: color-mix(in oklab, var(--ink) 72%, transparent);
+  /* Hairline borders of the chrome controls. */
+  --chrome-line: color-mix(in oklab, var(--text) 22%, transparent);
+  /* Fill of a pressed control. */
+  --chrome-pressed: color-mix(in oklab, var(--text) 14%, transparent);
+}
+
+/* ---------- Stage ---------- */
+
+.deck-stage {
+  position: relative;
+}
+
+/*
+ * The stage canvas of the canvas mode covers the viewport. The fixed stage sets the canvas to
+ * 1920×1080 CSS px inline and scales it into the viewport (canvas-renderer.ts).
+ */
+.stage-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- Header ---------- */
+
+.deck-header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 16px var(--chrome-gutter);
+  /* The header lets clicks through to the slide; its controls take their own. */
+  pointer-events: none;
+}
+
+.deck-header > * {
+  pointer-events: auto;
+}
+
+.header-wordmark {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--spectrum);
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---------- Slide indicator ---------- */
+
+.indicator {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.indicator li {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--dot);
+  opacity: 0.32;
+  transition:
+    opacity var(--duration-fast) ease,
+    width var(--duration-fast) ease;
+}
+
+.indicator li[aria-current='step'] {
+  width: 32px;
+  opacity: 1;
+}
+
+/* ---------- Variant switch ---------- */
+
+.variant-switch {
+  justify-self: end;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 999px;
+  background: var(--chrome-veil);
+}
+
+.variant-switch button {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.variant-switch button:hover {
+  color: var(--text);
+}
+
+.variant-switch button[aria-pressed='true'] {
+  background: var(--chrome-pressed);
+  color: var(--text);
+}
+
+/* ---------- HUD ---------- */
+
+.hud {
+  position: fixed;
+  right: var(--chrome-gutter);
+  bottom: var(--chrome-gutter);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 10px;
+  background: var(--chrome-veil);
+}
+
+.hud[hidden] {
+  display: none;
+}
+
+.hud-label {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--text-2);
+}
+
+.hud-value {
+  font-family: var(--font-code);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* ---------- Key list ---------- */
+
+.help {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--chrome-line);
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--text);
+}
+
+.help::backdrop {
+  background: var(--chrome-veil);
+}
+
+/* The panel fills the dialog box, so a click on the dialog itself is a click outside. */
+.help-panel {
+  display: grid;
+  gap: 20px;
+  padding: 24px 28px;
+}
+
+.help-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.help-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.help-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: baseline;
+}
+
+.help-row dt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.help-row dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.help kbd {
+  min-width: 1.8em;
+  padding: 2px 6px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text);
+}
+
+.help-close {
+  justify-self: end;
+  padding: 6px 16px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.help-close:hover {
+  background: var(--chrome-pressed);
+}
+
+/* ---------- Unsupported notice ---------- */
+
+.notice {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px 16px;
+}
+
+.notice p {
+  max-width: 36em;
+  font-size: 18px;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--text);
+}
+
+/* ---------- Full-screen prompt ---------- */
+
+/*
+ * The one-line prompt of the audience window after a refused full-screen request. It sits
+ * above the header; a click anywhere, the prompt included, requests full screen again.
+ */
+.fullscreen-prompt {
+  position: fixed;
+  bottom: var(--chrome-gutter);
+  left: 50%;
+  z-index: 20;
+  padding: 10px 20px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 999px;
+  background: var(--chrome-veil);
+  font-size: 15px;
+  white-space: nowrap;
+  color: var(--text);
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.fullscreen-prompt[hidden] {
+  display: none;
+}
+
+/* ---------- Static display ---------- */
+
+/*
+ * Every step card stacks in one column, each at least one viewport tall. The page is an
+ * inline-size container, so the frame unit of a step falls back to the viewport height and
+ * each card keeps the 16:9 composition of the canvas mode at desktop sizes. Below
+ * 1024×640, the narrow block of layouts.css takes over.
+ */
+.static-display .page {
+  height: auto;
+  container-type: inline-size;
+}
+
+.static-display .step {
+  position: relative;
+  inset: auto;
+  min-height: 100svh;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.static-display) {
+    scroll-behavior: smooth;
+  }
+}

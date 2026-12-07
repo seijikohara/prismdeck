@@ -1,0 +1,20 @@
+pre-commit:
+  jobs:
+    # Both jobs rewrite staged files, so they run in order; oxfmt runs last so that its formatting is final.
+    - name: fix
+      group:
+        piped: true
+        jobs:
+          - name: oxlint
+            glob: '*.{ts,js,mjs}'
+            run: pnpm exec oxlint --fix --deny-warnings --no-error-on-unmatched-pattern {staged_files}
+            stage_fixed: true
+          - name: oxfmt
+            glob: '*.{ts,js,mjs,json,jsonc,json5,css,html,md,yml,yaml}'
+            run: pnpm exec oxfmt --no-error-on-unmatched-pattern {staged_files}
+            stage_fixed: true
+
+commit-msg:
+  jobs:
+    - name: conventional-commits
+      run: node scripts/check-commit-msg.mjs {1}

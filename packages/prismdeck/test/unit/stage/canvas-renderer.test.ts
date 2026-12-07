@@ -1,0 +1,872 @@
+// @vitest-environment happy-dom
+/**
+ * The canvas renderer on a fake stage backend. `createWebgpuBackend` is replaced, and the
+ * parts of HTML in Canvas that happy-dom lacks are simulated: `requestPaint()` fires a `paint`
+ * event in a later task, a slide put into the canvas is painted in a later task unless a test
+ * paints by hand, only a painted element has a snapshot to upload, and the canvas lays out at
+ * 1920×1080 CSS px. Animation frames run in later tasks, FRAME_MS apart, so a move ends within
+ * a few frames. Web fonts have loaded unless a test says otherwise, and the prefetch of the
+ * deck's font subsets never settles, so no thumbnail is captured. The screen-space transitions'
+ * pipelines are not built unless a test says otherwise.
+ */
+import { makeDeck } from '../deck/decks.ts';
+import { VARIANTS, type DeckData, type Variant } from '../../../src/deck-data.ts';
+import { type DevParams, parseDevParams } from '../../../src/runtime/deck/params.ts';
+import { DRAWABLE } from '../../../src/runtime/detect.ts';
+import { toneWeight } from '../../../src/runtime/effects/matter/schedule.ts';
+import type { ScreenTransitionId } from '../../../src/runtime/effects/transitions/transition.ts';
+import { stepElements } from '../../../src/runtime/dom/slide-dom.ts';
+import type {
+  EffectState,
+  ElementTextureStore,
+  FrameRecorder,
+  PassRecorder,
+  StageBackend,
+  Target,
+} from '../../../src/runtime/stage/backend.ts';
+import {
+  CanvasRenderer,
+  createCanvasRenderer,
+  layOutFixedStage,
+} from '../../../src/runtime/stage/canvas-renderer.ts';
+import {
+  CONTEXT_RESTORE_TIMEOUT_MS,
+  FIXED_STAGE_SIZE,
+  GEOMETRY_VERSION_ATTRIBUTE,
+} from '../../../src/runtime/stage/constants.ts';
+import { FallbackRequested } from '../../../src/runtime/stage/failover-renderer.ts';
+import { textureExtent } from '../../../src/runtime/stage/texels.ts';
+import type { ViewState } from '../../../src/runtime/stage/types.ts';
+import type { WebgpuBackendOptions } from '../../../src/runtime/stage/webgpu/backend.ts';
+
+/** The fake backend the mocked `createWebgpuBackend` hands out, and the options it got. */
+const made = vi.hoisted(() => ({
+  backend: null as unknown,
+  options: null as unknown,
+}));
+
+vi.mock('../../../src/runtime/stage/webgpu/backend.ts', () => ({
+  createWebgpuBackend: (_canvas: HTMLCanvasElement, options: unknown) => {
+    made.options = options;
+    return Promise.resolve(made.backend);
+  },
+}));
+
+/** Time between two animation frames: a move ends within a few frames. */
+const FRAME_MS = 1000;
+const TRANSITION_ATTRIBUTE = 'data-transition';
+const LAST_TRANSITION_ATTRIBUTE = 'data-last-transition';
+const PARAMS: DevParams = parseDevParams(new URLSearchParams('seed=1'));
+const DECK: DeckData = makeDeck([{ steps: 2 }, {}, {}, {}]);
+
+function noop(): void {}
+
+function view(slide: number, step = 0, variant: Variant = 'keynote'): ViewState {
+  return { slide, step, variant };
+}
+
+// ---------- HTML in Canvas ----------
+
+/** Elements painted at least once: only those have a snapshot to upload. */
+const painted = new Set<Element>();
+/** Whether a `paint` event is being dispatched now. */
+let insidePaint = false;
+/** Whether a slide put into a canvas is painted in a later task. */
+let autoPaint = true;
+/** What each requested paint reports as changed, in order; a requested paint reports none after. */
+let requestedChanges: ((canvas: HTMLCanvasElement) => Element[])[] = [];
+
+function drawablesIn(node: ParentNode): Element[] {
+  return [...node.querySelectorAll(`[${DRAWABLE}]`)];
+}
+
+/** A `paint` event on `canvas` reporting `changed`, every drawable in it by default. */
+function paint(canvas: HTMLCanvasElement, changed: readonly Element[] = drawablesIn(canvas)): void {
+  for (const element of changed) {
+    painted.add(element);
+  }
+  insidePaint = true;
+  try {
+    canvas.dispatchEvent(Object.assign(new Event('paint'), { changedElements: changed }));
+  } finally {
+    insidePaint = false;
+  }
+}
+
+function requestPaint(this: HTMLCanvasElement): void {
+  const changes = requestedChanges.shift();
+  setTimeout(() => {
+    paint(this, changes?.(this) ?? []);
+  }, 0);
+}
+
+/** Paints, in a later task, the drawables of each slide put into a canvas. */
+const newSlides = new MutationObserver((records) => {
+  for (const record of records) {
+    const canvas = record.target instanceof Element ? record.target.closest('canvas') : null;
+    if (!autoPaint || canvas === null) {
+      continue;
+    }
+    const added = [...record.addedNodes].flatMap((node) =>
+      node instanceof Element ? drawablesIn(node) : [],
+    );
+    if (added.length > 0) {
+      setTimeout(() => {
+        paint(
+          canvas,
+          added.filter((element) => element.isConnected),
+        );
+      }, 0);
+    }
+  }
+});
+
+/** The canvas's CSS size, which happy-dom does not lay out. */
+const STAGE_SIZE = { clientWidth: 1920, clientHeight: 1080 };
+
+const CANVAS_METHODS = ['requestPaint', 'updateElementGeometry'] as const;
+/** The canvas methods of the current test, on every canvas. */
+let requestPaintSpy = vi.fn<(this: HTMLCanvasElement) => void>();
+let geometrySpy = vi.fn<HTMLCanvasElement['updateElementGeometry']>();
+
+function setHidden(hidden: boolean): void {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => (hidden ? 'hidden' : 'visible'),
+  });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+// ---------- Fonts ----------
+
+/** `document.fonts` as far as the stage reads it; `settle` ends a load in progress. */
+interface FakeFonts {
+  status: FontFaceSetLoadStatus;
+  ready: Promise<void>;
+  readonly settle: () => void;
+}
+
+function installFonts(loading: boolean): FakeFonts {
+  let settle: () => void = noop;
+  const fonts: FakeFonts & Pick<FontFaceSet, 'load'> & Iterable<Pick<FontFace, 'family'>> = {
+    status: loading ? 'loading' : 'loaded',
+    ready: loading
+      ? new Promise((resolve) => {
+          settle = () => {
+            fonts.status = 'loaded';
+            resolve();
+          };
+        })
+      : Promise.resolve(),
+    settle: () => {
+      settle();
+    },
+    // The prefetch of the deck's subsets never settles.
+    load: () => new Promise(noop),
+    *[Symbol.iterator]() {
+      yield { family: 'Test Sans', style: 'normal', weight: '400' };
+    },
+  };
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  return fonts;
+}
+
+// ---------- Stage backend ----------
+
+interface RecordedDraw {
+  readonly kind: 'composite' | 'background' | 'slab' | 'glyph' | 'cards' | 'transition' | 'effect';
+  readonly source?: unknown;
+  /** The faces of the cards drawn and their transforms, copied as the draw was recorded. */
+  readonly cards?: readonly CardFace[];
+}
+
+interface CardFace {
+  readonly face: GPUTexture;
+  readonly transform: readonly number[];
+}
+
+interface RecordedPass {
+  readonly target: Target | 'canvas';
+  readonly draws: RecordedDraw[];
+}
+
+interface RecordedFrame {
+  readonly passes: RecordedPass[];
+  /** The progress of each effect the frame recorded (FrameRecorder.effect). */
+  readonly effects: number[];
+}
+
+interface Upload {
+  readonly element: Element;
+  readonly insidePaint: boolean;
+}
+
+/** Whether the fake backend has built the screen-space transitions' pipelines. */
+let transitionsReady = false;
+/** Whether the fake backend has built the particles effect's pipelines. */
+let effectsReady = false;
+
+/** A pass recorder that notes each draw of `pass`. */
+function passRecorder(pass: RecordedPass): PassRecorder {
+  return {
+    composite(source) {
+      pass.draws.push({ kind: 'composite', source });
+    },
+    background() {
+      pass.draws.push({ kind: 'background' });
+    },
+    slab() {
+      pass.draws.push({ kind: 'slab' });
+    },
+    glyph() {
+      pass.draws.push({ kind: 'glyph' });
+    },
+    cards(draws) {
+      pass.draws.push({
+        kind: 'cards',
+        source: draws,
+        cards: draws.flatMap((draw) =>
+          draw.kind === 'face' ? [{ face: draw.face, transform: [...draw.view.transform] }] : [],
+        ),
+      });
+    },
+    transition(id, uniforms) {
+      pass.draws.push({ kind: 'transition', source: { id, progress: uniforms[0] } });
+    },
+    effect(tone, draws) {
+      pass.draws.push({ kind: 'effect', source: { tone, draws } });
+    },
+  };
+}
+
+/** A frame recorder that notes each pass of `frame`. */
+function frameRecorder(frame: RecordedFrame): FrameRecorder {
+  return {
+    pass(target, _load, draw) {
+      const pass: RecordedPass = { target, draws: [] };
+      frame.passes.push(pass);
+      draw(passRecorder(pass));
+    },
+    generateMips: noop,
+    fadeBleed: noop,
+    effect(t) {
+      frame.effects.push(t);
+    },
+  };
+}
+
+/**
+ * A stage backend that records each frame's passes and draws, and each upload. An element
+ * texture carries its element, so a test can tell which step a composite drew.
+ */
+function fakeBackend() {
+  const frames: RecordedFrame[] = [];
+  /** The count of frames recorded as each `prepareCards` ran. */
+  const readied: number[] = [];
+  const uploads: Upload[] = [];
+  const shown = new Set<Element>();
+  const textures = new WeakMap<Element, GPUTexture>();
+  const lostCallbacks: (() => void)[] = [];
+  function textureOf(element: Element): GPUTexture {
+    let texture = textures.get(element);
+    if (texture === undefined) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a tag, never drawn
+      texture = { element } as unknown as GPUTexture;
+      textures.set(element, texture);
+    }
+    return texture;
+  }
+  const store: ElementTextureStore = {
+    upload(element) {
+      uploads.push({ element, insidePaint });
+      if (!painted.has(element)) {
+        return false;
+      }
+      shown.add(element);
+      return true;
+    },
+    snapshot(element) {
+      return shown.has(element)
+        ? {
+            texture: textureOf(element),
+            extent: textureExtent({ width: 1920, height: 1080 }),
+            version: 1,
+          }
+        : null;
+    },
+    release(element) {
+      shown.delete(element);
+    },
+    reset() {
+      shown.clear();
+    },
+  };
+  const backend = {
+    ready: Promise.resolve(),
+    store,
+    createTarget: vi.fn<(size: { readonly width: number; readonly height: number }) => Target>(
+      (size) =>
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a tag, never drawn
+        ({ texture: { label: 'target' } as unknown as GPUTexture, ...size }),
+    ),
+    deleteTarget: vi.fn<(target: Target) => void>(),
+    transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
+    prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
+    /** Notes the frames recorded so far as it readies `faces`. */
+    prepareCards: vi.fn<(faces: readonly Target[]) => void>(() => {
+      readied.push(frames.length);
+    }),
+    effects: {
+      ready: vi.fn<(id: 'particles') => boolean>(() => effectsReady),
+      prepare: vi.fn<(state: EffectState) => void>(),
+      release: vi.fn<() => void>(),
+    },
+    frame(record: (frame: FrameRecorder) => void) {
+      const frame: RecordedFrame = { passes: [], effects: [] };
+      frames.push(frame);
+      record(frameRecorder(frame));
+    },
+    onLost(callback: () => void) {
+      lostCallbacks.push(callback);
+    },
+    onError: noop,
+    restore: vi.fn<() => Promise<boolean>>(() => new Promise<boolean>(noop)),
+    dispose: vi.fn<() => void>(),
+  } satisfies StageBackend;
+  return {
+    backend,
+    frames,
+    readied,
+    uploads,
+    /** Loses the device: the store forgets its textures and the stage hears of it. */
+    lose(): void {
+      shown.clear();
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the stage passed
+      (made.options as WebgpuBackendOptions).onLost();
+      for (const callback of lostCallbacks) {
+        callback();
+      }
+    },
+  };
+}
+
+type FakeBackend = ReturnType<typeof fakeBackend>;
+
+/**
+ * The view the last frame drew at rest, from the step it composited into the canvas; null
+ * without one.
+ */
+function lastFrameView(backend: FakeBackend): ViewState | null {
+  return passView(backend.frames.at(-1)?.passes.find((pass) => pass.target === 'canvas'));
+}
+
+/** The view `pass` drew, from the step it composited; null without one. */
+function passView(pass: RecordedPass | undefined): ViewState | null {
+  for (const draw of pass?.draws ?? []) {
+    const element: unknown =
+      draw.kind === 'composite' ? Reflect.get(Object(draw.source), 'element') : null;
+    const root =
+      element instanceof HTMLElement ? element.closest<HTMLElement>('section.page') : null;
+    if (element instanceof HTMLElement && root !== null) {
+      return {
+        slide: Number(root.dataset.slide) - 1,
+        step: stepElements(root).indexOf(element),
+        variant: VARIANTS.find((variant) => variant === root.dataset.layout) ?? 'keynote',
+      };
+    }
+  }
+  return null;
+}
+
+/** Whether a frame drew cards in perspective, as a move does. */
+function drewCards(frame: RecordedFrame): boolean {
+  return frame.passes.some((pass) => pass.draws.some((draw) => draw.kind === 'cards'));
+}
+
+/** Whether a frame drew a screen-space transition. */
+function drewTransition(frame: RecordedFrame): boolean {
+  return frame.passes.some((pass) => pass.draws.some((draw) => draw.kind === 'transition'));
+}
+
+// ---------- Mounting ----------
+
+const cleanups: (() => void)[] = [];
+
+interface StageOptions {
+  readonly deck?: DeckData;
+  readonly params?: Partial<DevParams>;
+}
+
+/** A renderer on a fake backend, not mounted yet. */
+function stage(options: StageOptions = {}) {
+  const backend = fakeBackend();
+  made.backend = backend.backend;
+  const root = document.createElement('div');
+  document.body.append(root);
+  const fail = vi.fn<(error: unknown) => void>();
+  const renderer = new CanvasRenderer({
+    deck: options.deck ?? DECK,
+    root,
+    view: window,
+    params: { ...PARAMS, ...options.params },
+    fail,
+  });
+  cleanups.push(() => {
+    renderer.dispose();
+  });
+  return { renderer, root, fail, backend };
+}
+
+function canvasIn(root: HTMLElement): HTMLCanvasElement {
+  const canvas = root.querySelector('canvas');
+  if (canvas === null) {
+    throw new Error('the stage canvas is missing');
+  }
+  return canvas;
+}
+
+/** A renderer mounted on `at`. */
+async function mounted(options: StageOptions & { readonly at?: ViewState } = {}) {
+  const staged = stage(options);
+  await staged.renderer.mount(options.at ?? view(0));
+  return { ...staged, canvas: canvasIn(staged.root) };
+}
+
+/** Lets `count` tasks run. */
+async function tasks(count: number): Promise<void> {
+  for (let turn = 0; turn < count; turn += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each turn lets one round of tasks run
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+/** Resolves with `promise`, or rejects after `ms`. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error(`timed out after ${ms} ms`));
+      }, ms);
+    }),
+  ]);
+}
+
+beforeEach(() => {
+  painted.clear();
+  autoPaint = true;
+  transitionsReady = false;
+  effectsReady = false;
+  requestedChanges = [];
+  installFonts(false);
+  requestPaintSpy = vi.fn<(this: HTMLCanvasElement) => void>(requestPaint);
+  geometrySpy = vi.fn<HTMLCanvasElement['updateElementGeometry']>();
+  const methods: Record<(typeof CANVAS_METHODS)[number], unknown> = {
+    requestPaint: requestPaintSpy,
+    updateElementGeometry: geometrySpy,
+  };
+  for (const name of CANVAS_METHODS) {
+    Object.defineProperty(HTMLCanvasElement.prototype, name, {
+      configurable: true,
+      writable: true,
+      value: methods[name],
+    });
+  }
+  for (const [name, value] of Object.entries(STAGE_SIZE)) {
+    Object.defineProperty(HTMLCanvasElement.prototype, name, {
+      configurable: true,
+      get: () => value,
+    });
+  }
+  let clock = performance.now();
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    setTimeout(() => {
+      clock += FRAME_MS;
+      callback(clock);
+    }, 0),
+  );
+  vi.stubGlobal('cancelAnimationFrame', (handle: number) => {
+    clearTimeout(handle);
+  });
+  newSlides.observe(document.body, { childList: true, subtree: true });
+});
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) {
+    cleanup();
+  }
+  newSlides.disconnect();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  for (const name of [...CANVAS_METHODS, ...Object.keys(STAGE_SIZE)]) {
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, name);
+  }
+  for (const name of ['fonts', 'hidden', 'visibilityState']) {
+    Reflect.deleteProperty(document, name);
+  }
+  document.body.replaceChildren();
+});
+
+// ---------- Tests ----------
+
+test('the first slide shows after its elements are painted, uploaded and fonts are ready', async () => {
+  autoPaint = false;
+  const fonts = installFonts(true);
+  const { renderer, root, backend } = stage();
+  let shown = false;
+  const mounting = renderer.mount(view(0)).then(() => {
+    shown = true;
+  });
+  const canvas = await vi.waitFor(() => {
+    const found = canvasIn(root);
+    expect(found.querySelector('section.page')).not.toBeNull();
+    return found;
+  });
+  await tasks(3);
+  expect(backend.uploads).toEqual([]);
+  expect(lastFrameView(backend)).toBeNull();
+
+  paint(canvas);
+  expect(backend.uploads.map(({ element }) => element)).toEqual(drawablesIn(canvas));
+  await tasks(3);
+  expect(shown).toBe(false);
+  expect(lastFrameView(backend)).toBeNull();
+
+  fonts.settle();
+  await mounting;
+  expect(lastFrameView(backend)).toEqual(view(0));
+});
+
+test('uploads only on paint and bumps data-geometry-version after updateElementGeometry', async () => {
+  const { canvas, backend } = await mounted();
+  const before = backend.uploads.length;
+  const framesBefore = backend.frames.length;
+  await vi.waitFor(() => {
+    expect(backend.frames.length).toBeGreaterThan(framesBefore + 2);
+  });
+  expect(backend.uploads).toHaveLength(before);
+  expect(backend.uploads.every((upload) => upload.insidePaint)).toBe(true);
+
+  const geometry = geometrySpy;
+  geometry.mockClear();
+  const setAttribute = vi.spyOn(canvas, 'setAttribute');
+  const version = Number(canvas.getAttribute(GEOMETRY_VERSION_ATTRIBUTE));
+  const slide = canvas.querySelector<HTMLElement>('section.page');
+  const steps = slide === null ? [] : stepElements(slide);
+  paint(canvas, steps.slice(0, 1));
+
+  expect(backend.uploads.slice(before).map(({ element }) => element)).toEqual(steps.slice(0, 1));
+  expect(geometry.mock.calls.map(([element]) => element)).toEqual(steps);
+  expect(Number(canvas.getAttribute(GEOMETRY_VERSION_ATTRIBUTE))).toBe(version + 1);
+  const bump = setAttribute.mock.calls.findIndex(([name]) => name === GEOMETRY_VERSION_ATTRIBUTE);
+  expect(Math.max(...geometry.mock.invocationCallOrder)).toBeLessThan(
+    setAttribute.mock.invocationCallOrder[bump] ?? 0,
+  );
+});
+
+test('repeats requestPaint until a paint has no changed elements', async () => {
+  // Two subsets of a split font arrive after `fonts.ready`, each repainting every drawable.
+  requestedChanges = [drawablesIn, drawablesIn];
+  const { canvas } = await mounted();
+  expect(requestPaintSpy).toHaveBeenCalledTimes(3);
+  expect(requestPaintSpy.mock.contexts).toEqual([canvas, canvas, canvas]);
+});
+
+test('a step change flies step-descend; a variant change flies card-flip; a move into an end slide flies grand-tour', async () => {
+  const deck = makeDeck([{ steps: 2 }, {}, { layout: 'end' }]);
+  const { renderer, canvas, backend } = await mounted({ deck });
+
+  await renderer.show(view(0, 1), 'step');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('step-descend');
+  expect(lastFrameView(backend)).toEqual(view(0, 1));
+
+  await renderer.show(view(0, 1, 'monolith'), 'variant');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('card-flip');
+  expect(lastFrameView(backend)).toEqual(view(0, 1, 'monolith'));
+
+  const framesBefore = backend.frames.length;
+  await renderer.show(view(2, 0, 'monolith'), 'page');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('grand-tour');
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(backend.frames.slice(framesBefore).some(drewCards)).toBe(true);
+  expect(lastFrameView(backend)).toEqual(view(2, 0, 'monolith'));
+});
+
+test('leaving the overview toward a neighbor slide flies overview-leave to that card', async () => {
+  const { renderer, canvas, backend } = await mounted({ at: view(2) });
+
+  await renderer.setOverview(true);
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('overview-enter');
+  expect(lastFrameView(backend)).toBeNull();
+
+  await renderer.setOverview(false, view(3));
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('overview-leave');
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(lastFrameView(backend)).toEqual(view(3));
+});
+
+test('a move whose pipeline is not built flies the swoop camera instead', async () => {
+  const { renderer, canvas, backend } = await mounted({ params: { transition: 'neon-burn' } });
+  const framesBefore = backend.frames.length;
+  await renderer.show(view(1), 'page');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('neon-burn');
+  const frames = backend.frames.slice(framesBefore);
+  expect(frames.some(drewTransition)).toBe(false);
+  expect(backend.backend.prepareTransition).not.toHaveBeenCalled();
+  // The camera flies: the card left, which the move's first frame draws alone, lands
+  // elsewhere on the screen from frame to frame.
+  const faces = frames
+    .flatMap((frame) => frame.passes.flatMap((pass) => pass.draws))
+    .flatMap((draw) => draw.cards ?? []);
+  const left = faces.filter(({ face }) => face === faces[0]?.face);
+  expect(left.length).toBeGreaterThan(1);
+  expect(new Set(left.map(({ transform }) => transform.join())).size).toBeGreaterThan(1);
+  expect(lastFrameView(backend)).toEqual(view(1));
+});
+
+test('a screen-space move draws both views over the live background and mixes them on the canvas', async () => {
+  transitionsReady = true;
+  const { renderer, canvas, backend } = await mounted({
+    params: { transition: 'glitch-slit', freeze: 0.5 },
+  });
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewTransition).length).toBeGreaterThan(2);
+  });
+  const { createTarget, prepareTransition } = backend.backend;
+  const targetsMade = createTarget.mock.calls.length;
+  const moveFrames = backend.frames.filter(drewTransition).length;
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewTransition).length).toBeGreaterThan(moveFrames + 2);
+  });
+  // Frames make no targets and ready nothing: the move readied its two views as it started.
+  expect(createTarget.mock.calls.length).toBe(targetsMade);
+  expect(prepareTransition).toHaveBeenCalledTimes(1);
+  const [from, to] = prepareTransition.mock.calls[0] ?? [];
+
+  const frame = backend.frames.findLast(drewTransition);
+  const passes = frame?.passes ?? [];
+  const [background, fromView, backgroundAgain, toView, onCanvas] = passes;
+  expect(passes).toHaveLength(5);
+  expect(background?.draws.map(({ kind }) => kind)).toEqual(['background']);
+  expect(backgroundAgain?.target).toBe(background?.target);
+  expect(fromView?.target).toBe(from);
+  expect(fromView?.draws[0]).toEqual({ kind: 'composite', source: background?.target });
+  expect(passView(fromView)).toEqual(view(0));
+  expect(toView?.target).toBe(to);
+  expect(passView(toView)).toEqual(view(2));
+  expect(onCanvas?.target).toBe('canvas');
+  expect(onCanvas?.draws).toEqual([
+    { kind: 'transition', source: { id: 'glitch-slit', progress: 0.5 } },
+  ]);
+  expect(backend.frames.some(drewCards)).toBe(false);
+  expect(canvas.getAttribute(TRANSITION_ATTRIBUTE)).toBe('glitch-slit');
+
+  // The move ends on its destination, at rest.
+  setHidden(true);
+  await done;
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(lastFrameView(backend)).toEqual(view(2));
+});
+
+/** Whether a frame drew its cards among an effect layer. */
+function drewEffect(frame: RecordedFrame): boolean {
+  return frame.passes.some((pass) => pass.draws.some((draw) => draw.kind === 'effect'));
+}
+
+test('a particles move prepares its effect before its first frame and draws the cards among its layer', async () => {
+  effectsReady = true;
+  const { renderer, canvas, backend } = await mounted({
+    params: { transition: 'particles', freeze: 0.5 },
+  });
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewEffect).length).toBeGreaterThan(2);
+  });
+  const { createTarget, effects } = backend.backend;
+  expect(effects.prepare).toHaveBeenCalledTimes(1);
+  const [state] = effects.prepare.mock.calls[0] ?? [];
+  expect(state?.id).toBe('particles');
+  // The camera is the move's: its own pose at both ends.
+  expect(state?.camera(0)).toBe(state?.fromPose);
+  expect(state?.camera(1)).toBe(state?.toPose);
+  const prepared = backend.frames.findIndex(drewEffect);
+  // The frame before the move's first composed both cards for the preparation.
+  expect(backend.frames[prepared - 1]?.passes.map(({ target }) => target)).toEqual([
+    state?.from,
+    state?.to,
+  ]);
+  const targetsMade = createTarget.mock.calls.length;
+  const moveFrames = backend.frames.filter(drewEffect).length;
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewEffect).length).toBeGreaterThan(moveFrames + 2);
+  });
+  expect(createTarget.mock.calls.length).toBe(targetsMade);
+  expect(effects.prepare).toHaveBeenCalledTimes(1);
+
+  const frame = backend.frames.findLast(drewEffect);
+  expect(frame?.effects).toEqual([0.5]);
+  const onCanvas = frame?.passes.find(({ target }) => target === 'canvas');
+  const drawn = onCanvas?.draws.find(({ kind }) => kind === 'effect')?.source;
+  expect(Reflect.get(Object(drawn), 'tone')).toBe(toneWeight(0.5));
+  const draws: unknown = Reflect.get(Object(drawn), 'draws');
+  const masks = Array.isArray(draws) ? draws.map((draw) => Reflect.get(Object(draw), 'mask')) : [];
+  expect(masks).toContain('from');
+  expect(masks).toContain('to');
+  expect(backend.frames.some(drewCards)).toBe(false);
+
+  setHidden(true);
+  await done;
+  expect(effects.release).toHaveBeenCalledTimes(1);
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(lastFrameView(backend)).toEqual(view(2));
+});
+
+test('a particles move whose effect is not ready flies the plain swoop camera', async () => {
+  const { renderer, backend } = await mounted({ params: { transition: 'particles' } });
+  const framesBefore = backend.frames.length;
+  await renderer.show(view(1), 'page');
+  const frames = backend.frames.slice(framesBefore);
+  expect(backend.backend.effects.prepare).not.toHaveBeenCalled();
+  expect(frames.some(drewEffect)).toBe(false);
+  expect(frames.some(drewCards)).toBe(true);
+  expect(frames.every((frame) => frame.effects.length === 0)).toBe(true);
+  expect(lastFrameView(backend)).toEqual(view(1));
+});
+
+/** The faces the cards of `frame` drew, among an effect layer or not. */
+function facesDrawn(frame: RecordedFrame): unknown[] {
+  return frame.passes
+    .flatMap((pass) => pass.draws)
+    .flatMap((draw) => {
+      if (draw.kind === 'cards') {
+        return (draw.cards ?? []).map(({ face }) => face);
+      }
+      const draws: unknown =
+        draw.kind === 'effect' ? Reflect.get(Object(draw.source), 'draws') : [];
+      return Array.isArray(draws) ? draws.map((each) => Reflect.get(Object(each), 'face')) : [];
+    })
+    .filter((face) => face !== undefined);
+}
+
+test.each([
+  ['a camera move', false, { transition: 'neon-burn' }],
+  ['a particles move', true, { transition: 'particles' }],
+] as const)(
+  '%s readies the faces of its live cards before its first frame, at each move',
+  async (_, effects, params) => {
+    effectsReady = effects;
+    const { renderer, backend } = await mounted({ params });
+    const { prepareCards } = backend.backend;
+    for (const [move, to] of [view(0, 1), view(2)].entries()) {
+      const before = backend.frames.length;
+      // oxlint-disable-next-line no-await-in-loop -- one move after the other
+      await renderer.show(to, move === 0 ? 'step' : 'page');
+      expect(prepareCards).toHaveBeenCalledTimes(move + 1);
+      const faces = new Set<unknown>(
+        (prepareCards.mock.calls[move]?.[0] ?? []).map(({ texture }) => texture),
+      );
+      const drawing = backend.frames.slice(before).filter((frame) => facesDrawn(frame).length > 0);
+      expect(drawing.length).toBeGreaterThan(0);
+      expect(drawing.flatMap(facesDrawn).every((face) => faces.has(face))).toBe(true);
+      // Readied outside the frames, before the first that draws a card.
+      expect(backend.readied[move]).toBeLessThanOrEqual(backend.frames.indexOf(drawing[0]!));
+    }
+  },
+);
+
+test('a hidden document ends the running move at its destination', async () => {
+  // `?freeze=` holds the move halfway until something ends it.
+  const { renderer, canvas, backend } = await mounted({ params: { freeze: 0.5 } });
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(canvas.getAttribute(TRANSITION_ATTRIBUTE)).not.toBeNull();
+    expect(drewCards(backend.frames.at(-1) ?? { passes: [], effects: [] })).toBe(true);
+  });
+  setHidden(true);
+  await done;
+  expect(canvas.getAttribute(TRANSITION_ATTRIBUTE)).toBeNull();
+  expect(lastFrameView(backend)).toEqual(view(2));
+});
+
+test('a document hidden while the next slide is prepared shows it once it is painted', async () => {
+  const { renderer, canvas, backend } = await mounted();
+  const done = renderer.show(view(2), 'page');
+  setHidden(true);
+  await done;
+  expect(canvas.hasAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe(false);
+  await vi.waitFor(() => {
+    expect(lastFrameView(backend)).toEqual(view(2));
+  });
+});
+
+test('afterNextFrame resolves without waiting when the document is hidden', async () => {
+  const { renderer } = await mounted();
+  requestPaintSpy.mockClear();
+  setHidden(true);
+  await expect(withTimeout(renderer.afterNextFrameForTest(), 10)).resolves.toBeUndefined();
+  expect(requestPaintSpy).not.toHaveBeenCalled();
+});
+
+test('a lost device that is not restored within 5000 ms of visible time fails over', async () => {
+  const { backend, fail } = await mounted();
+  vi.useFakeTimers();
+  backend.lose();
+  expect(backend.backend.restore).toHaveBeenCalledTimes(1);
+
+  vi.advanceTimersByTime(CONTEXT_RESTORE_TIMEOUT_MS - 1);
+  expect(fail).not.toHaveBeenCalled();
+  // Hidden time does not count.
+  setHidden(true);
+  vi.advanceTimersByTime(CONTEXT_RESTORE_TIMEOUT_MS * 2);
+  expect(fail).not.toHaveBeenCalled();
+  setHidden(false);
+  vi.advanceTimersByTime(1);
+  expect(fail).toHaveBeenCalledTimes(1);
+  const [error] = fail.mock.calls[0] ?? [];
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(FallbackRequested);
+});
+
+test('a viewport below 1024x640 requests the fallback', async () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+  const fail = vi.fn<(error: unknown) => void>();
+  const renderer = createCanvasRenderer({
+    deck: DECK,
+    root: document.body,
+    view: window,
+    params: PARAMS,
+    fail,
+  });
+  renderer.dispose();
+  expect(fail).toHaveBeenCalledWith(expect.any(FallbackRequested));
+  Reflect.deleteProperty(window, 'innerWidth');
+
+  const shrunk = await mounted();
+  expect(shrunk.fail).not.toHaveBeenCalled();
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+  try {
+    window.dispatchEvent(new Event('resize'));
+  } finally {
+    Reflect.deleteProperty(window, 'innerHeight');
+  }
+  expect(shrunk.fail).toHaveBeenCalledWith(expect.any(FallbackRequested));
+});
+
+test('the fixed stage scales a 1920x1080 canvas into the viewport with letterboxing', () => {
+  const canvas = document.createElement('canvas');
+
+  const wide = layOutFixedStage(canvas, { width: 2560, height: 1080 });
+  expect(wide).toEqual({ scale: 1, x: 320, y: 0 });
+  expect(canvas.style.width).toBe(`${FIXED_STAGE_SIZE.width}px`);
+  expect(canvas.style.height).toBe(`${FIXED_STAGE_SIZE.height}px`);
+  expect(canvas.style.transform).toBe('translate(320px, 0px) scale(1)');
+
+  const tall = layOutFixedStage(canvas, { width: 1280, height: 800 });
+  expect(tall.scale).toBeCloseTo(2 / 3);
+  expect(tall.x).toBeCloseTo(0);
+  expect(tall.y).toBeCloseTo(40);
+  expect(canvas.style.width).toBe(`${FIXED_STAGE_SIZE.width}px`);
+});

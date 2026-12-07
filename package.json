@@ -1,0 +1,37 @@
+{
+  "name": "prismdeck-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Workspace of prismdeck and create-prismdeck",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "prepare": "lefthook install",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "test:browser": "pnpm -r --if-present test:browser",
+    "test:e2e": "playwright test",
+    "typecheck": "pnpm -r typecheck && tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "knip": "knip",
+    "check:publishable": "node scripts/check-publishable.mjs",
+    "check:size": "node scripts/check-size.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "knip": "catalog:",
+    "lefthook": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

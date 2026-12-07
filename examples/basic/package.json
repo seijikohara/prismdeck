@@ -1,0 +1,17 @@
+{
+  "name": "basic",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sample prismdeck deck",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "prismdeck dev",
+    "build": "prismdeck build",
+    "preview": "prismdeck preview"
+  },
+  "dependencies": {
+    "prismdeck": "workspace:*",
+    "vite": "catalog:"
+  }
+}

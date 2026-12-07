@@ -1,0 +1,22 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.mjs", "e2e/built-deck.config.ts"]
+    },
+    "packages/*": {
+      "project": ["src/**/*.ts", "test/**/*.ts"]
+    },
+    "examples/*": {
+      "entry": ["deck.config.ts"]
+    },
+    "packages/prismdeck": {
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+      "ignoreDependencies": [
+        "@fontsource/dela-gothic-one",
+        "@fontsource/m-plus-1-code",
+        "@fontsource/zen-kaku-gothic-new"
+      ]
+    }
+  }
+}

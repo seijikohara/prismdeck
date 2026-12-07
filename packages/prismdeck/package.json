@@ -1,0 +1,82 @@
+{
+  "name": "prismdeck",
+  "version": "0.1.0",
+  "description": "Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas",
+  "keywords": [
+    "deck",
+    "html-in-canvas",
+    "markdown",
+    "presentation",
+    "slides",
+    "vite",
+    "vite-plugin",
+    "webgpu"
+  ],
+  "homepage": "https://github.com/seijikohara/prismdeck#readme",
+  "bugs": {
+    "url": "https://github.com/seijikohara/prismdeck/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/seijikohara/prismdeck.git",
+    "directory": "packages/prismdeck"
+  },
+  "bin": {
+    "prismdeck": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vite": {
+      "types": "./dist/vite/index.d.ts",
+      "default": "./dist/vite/index.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime/index.d.ts",
+      "default": "./dist/runtime/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run --project unit",
+    "test:browser": "vitest run --project browser",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/dela-gothic-one": "catalog:",
+    "@fontsource/m-plus-1-code": "catalog:",
+    "@fontsource/zen-kaku-gothic-new": "catalog:",
+    "@shikijs/markdown-it": "catalog:",
+    "@shikijs/transformers": "catalog:",
+    "cac": "catalog:",
+    "markdown-it": "catalog:",
+    "shiki": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/core": "catalog:",
+    "@types/node": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
+    "happy-dom": "catalog:",
+    "playwright": "catalog:",
+    "publint": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "vite": "^8.4.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

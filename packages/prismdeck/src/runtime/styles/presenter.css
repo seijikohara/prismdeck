@@ -1,0 +1,236 @@
+/*
+ * The presenter screen (runtime/presenter/presenter.ts): a bar with the deck title, the
+ * position, the elapsed time and the audience window controls; the slide list on the left;
+ * the current view in the middle; the next view and the notes on the right.
+ *
+ * A view box keeps 16:9 and holds a stage of the fixed stage size with one slide's static
+ * DOM. presenter.ts sets --preview-scale on the box to its width over the stage width, so the
+ * stage scales down to the box and the slide keeps its desktop layout in any window size.
+ */
+
+.presenter {
+  display: grid;
+  grid-template:
+    'bar bar bar' auto
+    'list current next' auto
+    'list current notes' minmax(0, 1fr)
+    / minmax(160px, 240px) minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px 24px;
+  height: 100dvh;
+  padding: 16px var(--chrome-gutter) var(--chrome-gutter);
+}
+
+/* ---------- Bar ---------- */
+
+.presenter-bar {
+  grid-area: bar;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+
+.presenter-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.presenter-position {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.presenter-elapsed {
+  font-family: var(--font-code);
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.presenter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+}
+
+.presenter-fixed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.presenter-open {
+  padding: 8px 18px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease;
+}
+
+.presenter-open:hover {
+  background: var(--chrome-pressed);
+}
+
+/* The message after a blocked audience window takes a line of the bar of its own. */
+.presenter-popup-blocked {
+  flex: 1 0 100%;
+  font-size: 14px;
+  color: var(--text);
+}
+
+/* ---------- Views and notes ---------- */
+
+.presenter-current {
+  grid-area: current;
+}
+
+.presenter-next {
+  grid-area: next;
+}
+
+.presenter-notes {
+  grid-area: notes;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.presenter-label {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.presenter-view {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--chrome-line);
+  border-radius: 10px;
+  background: var(--ink);
+}
+
+/* The next view after the last step of the last slide. */
+.presenter-view:empty {
+  border-style: dashed;
+}
+
+.presenter-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: scale(var(--preview-scale, 0));
+  transform-origin: 0 0;
+}
+
+.presenter-notes-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  font-size: 20px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.presenter-notes-body > * + * {
+  margin-top: 0.8em;
+}
+
+.presenter-notes-body :is(ul, ol) {
+  padding-left: 1.2em;
+}
+
+.presenter-notes-empty {
+  color: var(--text-3);
+}
+
+/* ---------- Slide list ---------- */
+
+.presenter-list {
+  grid-area: list;
+  min-height: 0;
+  overflow: auto;
+}
+
+.presenter-list ol {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.presenter-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.presenter-item:hover {
+  color: var(--text);
+}
+
+/* The slide shown in the current view, marked with its accent. */
+.presenter-item[aria-current='true'] {
+  background: var(--chrome-pressed);
+  box-shadow: inset 3px 0 0 var(--acc-a);
+  color: var(--text);
+}
+
+.presenter-item-number {
+  min-width: 1.6em;
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ---------- Narrow windows: one column ---------- */
+
+@media (width < 900px) {
+  .presenter {
+    grid-template:
+      'bar' auto
+      'current' auto
+      'next' auto
+      'notes' auto
+      'list' auto
+      / minmax(0, 1fr);
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .presenter-next .presenter-view {
+    max-width: 60%;
+  }
+}
