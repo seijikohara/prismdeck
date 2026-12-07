@@ -33,9 +33,13 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: node --test scripts/*.test.mjs
+      # The three checks are independent; each runs and reports after a failure of another.
       - run: pnpm check:publishable
+        if: ${{ !cancelled() }}
       - run: pnpm check:size
+        if: ${{ !cancelled() }}
       - run: pnpm knip
+        if: ${{ !cancelled() }}
 
   unit-tests:
     name: Tier 1 tests (Node ${{ matrix.node }})

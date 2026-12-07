@@ -13,7 +13,10 @@ export const BUILT_DECK_ORIGIN: string = `http://localhost:${BUILT_DECK_PORT}`;
 
 /** Relative luminance above which a pixel counts as text; the background stays at or below 0.02. */
 export const TEXT_MASK_LUMINANCE = 0.1;
-/** The largest share of the text pixels whose masks may differ between the canvas and the DOM. */
+/**
+ * The largest share of the pixels inside the text rectangles, text or not, whose masks may
+ * differ between the canvas and the DOM.
+ */
 export const TEXT_MASK_MAX_MISMATCH = 0.01;
 
 /** The longest wait for a move, including the paint and upload of its destination. */

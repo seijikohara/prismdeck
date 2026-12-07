@@ -122,32 +122,35 @@ async function expectTextAtRest(
   slide: number,
 ): Promise<void> {
   const page = await context.newPage();
-  await page.goto(`/${hash}`);
-  await requireAdapter(page);
-  await expect(page.locator(READY_CANVAS)).toBeAttached({ timeout: MOVE_TIMEOUT_MS });
-  await waitForRest(page);
-  // Thumbnails capture last; once they are done, no upload changes the stage.
-  await expect
-    .poll(() => page.locator('canvas.stage-canvas').getAttribute('data-thumbnails'), {
-      timeout: MOVE_TIMEOUT_MS,
-    })
-    .toMatch(/^(\d+)\/\1$/);
+  try {
+    await page.goto(`/${hash}`);
+    await requireAdapter(page);
+    await expect(page.locator(READY_CANVAS)).toBeAttached({ timeout: MOVE_TIMEOUT_MS });
+    await waitForRest(page);
+    // Thumbnails capture last; once they are done, no upload changes the stage.
+    await expect
+      .poll(() => page.locator('canvas.stage-canvas').getAttribute('data-thumbnails'), {
+        timeout: MOVE_TIMEOUT_MS,
+      })
+      .toMatch(/^(\d+)\/\1$/);
 
-  const canvasShot = (await page.screenshot({ scale: 'css' })).toString('base64');
-  const boxes = await page.evaluate(mountSlideClone, slide);
-  const domShot = (await page.screenshot({ scale: 'css' })).toString('base64');
-  const { compared, differing } = await page.evaluate(compareTextMasks, {
-    canvasShot,
-    domShot,
-    boxes,
-    luminance: TEXT_MASK_LUMINANCE,
-  });
+    const canvasShot = (await page.screenshot({ scale: 'css' })).toString('base64');
+    const boxes = await page.evaluate(mountSlideClone, slide);
+    const domShot = (await page.screenshot({ scale: 'css' })).toString('base64');
+    const { compared, differing } = await page.evaluate(compareTextMasks, {
+      canvasShot,
+      domShot,
+      boxes,
+      luminance: TEXT_MASK_LUMINANCE,
+    });
 
-  expect(compared, `text pixels of ${hash}`).toBeGreaterThan(0);
-  expect(differing / compared, `mask mismatch of ${hash}`).toBeLessThanOrEqual(
-    TEXT_MASK_MAX_MISMATCH,
-  );
-  await page.close();
+    expect(compared, `text pixels of ${hash}`).toBeGreaterThan(0);
+    expect(differing / compared, `mask mismatch of ${hash}`).toBeLessThanOrEqual(
+      TEXT_MASK_MAX_MISMATCH,
+    );
+  } finally {
+    await page.close();
+  }
 }
 
 test('slide text at rest matches the slide DOM at the same stage size', async ({ context }) => {

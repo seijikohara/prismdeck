@@ -14,6 +14,11 @@ const config: UserConfig = defineConfig({
   // built-in modules, so they stay imports.
   deps: { neverBundle: [/^node:/] },
   dts: true,
+  // The emitted JavaScript keeps legal comments (`/*!`, `//!`, `@license`, `@preserve`) and
+  // annotations (`@__PURE__`) and drops JSDoc; Rolldown removes every other comment. The output
+  // is not minified. The `.d.ts` files keep their JSDoc. Comments inside string literals, such
+  // as the license notices of the WGSL shaders, are part of the strings and stay.
+  outputOptions: { comments: { legal: true, annotation: true, jsdoc: false } },
   // The runtime imports its WGSL shaders as `*.wgsl?raw` strings.
   plugins: [rawPlugin()],
   // The Vite plugin imports the runtime style sheets by path from dist/runtime/styles/.
