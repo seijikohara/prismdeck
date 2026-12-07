@@ -100,13 +100,15 @@ Maintainers publish releases from GitHub Actions with the `Publish` workflow (`.
 Run the workflow on `main` from the Actions tab, or with the GitHub CLI:
 
 ```sh
-gh workflow run publish.yml --ref main -f version=0.1.0
-gh workflow run publish.yml --ref main -f version=0.1.0 -f dry-run=true
+gh workflow run publish.yml --ref main -f version=0.2.0
+gh workflow run publish.yml --ref main -f version=0.2.0 -f dry-run=true
 ```
+
+The workflow releases the versions after the first release, which is manual (see [The first release](#the-first-release)). Never run the workflow with the version published by hand.
 
 | Input      | Type    | Effect                                                                                                                               |
 | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `version`  | string  | Required. The version of both packages, semver without a leading `v` and without build metadata, for example `0.1.0` or `0.2.0-rc.1` |
+| `version`  | string  | Required. The version of both packages, semver without a leading `v` and without build metadata, for example `0.2.0` or `0.3.0-rc.1` |
 | `dry-run`  | boolean | Runs `validate`, `test` and `build` only. Publishes nothing and writes nothing to the repository                                     |
 | `skip-git` | boolean | Publishes both packages, but skips `finalize`: no version commit, no tag and no GitHub release                                       |
 
@@ -115,7 +117,7 @@ gh workflow run publish.yml --ref main -f version=0.1.0 -f dry-run=true
 | `validate`                 | Checks `version` with `scripts/set-version.mjs`, derives the npm dist-tag, and fails when the tag `v<version>` exists. Unless `dry-run` is set, fails when the run is not on `main`, and, unless `skip-git` is also set, when `DEV_AUTOMATION_CLIENT_ID` or `DEV_AUTOMATION_PRIVATE_KEY` is missing or empty |
 | `test`                     | Installs, builds and runs the tier 1 tests                                                                                                                                                                                                                                                                   |
 | `build`                    | Sets both packages to `version`, builds, packs both packages with `pnpm pack`, checks that each packed `package.json` reports `version` and contains no `workspace:` or `catalog:` specifier, and uploads the tarballs                                                                                       |
-| `publish-prismdeck`        | Publishes the `prismdeck` tarball with `npm publish <tgz> --provenance --access public` in the `npm` environment, with npm 11.5.1 or later. Skips the publish step when `npm view prismdeck@<version> version` returns the version                                                                           |
+| `publish-prismdeck`        | Publishes the `prismdeck` tarball with `npm publish <tgz> --provenance --access public` in the `npm` environment, with npm 11.5.1 or later. Before the publish, compares the tarball with npm as the integrity rule below describes                                                                          |
 | `publish-create-prismdeck` | Publishes the `create-prismdeck` tarball the same way, after `publish-prismdeck`                                                                                                                                                                                                                             |
 | `finalize`                 | Sets the versions, adds the version's section to `CHANGELOG.md` with `scripts/changelog.mjs`, commits `chore(release): v<version>`, tags `v<version>`, pushes the commit to `main` and the tag, and creates the GitHub release with the section as notes                                                     |
 
@@ -123,7 +125,8 @@ gh workflow run publish.yml --ref main -f version=0.1.0 -f dry-run=true
 - The previous release tag is the latest `v*` tag reachable from the commit that the run releases, prereleases included. A stable release after a prerelease, such as `1.0.0` after `1.0.0-beta.2`, lists only the commits since that prerelease.
 - A `skip-git` release leaves no tag and no version commit: `main` keeps the previous version in its `package.json` files, and the commits of that release appear in the changelog section of the next release that runs `finalize`.
 - `finalize` adds the release commit on top of the commit that the run started from. When `main` moves during the run, the push fails after both packages are published; add the version commit, the tag and the GitHub release by hand then. When `finalize` fails for another reason, fix the cause and re-run the failed job.
-- When a publish job fails, fix the cause and use "Re-run failed jobs" on the run. The rerun keeps the artifacts and the outputs of the jobs that passed. Each publish job skips its publish step when npm already holds the version, so a new run of the workflow with the same version also continues where the failed run stopped. A new run builds from the current `main`, so start one only while `main` has not moved since the failed run.
+- Integrity rule: before each publish, `scripts/check-registry.mjs` compares the sha512 integrity of the tarball with `npm view <package>@<version> dist.integrity`. The job publishes when npm answers E404, skips the publish when npm holds the version with the same integrity, and fails before any write when npm holds the version with another integrity or `npm view` fails otherwise.
+- When a publish job fails, fix the cause and use "Re-run failed jobs" on the run. The rerun reuses the packed tarballs and the outputs of the jobs that passed, so the integrity rule skips the package that npm already holds. "Re-run failed jobs" works only while the `packages` artifact exists, which is 7 days after the run. After that, start a new run with the same version only when `main` has not moved since the failed run; a new run builds from the current `main`, and the integrity rule fails a run whose tarball differs from the one npm holds.
 
 ### Prereleases
 
@@ -177,4 +180,4 @@ npm Trusted Publishing needs the packages to exist on npm, so the first release 
 4. Create the `npm` environment in the repository settings. Under "Deployment branches and tags", allow only the `main` branch, and optionally add required reviewers. npm Trusted Publishing checks the workflow file name and the environment, not the branch, and a branch can edit its own `publish.yml`, so this environment setting, not the `main` check of `validate`, is the control that keeps releases on `main`.
 5. Discard the version change with `git restore packages`. The first release that the workflow makes lists every commit since the start of the repository in its changelog section, because no release tag exists before it.
 
-Later releases run the workflow. npm Trusted Publishing needs npm 11.5.1 or later and Node.js 22.14.0 or later (see [Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers)).
+Later releases run the workflow with a later version, such as `0.2.0`. npm Trusted Publishing needs npm 11.5.1 or later and Node.js 22.14.0 or later (see [Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers)).
