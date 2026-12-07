@@ -26,12 +26,12 @@ import type {
 } from '../../../src/runtime/stage/backend.ts';
 import {
   CanvasRenderer,
-  FIXED_STAGE_SIZE,
   createCanvasRenderer,
   layOutFixedStage,
 } from '../../../src/runtime/stage/canvas-renderer.ts';
 import {
   CONTEXT_RESTORE_TIMEOUT_MS,
+  FIXED_STAGE_SIZE,
   GEOMETRY_VERSION_ATTRIBUTE,
 } from '../../../src/runtime/stage/constants.ts';
 import { FallbackRequested } from '../../../src/runtime/stage/failover-renderer.ts';

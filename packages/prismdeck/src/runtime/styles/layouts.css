@@ -694,162 +694,168 @@
 
 /* ---------- Below 1024×640: one column that scrolls ---------- */
 
-/* The same bounds as CANVAS_MODE_MIN_WIDTH and CANVAS_MODE_MIN_HEIGHT (runtime/detect.ts). */
+/*
+ * The same bounds as CANVAS_MODE_MIN_WIDTH and CANVAS_MODE_MIN_HEIGHT (runtime/detect.ts).
+ * The scope leaves out the presenter's views (.presenter-stage), which lay a slide out at
+ * the fixed stage size in any viewport. A scope adds no specificity to its selectors.
+ */
 @media (width < 1024px) or (height < 640px) {
-  .page {
-    height: auto;
-    container-type: inline-size;
-  }
+  @scope (:root) to (.presenter-stage) {
+    .page {
+      height: auto;
+      container-type: inline-size;
+    }
 
-  .step {
-    --u: 1cqw;
-    --frame-x: 0px;
-    --gx: 20px;
+    .step {
+      --u: 1cqw;
+      --frame-x: 0px;
+      --gx: 20px;
 
-    position: relative;
-    inset: auto;
-    min-height: 100dvh;
-  }
+      position: relative;
+      inset: auto;
+      min-height: 100dvh;
+    }
 
-  .page-name,
-  .body-heading .page-name {
-    font-size: 15px;
-  }
+    .page-name,
+    .body-heading .page-name {
+      font-size: 15px;
+    }
 
-  .hero-text :is(h1, h2, h3, h4, h5, h6),
-  .page[data-layout='monolith'] .hero-text :is(h1, h2, h3, h4, h5, h6) {
-    font-size: clamp(30px, 8.4cqw, 60px);
-    line-height: 1.22;
-  }
+    .hero-text :is(h1, h2, h3, h4, h5, h6),
+    .page[data-layout='monolith'] .hero-text :is(h1, h2, h3, h4, h5, h6) {
+      font-size: clamp(30px, 8.4cqw, 60px);
+      line-height: 1.22;
+    }
 
-  .hero-text :is(p, ul, ol, blockquote, pre, table),
-  .page[data-layout='monolith'] .hero-text :is(p, ul, ol, blockquote, pre, table) {
-    max-width: 36em;
-    font-size: 16px;
-  }
+    .hero-text :is(p, ul, ol, blockquote, pre, table),
+    .page[data-layout='monolith'] .hero-text :is(p, ul, ol, blockquote, pre, table) {
+      max-width: 36em;
+      font-size: 16px;
+    }
 
-  .page[data-layout='keynote'] .step-hero,
-  .page[data-layout='monolith'] .step-hero {
-    padding: 96px var(--gx) 48px;
-  }
+    .page[data-layout='keynote'] .step-hero,
+    .page[data-layout='monolith'] .step-hero {
+      padding: 96px var(--gx) 48px;
+    }
 
-  .page[data-layout='monolith'] .step-hero:has(.glyph) {
-    padding-bottom: 72cqw;
-  }
+    .page[data-layout='monolith'] .step-hero:has(.glyph) {
+      padding-bottom: 72cqw;
+    }
 
-  /* The card grows here, so the stage takes the slab's height and clips only its sides. */
-  .slab-stage {
-    flex: 1 0 auto;
-    min-height: auto;
-    align-items: flex-start;
-    margin-top: 0;
-    padding-top: 40px;
-    overflow-x: clip;
-    overflow-y: visible;
-  }
+    /* The card grows here, so the stage takes the slab's height and clips only its sides. */
+    .slab-stage {
+      flex: 1 0 auto;
+      min-height: auto;
+      align-items: flex-start;
+      margin-top: 0;
+      padding-top: 40px;
+      overflow-x: clip;
+      overflow-y: visible;
+    }
 
-  .slab-frame {
-    width: 100%;
-    height: auto;
-    transform: perspective(900px) rotateX(14deg) rotateZ(-2deg);
-  }
+    .slab-frame {
+      width: 100%;
+      height: auto;
+      transform: perspective(900px) rotateX(14deg) rotateZ(-2deg);
+    }
 
-  .slab {
-    padding: 24px 22px 28px;
-    border-radius: 18px;
-  }
+    .slab {
+      padding: 24px 22px 28px;
+      border-radius: 18px;
+    }
 
-  .slab-text,
-  .slab[data-size='short'] .slab-text,
-  .slab[data-size='medium'] .slab-text {
-    font-size: 17px;
-    line-height: 1.7;
-  }
+    .slab-text,
+    .slab[data-size='short'] .slab-text,
+    .slab[data-size='medium'] .slab-text {
+      font-size: 17px;
+      line-height: 1.7;
+    }
 
-  .slab-glow {
-    filter: blur(28px);
-  }
+    .slab-glow {
+      filter: blur(28px);
+    }
 
-  .glyph {
-    --glyph-size: 84cqw;
-    --glyph-bleed-right: 8cqw;
-    --glyph-bleed-bottom: 8cqw;
-  }
+    .glyph {
+      --glyph-size: 84cqw;
+      --glyph-bleed-right: 8cqw;
+      --glyph-bleed-bottom: 8cqw;
+    }
 
-  .glyph-echo {
-    display: none;
-  }
+    .glyph-echo {
+      display: none;
+    }
 
-  .step-body {
-    align-content: start;
-    padding: 96px var(--gx) 56px;
-  }
+    .step-body {
+      align-content: start;
+      padding: 96px var(--gx) 56px;
+    }
 
-  .body-grid {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 32px;
-  }
+    .body-grid {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 32px;
+    }
 
-  .body-title {
-    font-size: clamp(26px, 6.6cqw, 40px);
-  }
+    .body-title {
+      font-size: clamp(26px, 6.6cqw, 40px);
+    }
 
-  .body-content {
-    gap: 22px;
-    font-size: 16px;
-  }
+    .body-content {
+      gap: 22px;
+      font-size: 16px;
+    }
 
-  .body-content :is(h1, h2, h3, h4, h5, h6) {
-    font-size: 20px;
-  }
+    .body-content :is(h1, h2, h3, h4, h5, h6) {
+      font-size: 20px;
+    }
 
-  .hero-text li,
-  .body-content li,
-  .hero-text blockquote,
-  .body-content blockquote {
-    padding-left: 14px;
-  }
+    .hero-text li,
+    .body-content li,
+    .hero-text blockquote,
+    .body-content blockquote {
+      padding-left: 14px;
+    }
 
-  .page pre {
-    padding: 14px 16px;
-    border-radius: 10px;
-    font-size: 14px;
-  }
+    .page pre {
+      padding: 14px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+    }
 
-  .page[data-kind='cover'] .step-hero,
-  .page[data-kind='closing'] .step-hero {
-    padding: 96px var(--gx) 56px;
-  }
+    .page[data-kind='cover'] .step-hero,
+    .page[data-kind='closing'] .step-hero {
+      padding: 96px var(--gx) 56px;
+    }
 
-  .wordmark,
-  .page[data-kind='cover'][data-layout='monolith'] .wordmark {
-    font-size: 11.6cqw;
-  }
+    .wordmark,
+    .page[data-kind='cover'][data-layout='monolith'] .wordmark {
+      font-size: 11.6cqw;
+    }
 
-  .cover-title :is(h1, h2, h3, h4, h5, h6) {
-    font-size: clamp(28px, 7.6cqw, 52px);
-  }
+    .cover-title :is(h1, h2, h3, h4, h5, h6) {
+      font-size: clamp(28px, 7.6cqw, 52px);
+    }
 
-  .cover-title :is(p:not(.wordmark), ul, ol, blockquote) {
-    font-size: 15px;
-  }
+    .cover-title :is(p:not(.wordmark), ul, ol, blockquote) {
+      font-size: 15px;
+    }
 
-  .recap {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-    gap: 12px;
-  }
+    .recap {
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+      gap: 12px;
+    }
 
-  .recap-tile {
-    min-height: 0;
-    padding: 18px 18px 20px;
-    border-radius: 10px;
-  }
+    .recap-tile {
+      min-height: 0;
+      padding: 18px 18px 20px;
+      border-radius: 10px;
+    }
 
-  .recap-name {
-    font-size: 14px;
-  }
+    .recap-name {
+      font-size: 14px;
+    }
 
-  .recap-copy {
-    font-size: 19px;
+    .recap-copy {
+      font-size: 19px;
+    }
   }
 }

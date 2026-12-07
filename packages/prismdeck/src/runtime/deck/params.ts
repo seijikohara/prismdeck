@@ -36,7 +36,7 @@ const SEED_PARAM = 'seed';
 const SPACE_PARAM = 'space';
 const BACKGROUND_PARAM = 'bg';
 const MODE_PARAM = 'mode';
-const STAGE_PARAM = 'stage';
+export const STAGE_PARAM = 'stage';
 /** The `?mode=` value that forces the static display. */
 const STATIC_MODE_VALUE = 'fallback';
 

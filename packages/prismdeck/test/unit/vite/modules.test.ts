@@ -7,6 +7,7 @@ import {
   deckModule,
   notesModule,
   presenterModule,
+  presenterStyleImports,
   resolveAssets,
   styleImports,
   themeModule,
@@ -132,4 +133,17 @@ test('mounts the presenter with the deck and the notes from the presenter entry'
   expect(code).toContain(`import notes from "${VIRTUAL_IDS.notes}";`);
   expect(code).toContain(`import "${VIRTUAL_IDS.theme}";`);
   expect(code).toContain(`import.meta.hot.accept(["${VIRTUAL_IDS.deck}", "${VIRTUAL_IDS.notes}"]`);
+});
+
+test('loads the presenter style sheet on the presenter page only, after the theme', () => {
+  const [presenterSheet] = presenterStyleImports();
+  expect(presenterSheet).toMatch(/runtime[\\/]styles[\\/]presenter\.css$/);
+  const statement = `import ${JSON.stringify(presenterSheet)};`;
+  const presenter = presenterModule({ preset: PRESETS.neon, runtime: 'prismdeck/runtime' });
+  expect(presenter.indexOf(statement)).toBeGreaterThan(
+    presenter.indexOf(`import "${VIRTUAL_IDS.theme}";`),
+  );
+  expect(audienceModule({ preset: PRESETS.neon, runtime: 'prismdeck/runtime' })).not.toContain(
+    statement,
+  );
 });

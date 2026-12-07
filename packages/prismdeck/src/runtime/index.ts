@@ -3,9 +3,14 @@
  * the key list and the stage in the deck root, and connects the keyboard, the URL hash and
  * the variant switch to the navigator. Destinations are computed from `navigator.target`
  * (the latest request), so key presses during a move chain from its destination.
+ *
+ * In the canvas and static modes the deck joins its presenter channel (spec §8): it posts
+ * `hello` when it opens, posts the position or the variant that its own input requests, and
+ * follows the positions and variants that other windows post with its usual moves. The
+ * audience window that the presenter opens also asks for full screen.
  */
-import { VARIANTS, type DeckData, type Variant } from '../deck-data.ts';
-import { commandForKey, type Command } from './deck/keys.ts';
+import type { DeckData, Variant } from '../deck-data.ts';
+import { commandForKey, leavesKeyToTarget, type Command } from './deck/keys.ts';
 import { Navigator } from './deck/navigator.ts';
 import { parseDevParams } from './deck/params.ts';
 import {
@@ -14,13 +19,22 @@ import {
   overviewTarget,
   parseHash,
   prev,
+  samePosition,
   toHash,
   type Position,
 } from './deck/position.ts';
-import { loadVariant, saveVariant } from './deck/settings.ts';
+import { loadVariant, otherVariant, saveVariant } from './deck/settings.ts';
 import { chooseMode, detectEnvironment, type ModeEnvironment } from './detect.ts';
 import { showNotice } from './fallback/notice.ts';
 import { StaticDisplay } from './fallback/static-display.ts';
+import {
+  audienceBasePath,
+  channelName,
+  DeckChannel,
+  type ChannelFactory,
+  type SyncMessage,
+} from './presenter/channel.ts';
+import { AUDIENCE_WINDOW_NAME, mountFullscreenPrompt } from './presenter/screens.ts';
 import { report } from './report.ts';
 import { createCanvasRenderer } from './stage/canvas-renderer.ts';
 import { FailoverRenderer } from './stage/failover-renderer.ts';
@@ -37,6 +51,7 @@ export {
   type PresenterHandle,
 } from './presenter/index.ts';
 export type { Position } from './deck/position.ts';
+export type { ChannelFactory, ChannelPort } from './presenter/channel.ts';
 export type {
   CanvasRendererArgs,
   CanvasRendererFactory,
@@ -73,11 +88,9 @@ export interface MountDeckOptions {
   readonly environment?: ModeEnvironment;
   /** Creates the canvas mode's renderer; `createCanvasRenderer` of the stage by default. */
   readonly createCanvasRenderer?: CanvasRendererFactory;
+  /** Opens the port of the presenter channel; a `BroadcastChannel` by default. */
+  readonly channelFactory?: ChannelFactory;
 }
-
-/** Elements that act on Enter and Space themselves; those keys are left to them. */
-const SELF_ACTIVATING = 'button, a[href], input, textarea, select, summary, [contenteditable]';
-const ACTIVATION_KEYS: ReadonlySet<string> = new Set(['Enter', ' ']);
 
 /** Commands that only the canvas mode, which has an overview, acts on. */
 const OVERVIEW_COMMANDS: ReadonlySet<Command> = new Set<Command>([
@@ -86,22 +99,6 @@ const OVERVIEW_COMMANDS: ReadonlySet<Command> = new Set<Command>([
 ]);
 
 const STAGE_CLASS = 'deck-stage';
-
-function leavesKeyToTarget(event: KeyboardEvent): boolean {
-  return (
-    ACTIVATION_KEYS.has(event.key) &&
-    event.target instanceof Element &&
-    event.target.closest(SELF_ACTIVATING) !== null
-  );
-}
-
-function samePosition(a: Position, b: Position): boolean {
-  return a.slide === b.slide && a.step === b.step;
-}
-
-function otherVariant(variant: Variant): Variant {
-  return VARIANTS.find((candidate) => candidate !== variant) ?? variant;
-}
 
 /** The storage of `view`, read inside the callers' guards because the accessor can throw. */
 function storageOf(view: Window): Pick<Storage, 'getItem' | 'setItem'> {
@@ -139,6 +136,13 @@ function afterMount(renderer: Renderer, mounted: Promise<void>): Renderer {
       renderer.dispose();
     },
   };
+}
+
+/** Whether the page can join a presenter channel through `factory` or `BroadcastChannel`. */
+function canSync(factory: ChannelFactory | undefined): boolean {
+  // The DOM types declare `BroadcastChannel` as always present; older browsers lack it.
+  const channel: typeof BroadcastChannel | undefined = globalThis.BroadcastChannel;
+  return factory !== undefined || channel !== undefined;
 }
 
 /** The handle of a deck that shows only the unsupported notice. */
@@ -194,8 +198,10 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
 
   const listeners = new Set<(view: ViewState) => void>();
   let disposed = false;
+  /** The deck's presenter channel, joined once the deck is set up; null without sync. */
+  let channel: DeckChannel | null = null;
 
-  let header: Header = mountHeader(root, { deck, onVariant: setVariant });
+  let header: Header = mountHeader(root, { deck, onVariant: chooseVariant });
   const hud = mountHud(header.element, () => view.performance.now());
   const help = mountHelp(root);
 
@@ -256,23 +262,50 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
     );
   }
 
+  /** Posts the latest requested position, so the other windows of the deck follow it. */
+  function sharePosition(): void {
+    const { slide, step } = navigator.target;
+    channel?.post({ type: 'position', position: { slide, step } });
+  }
+
+  /** Moves to `position` on this window's input and posts it to the other windows. */
+  function moveAndShare(position: Position | null): void {
+    if (position !== null) {
+      goTo(position);
+      sharePosition();
+    }
+  }
+
   /** → and ←; in the overview, they leave it for a neighbor of the slide it was entered from. */
   function stepBy(command: 'next' | 'prev'): void {
     const target = navigator.target;
     if (navigator.overview) {
-      goTo(overviewTarget(command, target, deck));
+      moveAndShare(overviewTarget(command, target, deck));
     } else {
-      goTo(command === 'next' ? next(target, deck) : prev(target, deck));
+      moveAndShare(command === 'next' ? next(target, deck) : prev(target, deck));
     }
   }
 
-  function setVariant(variant: Variant): void {
+  /** Requests `variant` without storing it. */
+  function requestVariant(variant: Variant): void {
     if (disposed) {
       return;
     }
     navigator.request({ ...navigator.target, variant }, 'variant');
-    saveVariant(variant, storage);
     updateHeader(navigator.current);
+  }
+
+  function setVariant(variant: Variant): void {
+    requestVariant(variant);
+    saveVariant(variant, storage);
+  }
+
+  /** Switches to `variant` on this window's input and posts it to the other windows. */
+  function chooseVariant(variant: Variant): void {
+    if (!disposed) {
+      setVariant(variant);
+      channel?.post({ type: 'variant', variant });
+    }
   }
 
   /** Follows back, forward and edits of the hash; ignores the position already requested. */
@@ -280,16 +313,16 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
     const destination = parseHash(view.location.hash, deck);
     replaceHash(destination);
     if (!samePosition(destination, navigator.target)) {
-      goTo(destination);
+      moveAndShare(destination);
     }
   }
 
   const commands: Readonly<Record<Command, () => void>> = {
     next: () => stepBy('next'),
     prev: () => stepBy('prev'),
-    first: () => goTo({ slide: 0, step: 0 }),
-    last: () => goTo({ slide: deck.slides.length - 1, step: 0 }),
-    toggleVariant: () => setVariant(otherVariant(navigator.target.variant)),
+    first: () => moveAndShare({ slide: 0, step: 0 }),
+    last: () => moveAndShare({ slide: deck.slides.length - 1, step: 0 }),
+    toggleVariant: () => chooseVariant(otherVariant(navigator.target.variant)),
     toggleHud: () => hud.toggle(),
     toggleHelp: () => help.toggle(),
     fullscreen: () => {
@@ -318,11 +351,36 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
   /** Builds the header for the current deck in place of the old one, keeping the HUD. */
   function rebuildHeader(): void {
     const old = header;
-    header = mountHeader(root, { deck, onVariant: setVariant });
+    header = mountHeader(root, { deck, onVariant: chooseVariant });
     header.element.append(
       ...[...old.element.children].filter((child) => child.classList.contains(HUD_CLASS)),
     );
     old.element.remove();
+  }
+
+  /** Follows a position or a variant that another window of the deck posted. */
+  function follow(message: SyncMessage): void {
+    if (message.type === 'position') {
+      goTo(clampPosition(message.position, deck));
+    } else if (message.type === 'variant') {
+      requestVariant(message.variant);
+    }
+  }
+
+  /** Joins the channel of the current deck; `hello` asks the presenter for its position. */
+  function joinChannel(greet: boolean): DeckChannel | null {
+    if (!canSync(options.channelFactory)) {
+      return null;
+    }
+    const joined = new DeckChannel(
+      channelName(deck.title, audienceBasePath(view.location.href)),
+      options.channelFactory,
+    );
+    joined.onMessage(follow);
+    if (greet) {
+      joined.post({ type: 'hello' });
+    }
+    return joined;
   }
 
   view.document.addEventListener('keydown', onKeyDown);
@@ -330,6 +388,9 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
   view.addEventListener('popstate', followHash);
   replaceHash(initial);
   updateHeader(initial);
+  channel = joinChannel(true);
+  const fullscreenPrompt =
+    view.name === AUDIENCE_WINDOW_NAME ? mountFullscreenPrompt(root, view.document) : null;
 
   return {
     get view(): ViewState {
@@ -351,10 +412,20 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
       if (disposed) {
         return;
       }
+      const titleChanged = updated.title !== deck.title;
       deck = updated;
       rebuildHeader();
       navigator.replaceDeck(updated);
       updateHeader(navigator.target);
+      if (titleChanged) {
+        // The channel name holds the title. The deck's own position goes out below, so the
+        // new channel gets no `hello`, whose answer could carry the old deck's position.
+        channel?.close();
+        channel = joinChannel(false);
+      }
+      // `target` is already the position in the new deck, even while a move of the old
+      // deck still runs.
+      sharePosition();
     },
     dispose(): void {
       if (disposed) {
@@ -365,6 +436,8 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
       view.removeEventListener('hashchange', followHash);
       view.removeEventListener('popstate', followHash);
       listeners.clear();
+      channel?.close();
+      fullscreenPrompt?.dispose();
       renderer.dispose();
       root.replaceChildren();
     },

@@ -13,6 +13,11 @@ function pageStorage(): Storage | undefined {
   return storage;
 }
 
+/** The variant that the variant key switches to from `variant`. */
+export function otherVariant(variant: Variant): Variant {
+  return VARIANTS.find((candidate) => candidate !== variant) ?? variant;
+}
+
 /** The stored variant, or `fallback` when the value is missing or unknown or storage fails. */
 export function loadVariant(fallback: Variant, storage?: Pick<Storage, 'getItem'>): Variant {
   try {

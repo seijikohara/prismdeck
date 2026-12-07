@@ -257,6 +257,32 @@
   color: var(--text);
 }
 
+/* ---------- Full-screen prompt ---------- */
+
+/*
+ * The one-line prompt of the audience window after a refused full-screen request. It sits
+ * above the header; a click anywhere, the prompt included, requests full screen again.
+ */
+.fullscreen-prompt {
+  position: fixed;
+  bottom: var(--chrome-gutter);
+  left: 50%;
+  z-index: 20;
+  padding: 10px 20px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 999px;
+  background: var(--chrome-veil);
+  font-size: 15px;
+  white-space: nowrap;
+  color: var(--text);
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.fullscreen-prompt[hidden] {
+  display: none;
+}
+
 /* ---------- Static display ---------- */
 
 /*

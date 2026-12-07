@@ -56,3 +56,16 @@ export function commandForKey(
   }
   return KEY_COMMANDS.get(normalize(e.key)) ?? null;
 }
+
+/** Elements that act on Enter and Space themselves; those keys are left to them. */
+const SELF_ACTIVATING = 'button, a[href], input, textarea, select, summary, [contenteditable]';
+const ACTIVATION_KEYS: ReadonlySet<string> = new Set(['Enter', SPACE_KEY]);
+
+/** Whether `event` is Enter or Space on an element that acts on it, which keeps the key. */
+export function leavesKeyToTarget(event: Pick<KeyboardEvent, 'key' | 'target'>): boolean {
+  return (
+    ACTIVATION_KEYS.has(event.key) &&
+    event.target instanceof Element &&
+    event.target.closest(SELF_ACTIVATING) !== null
+  );
+}

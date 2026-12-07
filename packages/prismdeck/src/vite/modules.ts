@@ -14,13 +14,16 @@ import type { CompiledDeck } from '../markdown/compile.ts';
 import { MOUNT_ROOT_ID } from './html.ts';
 import { VIRTUAL_IDS } from './virtual.ts';
 
-/** The runtime style sheets, in the order the page loads them. */
+/** The runtime style sheets of both pages, in the order the pages load them. */
 const RUNTIME_STYLESHEETS: readonly string[] = [
   'tokens.css',
   'base.css',
   'layouts.css',
   'static.css',
 ];
+
+/** The runtime style sheets that only the presenter page loads, after the shared ones. */
+const PRESENTER_STYLESHEETS: readonly string[] = ['presenter.css'];
 
 /**
  * The places of the runtime style sheets relative to this module. The module lives in
@@ -34,7 +37,9 @@ const RUNTIME_STYLES_CANDIDATES: readonly string[] = ['../runtime/styles/', './r
 function runtimeStylesDirectory(): URL {
   const directories = RUNTIME_STYLES_CANDIDATES.map((path) => new URL(path, import.meta.url));
   const found = directories.find((directory) =>
-    RUNTIME_STYLESHEETS.every((name) => existsSync(new URL(name, directory))),
+    [...RUNTIME_STYLESHEETS, ...PRESENTER_STYLESHEETS].every((name) =>
+      existsSync(new URL(name, directory)),
+    ),
   );
   if (found === undefined) {
     throw new Error(
@@ -120,21 +125,32 @@ export function themeModule(preset: Preset): string {
  */
 export function styleImports(preset: Preset): readonly string[] {
   const require = createRequire(import.meta.url);
-  const directory = runtimeStylesDirectory();
-  const runtime = RUNTIME_STYLESHEETS.map((name) =>
-    normalizePath(fileURLToPath(new URL(name, directory))),
-  );
+  const runtime = RUNTIME_STYLESHEETS.map(runtimeStylePath);
   const fonts = preset.fonts.stylesheets.map((specifier) =>
     normalizePath(require.resolve(specifier)),
   );
   return [...fonts, ...runtime];
 }
 
-/** The style imports and the lookup of the mount root that both entry modules start with. */
-function entryPrelude(preset: Preset): string[] {
+/** The absolute path of the runtime style sheet `name`. */
+function runtimeStylePath(name: string): string {
+  return normalizePath(fileURLToPath(new URL(name, runtimeStylesDirectory())));
+}
+
+/** The absolute paths of the style sheets that only the presenter page loads. */
+export function presenterStyleImports(): readonly string[] {
+  return PRESENTER_STYLESHEETS.map(runtimeStylePath);
+}
+
+/**
+ * The style imports and the lookup of the mount root that both entry modules start with.
+ * `pageStyles` load after the theme, so their rules follow the shared ones.
+ */
+function entryPrelude(preset: Preset, pageStyles: readonly string[] = []): string[] {
   return [
     ...styleImports(preset).map(importStatement),
     importStatement(VIRTUAL_IDS.theme),
+    ...pageStyles.map(importStatement),
     `const root = document.getElementById(${JSON.stringify(MOUNT_ROOT_ID)});`,
     'if (root === null) {',
     `  throw new Error(${JSON.stringify(`the page has no element with the id "${MOUNT_ROOT_ID}"`)});`,
@@ -175,7 +191,7 @@ export function presenterModule(options: EntryModuleOptions): string {
     `import deck from ${deck};`,
     `import notes from ${notes};`,
     `import { mountPresenter } from ${JSON.stringify(options.runtime)};`,
-    ...entryPrelude(options.preset),
+    ...entryPrelude(options.preset, presenterStyleImports()),
     'let current = { deck, notes };',
     'let handle = mountPresenter({ ...current, root });',
     'if (import.meta.hot) {',

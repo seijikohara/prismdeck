@@ -33,6 +33,11 @@ function lastStep(deck: DeckData, slide: number): number {
   return Math.max(stepsOf(deck, slide) - 1, 0);
 }
 
+/** Whether `a` and `b` name the same step of the same slide. */
+export function samePosition(a: Position, b: Position): boolean {
+  return a.slide === b.slide && a.step === b.step;
+}
+
 /** Position after `pos`: the next step, else the next slide's first step; null at the end. */
 export function next(pos: Position, deck: DeckData): Position | null {
   if (pos.step + 1 < stepsOf(deck, pos.slide)) {

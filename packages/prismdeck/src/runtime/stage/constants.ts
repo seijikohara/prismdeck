@@ -1,8 +1,15 @@
 /**
- * The fixed values of the canvas mode's stage: pixel ratios, timeouts, the background, the
- * space of cards, thumbnails, and the hit-test workaround.
+ * The fixed values of the stage: the fixed stage size, pixel ratios, timeouts, the
+ * background, the space of cards, thumbnails, and the hit-test workaround.
  */
 
+/** The CSS size of the fixed stage (`stage: 'fixed'`, `?stage=fixed`). */
+export const FIXED_STAGE_SIZE: { readonly width: number; readonly height: number } = {
+  width: 1920,
+  height: 1080,
+};
+/** The `stage` value that lays the stage out at FIXED_STAGE_SIZE. */
+export const FIXED_STAGE = 'fixed';
 /** Canvases use at most this many backing-store px per CSS px. */
 export const MAX_DEVICE_PIXEL_RATIO = 2;
 /** Card targets during flights use at most this many texels per CSS px. */

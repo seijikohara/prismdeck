@@ -18,6 +18,14 @@ export async function toggleFullscreen(document: Document): Promise<void> {
     await api.exitFullscreen?.();
     return;
   }
+  await enterFullscreen(document);
+}
+
+/**
+ * Enters full screen on the root element. Resolves at once where the browser lacks the
+ * call; a refused request, such as one without a user activation, rejects.
+ */
+export async function enterFullscreen(document: Document): Promise<void> {
   const root: FullscreenElement = document.documentElement;
   await root.requestFullscreen?.();
 }

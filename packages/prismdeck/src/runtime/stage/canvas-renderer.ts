@@ -95,6 +95,8 @@ import {
 import {
   BACKGROUND_STILL_TIME_MS,
   CONTEXT_RESTORE_TIMEOUT_MS,
+  FIXED_STAGE,
+  FIXED_STAGE_SIZE,
   GEOMETRY_VERSION_ATTRIBUTE,
   MAX_DEVICE_PIXEL_RATIO,
 } from './constants.ts';
@@ -146,9 +148,6 @@ import type {
   ViewState,
 } from './types.ts';
 import { createWebgpuBackend } from './webgpu/backend.ts';
-
-/** The CSS size of the fixed stage (`stage: 'fixed'`, `?stage=fixed`). */
-export const FIXED_STAGE_SIZE: CssSize = { width: 1920, height: 1080 };
 
 /** Where the fixed stage lands in the viewport: its scale and its top-left corner, in CSS px. */
 export interface FixedStageFit {
@@ -212,8 +211,6 @@ const CONTENT_ATTRIBUTE = 'content';
 const TRANSITION_ATTRIBUTE = 'data-transition';
 /** The move started last. */
 const LAST_TRANSITION_ATTRIBUTE = 'data-last-transition';
-/** The `stage` value that lays the canvas out at FIXED_STAGE_SIZE. */
-const FIXED_STAGE = 'fixed';
 /** The frame unit of a step card, a registered length (`tokens.css`). */
 const FRAME_UNIT_PROPERTY = '--u';
 
