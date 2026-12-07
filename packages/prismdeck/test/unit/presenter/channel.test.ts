@@ -1,5 +1,6 @@
 import {
   audienceBasePath,
+  canSync,
   channelName,
   DeckChannel,
   parseSyncMessage,
@@ -12,6 +13,19 @@ let bus: FakeBus;
 
 beforeEach(() => {
   bus = new FakeBus();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test('syncs with a channel factory or BroadcastChannel, and not without both', () => {
+  expect(canSync(bus.factory)).toBe(true);
+  vi.stubGlobal('BroadcastChannel', vi.fn<() => void>());
+  expect(canSync(undefined)).toBe(true);
+  vi.stubGlobal('BroadcastChannel', undefined);
+  expect(canSync(undefined)).toBe(false);
+  expect(canSync(bus.factory)).toBe(true);
 });
 
 test('names the channel after the deck title and the base path', () => {

@@ -121,6 +121,13 @@ function openBroadcastChannel(name: string): ChannelPort {
   return new BroadcastChannel(name);
 }
 
+/** Whether a page can join a deck channel through `factory` or `BroadcastChannel`. */
+export function canSync(factory: ChannelFactory | undefined): boolean {
+  // The DOM types declare `BroadcastChannel` as always present; older browsers lack it.
+  const channel: typeof BroadcastChannel | undefined = globalThis.BroadcastChannel;
+  return factory !== undefined || channel !== undefined;
+}
+
 /** One window's end of the deck's channel. */
 export class DeckChannel {
   /** The id this window stamps on its messages. */

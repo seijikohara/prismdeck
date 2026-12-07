@@ -697,7 +697,9 @@
 /*
  * The same bounds as CANVAS_MODE_MIN_WIDTH and CANVAS_MODE_MIN_HEIGHT (runtime/detect.ts).
  * The scope leaves out the presenter's views (.presenter-stage), which lay a slide out at
- * the fixed stage size in any viewport. A scope adds no specificity to its selectors.
+ * the fixed stage size in any viewport. A scope adds no specificity to its selectors. At equal
+ * specificity, a scoped rule wins over an unscoped one regardless of order (scope proximity),
+ * so a later unscoped rule of equal specificity in static.css or a theme loses to this block.
  */
 @media (width < 1024px) or (height < 640px) {
   @scope (:root) to (.presenter-stage) {

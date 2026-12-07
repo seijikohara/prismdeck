@@ -21,19 +21,20 @@ import {
   toHash,
   type Position,
 } from '../deck/position.ts';
-import { loadVariant, otherVariant, saveVariant } from '../deck/settings.ts';
+import { loadVariant, otherVariant, saveVariant, storageOf } from '../deck/settings.ts';
 import { renderSlide, setStep } from '../dom/slide-dom.ts';
 import { report } from '../report.ts';
 import { FIXED_STAGE, FIXED_STAGE_SIZE } from '../stage/constants.ts';
 import { formatElapsed } from '../ui/hud.ts';
 import {
+  canSync,
   channelName,
   DeckChannel,
   presenterBasePath,
   type ChannelFactory,
   type SyncMessage,
 } from './channel.ts';
-import { openAudienceWindow } from './screens.ts';
+import { createAudienceLauncher } from './screens.ts';
 
 export interface MountPresenterOptions {
   readonly deck: DeckData;
@@ -63,6 +64,8 @@ const NOTES_LABEL = 'Notes';
 const LIST_LABEL = 'Slides';
 const ELAPSED_LABEL = 'Elapsed time';
 const NO_NOTES = 'No notes for this slide.';
+const POPUP_BLOCKED_MESSAGE =
+  'The browser blocked the audience window. Allow pop-ups for this page and try again.';
 
 /** How often the elapsed time is rewritten. */
 const ELAPSED_REFRESH_MS = 1000;
@@ -153,9 +156,12 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   const view = options.view ?? window;
   const { document } = view;
 
+  const storage = storageOf(view);
   let position: Position = parseHash(view.location.hash, deck);
-  let variant: Variant = loadVariant(deck.settings.variant);
-  let startedAt: number | null = null;
+  let variant: Variant = loadVariant(deck.settings.variant, storage);
+  // A presenter that mounts after the first slide, such as on a reload mid-talk, counts from
+  // the mount.
+  let startedAt: number | null = position.slide === 0 ? null : view.performance.now();
   let disposed = false;
 
   const title = h(document, 'h1', 'presenter-title', [deck.title]);
@@ -170,7 +176,16 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   const openButton = h(document, 'button', 'presenter-open', [OPEN_AUDIENCE_LABEL]);
   openButton.type = 'button';
   const controls = h(document, 'div', 'presenter-controls', [fixedLabel, openButton]);
-  const bar = h(document, 'header', 'presenter-bar', [title, status, elapsed, controls]);
+  const popupBlocked = h(document, 'p', 'presenter-popup-blocked', [POPUP_BLOCKED_MESSAGE]);
+  popupBlocked.setAttribute('role', 'alert');
+  popupBlocked.hidden = true;
+  const bar = h(document, 'header', 'presenter-bar', [
+    title,
+    status,
+    elapsed,
+    controls,
+    popupBlocked,
+  ]);
 
   const listButtons = deck.slides.map((slide, index) => {
     const button = h(document, 'button', 'presenter-item', [
@@ -219,10 +234,14 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     resizeObserver?.observe(box);
   }
 
-  const channel = new DeckChannel(
-    channelName(deck.title, presenterBasePath(view.location.href)),
-    options.channelFactory,
-  );
+  // Without `BroadcastChannel` the presenter works alone, without sync.
+  const channel = canSync(options.channelFactory)
+    ? new DeckChannel(
+        channelName(deck.title, presenterBasePath(view.location.href)),
+        options.channelFactory,
+      )
+    : null;
+  const launcher = createAudienceLauncher(view);
 
   function renderClock(): void {
     elapsed.textContent = formatElapsed(
@@ -255,7 +274,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     fitViews(boxes);
   }
 
-  /** Shows `destination`; the clock starts at the first slide after the first. */
+  /** Shows `destination`; the clock starts at the first slide after the first, at the latest. */
   function show(destination: Position): void {
     if (destination.slide !== 0) {
       startedAt ??= view.performance.now();
@@ -274,7 +293,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
       return;
     }
     show(destination);
-    channel.post({ type: 'position', position });
+    channel?.post({ type: 'position', position });
   }
 
   function applyVariant(chosen: Variant): void {
@@ -291,8 +310,8 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     last: () => move({ slide: deck.slides.length - 1, step: 0 }),
     toggleVariant: () => {
       applyVariant(otherVariant(variant));
-      saveVariant(variant);
-      channel.post({ type: 'variant', variant });
+      saveVariant(variant, storage);
+      channel?.post({ type: 'variant', variant });
     },
   };
 
@@ -317,8 +336,8 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
         applyVariant(message.variant);
         break;
       case 'hello':
-        channel.post({ type: 'position', position });
-        channel.post({ type: 'variant', variant });
+        channel?.post({ type: 'position', position });
+        channel?.post({ type: 'variant', variant });
         break;
     }
   }
@@ -334,15 +353,17 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   }
 
   openButton.addEventListener('click', () => {
-    openAudienceWindow(view, audienceUrl()).catch(report);
+    launcher.open(audienceUrl()).then((audience) => {
+      popupBlocked.hidden = audience !== null || disposed;
+    }, report);
   });
 
-  channel.onMessage(follow);
+  channel?.onMessage(follow);
   view.document.addEventListener('keydown', onKeyDown);
   const clock = setInterval(renderClock, ELAPSED_REFRESH_MS);
   render();
   renderClock();
-  channel.post({ type: 'hello' });
+  channel?.post({ type: 'hello' });
 
   return {
     dispose(): void {
@@ -353,7 +374,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
       clearInterval(clock);
       resizeObserver?.disconnect();
       view.document.removeEventListener('keydown', onKeyDown);
-      channel.close();
+      channel?.close();
       root.replaceChildren();
     },
   };

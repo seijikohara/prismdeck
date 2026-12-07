@@ -13,6 +13,19 @@ function pageStorage(): Storage | undefined {
   return storage;
 }
 
+/**
+ * The storage of `view`. Each call reads `view.localStorage` inside the guards of
+ * `loadVariant` and `saveVariant`, because the accessor can throw.
+ */
+export function storageOf(view: Window): Pick<Storage, 'getItem' | 'setItem'> {
+  return {
+    getItem: (key) => view.localStorage.getItem(key),
+    setItem: (key, value) => {
+      view.localStorage.setItem(key, value);
+    },
+  };
+}
+
 /** The variant that the variant key switches to from `variant`. */
 export function otherVariant(variant: Variant): Variant {
   return VARIANTS.find((candidate) => candidate !== variant) ?? variant;

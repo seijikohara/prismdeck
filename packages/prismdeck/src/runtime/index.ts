@@ -23,12 +23,13 @@ import {
   toHash,
   type Position,
 } from './deck/position.ts';
-import { loadVariant, otherVariant, saveVariant } from './deck/settings.ts';
+import { loadVariant, otherVariant, saveVariant, storageOf } from './deck/settings.ts';
 import { chooseMode, detectEnvironment, type ModeEnvironment } from './detect.ts';
 import { showNotice } from './fallback/notice.ts';
 import { StaticDisplay } from './fallback/static-display.ts';
 import {
   audienceBasePath,
+  canSync,
   channelName,
   DeckChannel,
   type ChannelFactory,
@@ -100,16 +101,6 @@ const OVERVIEW_COMMANDS: ReadonlySet<Command> = new Set<Command>([
 
 const STAGE_CLASS = 'deck-stage';
 
-/** The storage of `view`, read inside the callers' guards because the accessor can throw. */
-function storageOf(view: Window): Pick<Storage, 'getItem' | 'setItem'> {
-  return {
-    getItem: (key) => view.localStorage.getItem(key),
-    setItem: (key, value) => {
-      view.localStorage.setItem(key, value);
-    },
-  };
-}
-
 /**
  * `renderer` with every move held until `mounted` settles, so the navigator never starts a
  * move before the first view shows.
@@ -136,13 +127,6 @@ function afterMount(renderer: Renderer, mounted: Promise<void>): Renderer {
       renderer.dispose();
     },
   };
-}
-
-/** Whether the page can join a presenter channel through `factory` or `BroadcastChannel`. */
-function canSync(factory: ChannelFactory | undefined): boolean {
-  // The DOM types declare `BroadcastChannel` as always present; older browsers lack it.
-  const channel: typeof BroadcastChannel | undefined = globalThis.BroadcastChannel;
-  return factory !== undefined || channel !== undefined;
 }
 
 /** The handle of a deck that shows only the unsupported notice. */

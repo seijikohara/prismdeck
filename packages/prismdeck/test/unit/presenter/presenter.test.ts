@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import type { NotesData } from '../../../src/deck-data.ts';
 import { VARIANT_STORAGE_KEY } from '../../../src/runtime/deck/settings.ts';
-import { mountPresenter, type PresenterHandle } from '../../../src/runtime/index.ts';
+import {
+  mountPresenter,
+  type MountPresenterOptions,
+  type PresenterHandle,
+} from '../../../src/runtime/index.ts';
 import {
   channelName,
   DeckChannel,
@@ -18,12 +22,28 @@ let bus: FakeBus;
 let root: HTMLElement;
 let handle: PresenterHandle | null = null;
 
-/** Mounts the presenter at `hash` on the presenter page. */
-function mount(hash = ''): HTMLElement {
+/**
+ * Mounts the presenter at `hash` on the presenter page in `view`, `window` by default. With
+ * `defaultChannel`, the presenter opens its channel without the factory of `bus`.
+ */
+function mount(
+  hash = '',
+  options: { readonly view?: Window; readonly defaultChannel?: boolean } = {},
+): HTMLElement {
   history.replaceState(null, '', `/presenter/${hash}`);
   root = document.createElement('div');
   document.body.replaceChildren(root);
-  handle = mountPresenter({ deck, notes, root, view: window, channelFactory: bus.factory });
+  const presenterOptions: MountPresenterOptions = {
+    deck,
+    notes,
+    root,
+    view: options.view ?? window,
+  };
+  handle = mountPresenter(
+    options.defaultChannel === true
+      ? presenterOptions
+      : { ...presenterOptions, channelFactory: bus.factory },
+  );
   return root;
 }
 
@@ -63,6 +83,7 @@ afterEach(async () => {
   handle?.dispose();
   handle = null;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await settle();
 });
 
@@ -202,4 +223,64 @@ test('dispose empties the root, leaves the channel and stops following keys', as
   press('ArrowRight');
   await settle();
   expect(location.hash).toBe('#/1');
+});
+
+test('asks to allow pop-ups when the browser blocks the audience window', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  mount();
+  const button = root.querySelector<HTMLButtonElement>('.presenter-open');
+  const message = (): HTMLElement | null =>
+    root.querySelector<HTMLElement>('.presenter-popup-blocked');
+  expect(message()?.hidden).toBe(true);
+
+  button?.click();
+  await settle();
+  expect(message()?.hidden).toBe(false);
+  expect(message()?.textContent).toBe(
+    'The browser blocked the audience window. Allow pop-ups for this page and try again.',
+  );
+
+  open.mockReturnValue(window);
+  button?.click();
+  await settle();
+  expect(message()?.hidden).toBe(true);
+});
+
+test('keeps the variant in the storage of its view', () => {
+  const stored = new Map<string, string>([[VARIANT_STORAGE_KEY, 'monolith']]);
+  const storage: Pick<Storage, 'getItem' | 'setItem'> = {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => {
+      stored.set(key, value);
+    },
+  };
+  const view = new Proxy(window, {
+    get: (target, property) =>
+      property === 'localStorage' ? storage : Reflect.get(target, property),
+  });
+  mount('', { view });
+  expect(shownPage('current')?.dataset.layout).toBe('monolith');
+  press('l');
+  expect(stored.get(VARIANT_STORAGE_KEY)).toBe('keynote');
+  expect(localStorage.getItem(VARIANT_STORAGE_KEY)).toBeNull();
+});
+
+test('works without sync where BroadcastChannel is missing', () => {
+  vi.stubGlobal('BroadcastChannel', undefined);
+  expect(() => mount('', { defaultChannel: true })).not.toThrow();
+  press('ArrowRight');
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '2', step: '1' } });
+});
+
+test('counts the elapsed time from the mount when it mounts after the first slide', () => {
+  const now = vi.spyOn(window.performance, 'now').mockReturnValue(1000);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    mount('#/2');
+    now.mockReturnValue(1000 + 65_000);
+    vi.advanceTimersByTime(1000);
+    expect(root.querySelector('.presenter-elapsed')?.textContent).toBe('1:05');
+  } finally {
+    vi.useRealTimers();
+  }
 });

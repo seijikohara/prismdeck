@@ -86,6 +86,13 @@
   background: var(--chrome-pressed);
 }
 
+/* The message after a blocked audience window takes a line of the bar of its own. */
+.presenter-popup-blocked {
+  flex: 1 0 100%;
+  font-size: 14px;
+  color: var(--text);
+}
+
 /* ---------- Views and notes ---------- */
 
 .presenter-current {
