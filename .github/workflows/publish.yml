@@ -45,7 +45,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      # Fails unless the version is semver; prints the dist-tag of a prerelease, else nothing.
+      # Fails unless the version is semver without build metadata and its dist-tag is no semver
+      # range; prints the dist-tag of a prerelease, else nothing.
       - name: Check the version and derive the dist-tag
         id: version
         env:
@@ -61,14 +62,33 @@ jobs:
             echo "::error::The tag v$VERSION already exists"
             exit 1
           fi
-      # finalize pushes the version commit to main, so a run that reaches it starts from main.
-      - name: Check that a release with git writes runs on main
-        if: ${{ !inputs.dry-run && !inputs.skip-git }}
+      # Every run that publishes starts from main, with skip-git too. npm Trusted Publishing checks
+      # the workflow file and the environment, not the ref, and a branch can edit this check, so
+      # the deployment branch rule of the npm environment is the control that holds.
+      - name: Check that a release runs on main
+        if: ${{ !inputs.dry-run }}
         run: |
           if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::A release that pushes to main runs on main, not $GITHUB_REF"
+            echo "::error::A release runs on main, not $GITHUB_REF"
             exit 1
           fi
+      # finalize needs the release App; checking here fails the run before anything is published.
+      - name: Check the release App credentials
+        if: ${{ !inputs.dry-run && !inputs.skip-git }}
+        env:
+          APP_CLIENT_ID: ${{ vars.DEV_AUTOMATION_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.DEV_AUTOMATION_PRIVATE_KEY }}
+        run: |
+          missing=0
+          if [ -z "$APP_CLIENT_ID" ]; then
+            echo "::error::The repository variable DEV_AUTOMATION_CLIENT_ID is missing or empty"
+            missing=1
+          fi
+          if [ -z "$APP_PRIVATE_KEY" ]; then
+            echo "::error::The repository secret DEV_AUTOMATION_PRIVATE_KEY is missing or empty"
+            missing=1
+          fi
+          exit "$missing"
 
   test:
     name: Tier 1 tests
@@ -156,8 +176,28 @@ jobs:
         with:
           name: ${{ env.PACKAGES_ARTIFACT }}
           path: ${{ runner.temp }}/packages
+      # A rerun after a partial release skips the package that npm already holds. npm view exits
+      # with E404 for a version that npm does not hold; any other failure of it also leads to the
+      # publish step, which then reports the error. An empty NODE_AUTH_TOKEN replaces the
+      # placeholder token of setup-node, so the query is anonymous.
+      - name: Check whether npm holds the version
+        id: registry
+        env:
+          NODE_AUTH_TOKEN: ''
+          PACKAGE: prismdeck
+          VERSION: ${{ inputs.version }}
+        run: |
+          published="$(npm view "$PACKAGE@$VERSION" version 2>/dev/null || true)"
+          if [ "$published" = "$VERSION" ]; then
+            echo "::notice::npm already holds $PACKAGE@$VERSION; the publish step is skipped"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "npm does not hold $PACKAGE@$VERSION"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
       # An empty NODE_AUTH_TOKEN makes a failed OIDC exchange surface as ENEEDAUTH.
       - name: Publish with provenance
+        if: ${{ steps.registry.outputs.published != 'true' }}
         env:
           NODE_AUTH_TOKEN: ''
           DIST_TAG: ${{ needs.validate.outputs.dist-tag }}
@@ -203,8 +243,28 @@ jobs:
         with:
           name: ${{ env.PACKAGES_ARTIFACT }}
           path: ${{ runner.temp }}/packages
+      # A rerun after a partial release skips the package that npm already holds. npm view exits
+      # with E404 for a version that npm does not hold; any other failure of it also leads to the
+      # publish step, which then reports the error. An empty NODE_AUTH_TOKEN replaces the
+      # placeholder token of setup-node, so the query is anonymous.
+      - name: Check whether npm holds the version
+        id: registry
+        env:
+          NODE_AUTH_TOKEN: ''
+          PACKAGE: create-prismdeck
+          VERSION: ${{ inputs.version }}
+        run: |
+          published="$(npm view "$PACKAGE@$VERSION" version 2>/dev/null || true)"
+          if [ "$published" = "$VERSION" ]; then
+            echo "::notice::npm already holds $PACKAGE@$VERSION; the publish step is skipped"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "npm does not hold $PACKAGE@$VERSION"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
       # An empty NODE_AUTH_TOKEN makes a failed OIDC exchange surface as ENEEDAUTH.
       - name: Publish with provenance
+        if: ${{ steps.registry.outputs.published != 'true' }}
         env:
           NODE_AUTH_TOKEN: ''
           DIST_TAG: ${{ needs.validate.outputs.dist-tag }}
@@ -222,7 +282,7 @@ jobs:
           npm publish "${tarballs[0]}" "${args[@]}"
 
   # Every write of this job uses the installation token of the release GitHub App, which may
-  # bypass the pull request rule of main; GITHUB_TOKEN keeps contents: read.
+  # bypass the rules of main that block a direct push; GITHUB_TOKEN keeps contents: read.
   finalize:
     name: Commit, tag and release
     needs: [validate, publish-create-prismdeck]

@@ -104,34 +104,37 @@ gh workflow run publish.yml --ref main -f version=0.1.0
 gh workflow run publish.yml --ref main -f version=0.1.0 -f dry-run=true
 ```
 
-| Input      | Type    | Effect                                                                                                    |
-| ---------- | ------- | --------------------------------------------------------------------------------------------------------- |
-| `version`  | string  | Required. The version of both packages, semver without a leading `v`, for example `0.1.0` or `0.2.0-rc.1` |
-| `dry-run`  | boolean | Runs `validate`, `test` and `build` only. Publishes nothing and writes nothing to the repository          |
-| `skip-git` | boolean | Publishes both packages, but skips `finalize`: no version commit, no tag and no GitHub release            |
+| Input      | Type    | Effect                                                                                                                               |
+| ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `version`  | string  | Required. The version of both packages, semver without a leading `v` and without build metadata, for example `0.1.0` or `0.2.0-rc.1` |
+| `dry-run`  | boolean | Runs `validate`, `test` and `build` only. Publishes nothing and writes nothing to the repository                                     |
+| `skip-git` | boolean | Publishes both packages, but skips `finalize`: no version commit, no tag and no GitHub release                                       |
 
-| Job                        | Steps                                                                                                                                                                                                                                                    |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `validate`                 | Checks `version` with `scripts/set-version.mjs`, derives the npm dist-tag, and fails when the tag `v<version>` exists. A run that reaches `finalize` must run on `main`                                                                                  |
-| `test`                     | Installs, builds and runs the tier 1 tests                                                                                                                                                                                                               |
-| `build`                    | Sets both packages to `version`, builds, packs both packages with `pnpm pack`, checks that each packed `package.json` reports `version` and contains no `workspace:` or `catalog:` specifier, and uploads the tarballs                                   |
-| `publish-prismdeck`        | Publishes the `prismdeck` tarball with `npm publish <tgz> --provenance --access public` in the `npm` environment, with npm 11.5.1 or later                                                                                                               |
-| `publish-create-prismdeck` | Publishes the `create-prismdeck` tarball the same way, after `publish-prismdeck`                                                                                                                                                                         |
-| `finalize`                 | Sets the versions, adds the version's section to `CHANGELOG.md` with `scripts/changelog.mjs`, commits `chore(release): v<version>`, tags `v<version>`, pushes the commit to `main` and the tag, and creates the GitHub release with the section as notes |
+| Job                        | Steps                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `validate`                 | Checks `version` with `scripts/set-version.mjs`, derives the npm dist-tag, and fails when the tag `v<version>` exists. Unless `dry-run` is set, fails when the run is not on `main`, and, unless `skip-git` is also set, when `DEV_AUTOMATION_CLIENT_ID` or `DEV_AUTOMATION_PRIVATE_KEY` is missing or empty |
+| `test`                     | Installs, builds and runs the tier 1 tests                                                                                                                                                                                                                                                                   |
+| `build`                    | Sets both packages to `version`, builds, packs both packages with `pnpm pack`, checks that each packed `package.json` reports `version` and contains no `workspace:` or `catalog:` specifier, and uploads the tarballs                                                                                       |
+| `publish-prismdeck`        | Publishes the `prismdeck` tarball with `npm publish <tgz> --provenance --access public` in the `npm` environment, with npm 11.5.1 or later. Skips the publish step when `npm view prismdeck@<version> version` returns the version                                                                           |
+| `publish-create-prismdeck` | Publishes the `create-prismdeck` tarball the same way, after `publish-prismdeck`                                                                                                                                                                                                                             |
+| `finalize`                 | Sets the versions, adds the version's section to `CHANGELOG.md` with `scripts/changelog.mjs`, commits `chore(release): v<version>`, tags `v<version>`, pushes the commit to `main` and the tag, and creates the GitHub release with the section as notes                                                     |
 
 - `scripts/changelog.mjs` groups the Conventional Commits since the previous release tag by Features (`feat`), Fixes (`fix`), Performance (`perf`) and Other, and leaves out `chore(release)` commits. A Features, Fixes or Performance entry whose header has `!` starts with **Breaking:**; an Other entry keeps its whole header.
-- `finalize` adds the release commit on top of the commit that the run started from. When `main` moves during the run, the push fails after both packages are published; add the version commit, the tag and the GitHub release by hand then. When `finalize` fails for another reason, fix the cause and re-run the failed job. npm refuses to publish a version twice, so do not run the workflow again with the same version.
+- The previous release tag is the latest `v*` tag reachable from the commit that the run releases, prereleases included. A stable release after a prerelease, such as `1.0.0` after `1.0.0-beta.2`, lists only the commits since that prerelease.
+- A `skip-git` release leaves no tag and no version commit: `main` keeps the previous version in its `package.json` files, and the commits of that release appear in the changelog section of the next release that runs `finalize`.
+- `finalize` adds the release commit on top of the commit that the run started from. When `main` moves during the run, the push fails after both packages are published; add the version commit, the tag and the GitHub release by hand then. When `finalize` fails for another reason, fix the cause and re-run the failed job.
+- When a publish job fails, fix the cause and use "Re-run failed jobs" on the run. The rerun keeps the artifacts and the outputs of the jobs that passed. Each publish job skips its publish step when npm already holds the version, so a new run of the workflow with the same version also continues where the failed run stopped. A new run builds from the current `main`, so start one only while `main` has not moved since the failed run.
 
 ### Prereleases
 
-A version with a prerelease part, such as `1.0.0-beta.1`, is published under an npm dist-tag instead of `latest`, and its GitHub release is marked as a prerelease. The dist-tag is the first prerelease identifier: `beta` for `1.0.0-beta.1`. It is `next` when that identifier is numeric (`1.0.0-1`), empty, or `latest`. Users install a prerelease with `npm install prismdeck@beta`.
+A version with a prerelease part, such as `1.0.0-beta.1`, is published under an npm dist-tag instead of `latest`, and its GitHub release is marked as a prerelease. The dist-tag is the first prerelease identifier: `beta` for `1.0.0-beta.1`. It is `next` when that identifier is numeric (`1.0.0-1`) or `latest`. `validate` rejects a first identifier that npm reads as a semver range and so refuses as a dist-tag: `x` or `X` after any number of `v` (`1.0.0-x.1`), and a number after one or more `v` (`1.0.0-v2.0`). Users install a prerelease with `npm install prismdeck@beta`.
 
 ### The release GitHub App
 
 `finalize` pushes to `main`, which keeps its branch protection. The job's `GITHUB_TOKEN` keeps `contents: read`; every write uses an installation token of a GitHub App, which `actions/create-github-app-token` creates for the job. The App needs:
 
 - an installation on this repository with the `contents: write` permission;
-- a place on the bypass list of the rule of `main` that requires pull requests.
+- a place on the bypass list of every rule of `main` that would block its direct push: the rule that requires pull requests, and the rules that require status checks or signed commits when `main` has them. The release commit is a direct push of an unsigned commit that no check has run on.
 
 The repository holds the App's credentials:
 
@@ -171,7 +174,7 @@ npm Trusted Publishing needs the packages to exist on npm, so the first release 
    npm trust github create-prismdeck --repo seijikohara/prismdeck --file publish.yml --env npm
    ```
 
-4. Create the `npm` environment in the repository settings.
+4. Create the `npm` environment in the repository settings. Under "Deployment branches and tags", allow only the `main` branch, and optionally add required reviewers. npm Trusted Publishing checks the workflow file name and the environment, not the branch, and a branch can edit its own `publish.yml`, so this environment setting, not the `main` check of `validate`, is the control that keeps releases on `main`.
 5. Discard the version change with `git restore packages`. The first release that the workflow makes lists every commit since the start of the repository in its changelog section, because no release tag exists before it.
 
 Later releases run the workflow. npm Trusted Publishing needs npm 11.5.1 or later and Node.js 22.14.0 or later (see [Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers)).
