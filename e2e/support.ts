@@ -3,13 +3,16 @@
  * the waits for the deck to settle, and the text-at-rest comparison of spec §11.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { BUILT_DECK_BASE } from './built-deck.config.ts';
 
 /** The port of `prismdeck preview` of the sample deck. */
 export const DECK_PORT = 4173;
 /** The port of `vite preview` of the sample deck's dist/, built without the presenter. */
 export const BUILT_DECK_PORT = 4174;
 export const DECK_ORIGIN: string = `http://localhost:${DECK_PORT}`;
-export const BUILT_DECK_ORIGIN: string = `http://localhost:${BUILT_DECK_PORT}`;
+const BUILT_DECK_ORIGIN = `http://localhost:${BUILT_DECK_PORT}`;
+/** The URL of the built sample deck's dist/, which its server serves under a sub-path. */
+export const BUILT_DECK_URL: string = `${BUILT_DECK_ORIGIN}${BUILT_DECK_BASE}`;
 
 /** Relative luminance above which a pixel counts as text; the background stays at or below 0.02. */
 export const TEXT_MASK_LUMINANCE = 0.1;

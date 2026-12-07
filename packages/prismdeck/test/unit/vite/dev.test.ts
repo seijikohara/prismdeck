@@ -5,7 +5,13 @@ import { createServer, type ViteDevServer } from 'vite';
 
 import { prismdeck } from '../../../src/vite/index.ts';
 import { PUBLIC_PATHS } from '../../../src/vite/virtual.ts';
-import { copyFixture, fixtureSource, lastCommentText, STUB_RUNTIME } from './fixture.ts';
+import {
+  copyFixture,
+  fixtureSource,
+  lastCommentText,
+  PUBLIC_IMAGE_URL,
+  STUB_RUNTIME,
+} from './fixture.ts';
 
 let vite: ViteDevServer;
 let http: Server;
@@ -68,4 +74,15 @@ test('serves the entry modules and the notes from their public paths', async () 
 
   const notes = await fetchText('/@id/__x00__virtual:prismdeck/notes');
   expect(notes.text).toContain(lastCommentText(await fixtureSource('basic')));
+});
+
+test('imports a public image named by a root-relative path from the deck module', async () => {
+  const deck = await fetchText('/@id/__x00__virtual:prismdeck/deck');
+  expect(deck.status).toBe(200);
+  const imported = new RegExp(`from "(${PUBLIC_IMAGE_URL.replace('.', '\\.')}\\?import)"`).exec(
+    deck.text,
+  )?.[1];
+  expect(imported).toBeDefined();
+  const image = await fetchText(imported ?? 'unreachable');
+  expect(image.text).toContain(`export default "${PUBLIC_IMAGE_URL}"`);
 });

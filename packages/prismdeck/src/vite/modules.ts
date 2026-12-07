@@ -73,7 +73,8 @@ function importStatement(specifier: string): string {
 /**
  * Returns `compiled` with each relative asset specifier resolved against `directory`, the
  * directory of `slides.md`. A virtual module has no directory of its own, so it imports the
- * assets by absolute path.
+ * assets by absolute path. A root-relative specifier names a file in the public directory and
+ * stays as it is, for Vite to resolve as a public file.
  */
 export function resolveAssets(compiled: CompiledDeck, directory: string): CompiledDeck {
   return {

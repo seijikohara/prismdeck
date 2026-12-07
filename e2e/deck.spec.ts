@@ -5,7 +5,7 @@
  */
 import { expect, test, type BrowserContext } from '@playwright/test';
 import {
-  BUILT_DECK_ORIGIN,
+  BUILT_DECK_URL,
   MOVE_TIMEOUT_MS,
   READY_CANVAS,
   STATIC_COLUMN,
@@ -21,6 +21,10 @@ import {
 
 /** Step cards of the sample deck: slides of 1, 1, 1, 3 and 1 steps, then the end slide and its recap. */
 const SAMPLE_STEP_CARDS = 9;
+/** Images of the sample deck: one next to slides.md and one in public/. */
+const SAMPLE_IMAGES = 2;
+/** The image of the sample deck's public/, relative to the site root. */
+const SAMPLE_PUBLIC_IMAGE = 'logo.svg';
 
 test('opens the cover and moves with the keyboard; the hash follows', async ({ page }) => {
   await page.goto('/');
@@ -159,9 +163,32 @@ test('slide text at rest matches the slide DOM at the same stage size', async ({
   await expectTextAtRest(context, '#/4/2', 4);
 });
 
-test('the build without presenter: true has no presenter page', async ({ request }) => {
-  const deck = await request.get(`${BUILT_DECK_ORIGIN}/`);
+test('the build without presenter: true has no presenter page and shows its images under a sub-path', async ({
+  page,
+  request,
+}) => {
+  const deck = await request.get(BUILT_DECK_URL);
   expect(deck.status()).toBe(200);
-  const presenter = await request.get(`${BUILT_DECK_ORIGIN}/presenter/`);
+  const presenter = await request.get(`${BUILT_DECK_URL}presenter/`);
   expect(presenter.status()).toBe(404);
+
+  // The image next to slides.md and the image of public/ both load under the sub-path.
+  await page.goto(`${BUILT_DECK_URL}?mode=fallback`);
+  const images = page.locator(`${STATIC_COLUMN} img`);
+  await expect(images).toHaveCount(SAMPLE_IMAGES);
+  await expect
+    .poll(() =>
+      images.evaluateAll((elements) =>
+        elements.flatMap((element) =>
+          element instanceof HTMLImageElement && element.complete && element.naturalWidth > 0
+            ? []
+            : [element.getAttribute('src')],
+        ),
+      ),
+    )
+    .toEqual([]);
+  const sources = await images.evaluateAll((elements) =>
+    elements.map((element) => (element instanceof HTMLImageElement ? element.src : '')),
+  );
+  expect(sources).toContain(`${BUILT_DECK_URL}${SAMPLE_PUBLIC_IMAGE}`);
 });

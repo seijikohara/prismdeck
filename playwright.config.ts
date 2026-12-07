@@ -1,5 +1,5 @@
 import { defineConfig, devices, type PlaywrightTestConfig } from '@playwright/test';
-import { BUILT_DECK_ORIGIN, BUILT_DECK_PORT, DECK_ORIGIN, DECK_PORT } from './e2e/support.ts';
+import { BUILT_DECK_PORT, BUILT_DECK_URL, DECK_ORIGIN, DECK_PORT } from './e2e/support.ts';
 
 const CI = process.env['CI'] !== undefined;
 /** The longest wait for a server to answer: `prismdeck preview` builds the deck first. */
@@ -24,9 +24,10 @@ const config: PlaywrightTestConfig = defineConfig({
       timeout: SERVER_START_TIMEOUT_MS,
     },
     {
-      // dist/ of the sample deck as `prismdeck build` wrote it (`pnpm build`), served as is.
+      // dist/ of the sample deck as `prismdeck build` wrote it (`pnpm build`), served as is
+      // under a sub-path.
       command: `pnpm --filter basic exec vite preview --config ../../e2e/built-deck.config.ts --outDir dist --port ${BUILT_DECK_PORT} --strictPort`,
-      url: BUILT_DECK_ORIGIN,
+      url: BUILT_DECK_URL,
       reuseExistingServer: !CI,
       timeout: SERVER_START_TIMEOUT_MS,
     },

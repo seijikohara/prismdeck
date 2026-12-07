@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { ConfigError } from '../../../src/config/validate.ts';
 import { PAGE_MOVE_IDS } from '../../../src/deck-data.ts';
-import { compileDeck, slideId } from '../../../src/markdown/compile.ts';
+import { MissingImageError } from '../../../src/markdown/assets.ts';
+import { compileDeck, slideId, type ImageDirectories } from '../../../src/markdown/compile.ts';
 import { SlidesSyntaxError } from '../../../src/markdown/split.ts';
 
 function fixture(name: string): string {
@@ -188,6 +192,60 @@ test('replaces relative images with numbered placeholders across slides', async 
   expect(deck.slides[0]?.steps[0]).toContain('src="__PRISMDECK_ASSET_0__"');
   expect(deck.slides[1]?.slabHtml).toContain('src="__PRISMDECK_ASSET_1__"');
   expect(deck.slides[1]?.steps[0]).toContain('src="/three.png"');
+});
+
+test('imports images whose names hold non-ASCII characters or spaces by their file names', async () => {
+  const { assets } = await compile('# A\n\n![Chart](./画像.png)\n\n![Photo](<./my image.png>)\n');
+  expect(assets.map((asset) => asset.specifier)).toEqual(['./画像.png', './my image.png']);
+});
+
+/** A deck directory with `public/logo.svg` and `images/chart.png`, and its public directory. */
+async function imageDirectories(): Promise<ImageDirectories> {
+  const sourceDir = await mkdtemp(join(tmpdir(), 'prismdeck-compile-'));
+  const publicDir = join(sourceDir, 'public');
+  await mkdir(publicDir);
+  await mkdir(join(sourceDir, 'images'));
+  await writeFile(join(publicDir, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+  await writeFile(join(sourceDir, 'images', 'chart.png'), '');
+  return { sourceDir, publicDir };
+}
+
+test('imports a root-relative image of the public directory and warns about the others', async () => {
+  const { deck, assets, warnings } = await compileDeck({
+    // `/../images/chart.png` names a file outside the public directory.
+    source:
+      '# A\n\n![Logo](/logo.svg)\n---\n# B\n\n![Gone](/gone.png)\n\n![Up](/../images/chart.png)\n',
+    file: 'slides.md',
+    config: {},
+    imageDirectories: await imageDirectories(),
+  });
+  expect(assets).toEqual([{ placeholder: '__PRISMDECK_ASSET_0__', specifier: '/logo.svg' }]);
+  expect(deck.slides[0]?.steps[0]).toContain('src="__PRISMDECK_ASSET_0__"');
+  expect(deck.slides[1]?.steps[0]).toContain('src="/gone.png"');
+  expect(warnings.map((warning) => [warning.line, warning.message])).toEqual([
+    [
+      5,
+      'the image "/gone.png" names no file in the public directory; its root-relative URL stays as written',
+    ],
+    [
+      5,
+      'the image "/../images/chart.png" names no file in the public directory; its root-relative URL stays as written',
+    ],
+  ]);
+});
+
+test('reports every relative image that names no file with its slide line', async () => {
+  const error = await compileDeck({
+    source:
+      '# A\n\n![Chart](./images/chart.png)\n---\n# B\n\n![One](./one.png)\n\n![Two](<./two two.png>)\n',
+    file: 'slides.md',
+    config: {},
+    imageDirectories: await imageDirectories(),
+  }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(MissingImageError);
+  expect(error instanceof Error ? error.message : error).toBe(
+    'slides.md:5: image not found: ./one.png\nslides.md:5: image not found: ./two two.png',
+  );
 });
 
 test('assigns accents from the spectrum of the preset', async () => {

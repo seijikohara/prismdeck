@@ -53,7 +53,7 @@ title: Under the hood
 
 # Sync in a few lines
 
-<img src="./images/grid.svg" alt="Four synced notes in a grid" width="160" height="160">
+<img src="./images/grid.svg" alt="Four synced notes in a grid" width="160" height="160"> <img src="/logo.svg" alt="The Example Notes logo" width="160" height="160">
 
 ```ts {2-3}
 export async function sync(notes: readonly Note[]): Promise<void> {

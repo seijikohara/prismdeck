@@ -112,7 +112,8 @@ Show the search box before the second step.
 - An unknown language renders as plain text with a warning.
 - HTML in `slides.md` is rendered as written and is not sanitized.
 - Put an image next to `slides.md`, for example in `images/`, and refer to it with a relative path: `![Chart of the results](./images/results.png)` or `<img src="./images/results.png" alt="Chart of the results">`. The build imports the image and copies it into the output.
-- A file in `public/` is served as written; refer to it with a root path such as `/logo.png`.
+- A relative image path that names no file stops the build with the line of its slide. File names with spaces or non-ASCII characters work; write a path with a space in angle brackets: `![Photo](<./images/team photo.png>)`.
+- A file in `public/` is copied into the output as written; refer to it with a root path such as `/logo.png`. The build turns the root path of a file in `public/` into a URL that works when the site is served from a sub-path, such as a project site of a static host. A root path that names no file in `public/` stays as written, and the build warns about it.
 
 ## What the canvas does not draw
 

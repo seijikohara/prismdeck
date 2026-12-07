@@ -13,6 +13,9 @@ export const ENTRY = 'slides.md';
 /** The image that {@link copyFixture} adds next to the copied `slides.md`. */
 const IMAGE_PATH = 'images/grid.svg';
 
+/** The root-relative URL of the image that {@link copyFixture} adds to `public/`. */
+export const PUBLIC_IMAGE_URL = '/logo.svg';
+
 /** The source of the fixture deck `name`. */
 export function fixtureSource(name: string): Promise<string> {
   return readFile(join(FIXTURES_DIRECTORY, name, ENTRY), 'utf8');
@@ -28,7 +31,7 @@ export function lastCommentText(source: string): string {
 }
 
 /** An SVG larger than Vite's inline limit of 4096 bytes, so the build emits it as a file. */
-function largeSvg(): string {
+export function largeSvg(): string {
   const cells = Array.from(
     { length: 200 },
     (_, index) => `<rect x="${index}" y="${index}" width="8" height="8" fill="#00f0e0"/>`,
@@ -38,17 +41,20 @@ function largeSvg(): string {
 
 /**
  * Copies the fixture deck `name` into a new temporary directory and returns the directory.
- * The copy gets `images/grid.svg` and a first slide that shows it through a relative path.
+ * The copy gets `images/grid.svg` and `public/logo.svg`, and a first slide that shows the
+ * first through a relative path and the second through a root-relative path.
  */
 export async function copyFixture(name: string): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'prismdeck-vite-'));
   await cp(join(FIXTURES_DIRECTORY, name), directory, { recursive: true });
   await mkdir(join(directory, 'images'));
   await writeFile(join(directory, IMAGE_PATH), largeSvg());
+  await mkdir(join(directory, 'public'));
+  await writeFile(join(directory, 'public', PUBLIC_IMAGE_URL), largeSvg());
   const source = await readFile(join(directory, ENTRY), 'utf8');
   const withImage = source.replace(
     'Release habits for busy teams',
-    `Release habits for busy teams\n\n<img src="./${IMAGE_PATH}" alt="Grid">`,
+    `Release habits for busy teams\n\n<img src="./${IMAGE_PATH}" alt="Grid"> <img src="${PUBLIC_IMAGE_URL}" alt="Logo">`,
   );
   if (withImage === source) {
     throw new Error(`the fixture ${name} has no place for the image`);

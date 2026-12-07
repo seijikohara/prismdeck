@@ -9,8 +9,10 @@ import {
   ENTRY,
   fixtureSource,
   grepDir,
+  largeSvg,
   lastCommentText,
   listFiles,
+  PUBLIC_IMAGE_URL,
   STUB_RUNTIME,
 } from './fixture.ts';
 
@@ -115,6 +117,52 @@ test(
     expect(image).toBeDefined();
     const name = image?.slice('assets/'.length) ?? 'unreachable';
     expect((await grepDir(out, name)).some((file) => file.endsWith('.js'))).toBe(true);
+  },
+  BUILD_TIMEOUT_MS,
+);
+
+test(
+  'emits a public image named by a root-relative path as a URL relative to the chunk',
+  async () => {
+    const out = await builtFixture(true);
+    const files = await listFiles(out);
+    expect(files).toContain(PUBLIC_IMAGE_URL.slice(1));
+    const scripts = await Promise.all(
+      files.filter((file) => file.endsWith('.js')).map((file) => readFile(join(out, file), 'utf8')),
+    );
+    // A root-relative URL fails under a sub-path; the chunks in assets/ name the file as ../logo.svg.
+    const rootRelative = new RegExp(`(?<![.\\w])${PUBLIC_IMAGE_URL.replace('.', '\\.')}`);
+    expect(scripts.filter((code) => rootRelative.test(code))).toEqual([]);
+    expect(scripts.some((code) => code.includes(`..${PUBLIC_IMAGE_URL}`))).toBe(true);
+  },
+  BUILD_TIMEOUT_MS,
+);
+
+test(
+  'builds images whose file names hold non-ASCII characters or spaces',
+  async () => {
+    const root = await copyFixture('basic');
+    const names = ['画像.svg', 'my image.svg'];
+    // Distinct contents, because the build emits one file for images with equal contents.
+    await Promise.all(
+      names.map((name) => writeFile(join(root, 'images', name), `${largeSvg()}<!-- ${name} -->\n`)),
+    );
+    const entry = join(root, ENTRY);
+    await writeFile(
+      entry,
+      `${await readFile(entry, 'utf8')}\n---\n\n# Images\n\n![Chart](./images/${names[0]})\n\n![Photo](<./images/${names[1]}>)\n`,
+    );
+    await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [prismdeck({ runtime: STUB_RUNTIME })],
+      build: { outDir: OUT_DIR },
+    });
+    const images = (await listFiles(join(root, OUT_DIR))).filter((file) =>
+      /^assets\/.+\.svg$/.test(file),
+    );
+    expect(images).toHaveLength(3);
   },
   BUILD_TIMEOUT_MS,
 );

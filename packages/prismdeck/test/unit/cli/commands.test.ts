@@ -283,6 +283,18 @@ test(
 );
 
 test(
+  'prints a missing image without a stack and exits 1',
+  async () => {
+    const cwd = await tempDirectory({ 'slides.md': '# Title\n\n![Chart](./missing.png)\n' });
+    const run = await runBuiltCli(['build'], cwd);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('slides.md:1: image not found: ./missing.png');
+    expect(run.stderr).not.toMatch(STACK_LINE);
+  },
+  CLI_TIMEOUT_MS,
+);
+
+test(
   'rejects an unknown command',
   async () => {
     const run = await runBuiltCli(['serve'], await tempDirectory());

@@ -306,7 +306,8 @@ An unknown key is an error that suggests the nearest known key (edit distance 2 
 - Shiki 4.6.0 highlights code at build time through `@shikijs/markdown-it` and `@shikijs/transformers`. The runtime ships no highlighter. The fence meta `{1,3-4}` highlights lines (`transformerMetaHighlight`). `// [!code ++]`, `// [!code highlight]` and `// [!code focus]` work through `transformerNotationDiff`, `transformerNotationHighlight` and `transformerNotationFocus`. That the transformers run in the build-time path is unverified (<https://shiki.style/packages/transformers>); the compiler tests check it.
 - The compiler collects the fence languages of the deck first, then creates one highlighter with those languages and `codeTheme`. An unknown language renders as plain text with a warning.
 - Authors are trusted. markdown-it runs with `html: true`. The HTML is not sanitized.
-- An `<img>` with a relative `src` becomes a Vite asset import, so the image is served from the same origin. Files under `public/` work as in any Vite project.
+- An `<img>` with a relative `src` becomes a Vite asset import, so the image is served from the same origin. The compiler decodes the percent-encoding that markdown-it applies to link destinations (`decodeURI`; a path with an invalid escape stays as written), so file names with spaces or non-ASCII characters import the file they name. A relative `src` that names no file is a compile error with `slides.md:<line>` and the path.
+- An `<img>` with a root-relative `src`, such as `/logo.png`, that names a file in Vite's `publicDir` (`public/` by default) also becomes a Vite asset import. Vite turns the import of a public file into a URL relative to the importing chunk (`new URL('../logo.png', import.meta.url)` for `base: './'`), so the image resolves from `index.html` and `presenter/index.html` under any host path. A root-relative `src` that names no file in `publicDir` stays as written and produces a compile warning with `slides.md:<line>`.
 - The compiler warns about content that HTML in Canvas does not draw: an `<img>` or `<iframe>` with an absolute URL, a CSS `url()` in an inline style, and SVG `<use>` or `<pattern>`. Warnings print in the CLI and do not fail the build.
 
 ### 4. Configuration
@@ -321,7 +322,7 @@ An unknown key is an error that suggests the nearest known key (edit distance 2 
 
 #### 5.1 Compilation
 
-`compileDeck({ source, file, config })` runs in Node:
+`compileDeck({ source, file, config, imageDirectories })` runs in Node. The plugin passes `imageDirectories`, the directory of `slides.md` and Vite's `publicDir`, for the image checks of §3.6; without it, the compiler checks no image file and leaves root-relative image paths as written. The steps:
 
 1. `splitSlides` splits the source into the headmatter and the raw slides with their line numbers and their source text (frontmatter, body and notes as written, after the line-ending normalization). Each slide's `id` is the first 16 hexadecimal digits of the SHA-256 hash of its source text (D24).
 2. `extractNotes` removes each slide's trailing notes comment. `splitSteps` splits the rest at `<!-- step -->`.

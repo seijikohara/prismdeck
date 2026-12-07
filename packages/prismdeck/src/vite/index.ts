@@ -23,7 +23,12 @@ import {
 import { RESOLVED_IDS, resolvedModuleOf, virtualModuleOf, type VirtualModule } from './virtual.ts';
 
 export { compileDeck } from '../markdown/compile.ts';
-export type { CompileDeckOptions, CompiledDeck, CompileWarning } from '../markdown/compile.ts';
+export type {
+  CompileDeckOptions,
+  CompiledDeck,
+  CompileWarning,
+  ImageDirectories,
+} from '../markdown/compile.ts';
 export type { AssetRef } from '../markdown/assets.ts';
 export { PUBLIC_PATHS, VIRTUAL_IDS } from './virtual.ts';
 
@@ -99,14 +104,17 @@ interface EntryFile {
 class DeckSource {
   private readonly entry: () => EntryFile;
   private readonly config: PrismdeckConfig;
+  /** The public directory of the resolved configuration; null when the site has none. */
+  private readonly publicDir: () => string | null;
   private lastGood: CompiledDeck | null = null;
   private latest: Promise<CompiledDeck> | null = null;
   /** The number of compilations started; a result older than the latest one is not kept. */
   private started = 0;
 
-  constructor(entry: () => EntryFile, config: PrismdeckConfig) {
+  constructor(entry: () => EntryFile, config: PrismdeckConfig, publicDir: () => string | null) {
     this.entry = entry;
     this.config = config;
+    this.publicDir = publicDir;
   }
 
   /** Compiles the text that `read` returns and reports its warnings through `warn`. */
@@ -127,9 +135,15 @@ class DeckSource {
   ): Promise<CompiledDeck> {
     const { path, file } = this.entry();
     const source = await read();
+    const sourceDir = dirname(path);
     const compiled = resolveAssets(
-      await compileDeck({ source, file, config: this.config }),
-      dirname(path),
+      await compileDeck({
+        source,
+        file,
+        config: this.config,
+        imageDirectories: { sourceDir, publicDir: this.publicDir() },
+      }),
+      sourceDir,
     );
     for (const warning of compiled.warnings) {
       warn(formatWarning(warning));
@@ -187,12 +201,14 @@ export function prismdeck(options: PrismdeckPluginOptions = {}): Plugin[] {
   let root = normalizePath(process.cwd());
   let isBuild = false;
   let logger: Logger | null = null;
+  /** Vite's `publicDir`, resolved; null when the site has no public directory. */
+  let publicDir: string | null = null;
 
   const entry = (): EntryFile => {
     const path = normalizePath(resolve(root, options.entry ?? DEFAULT_ENTRY));
     return { path, file: normalizePath(relative(root, path)) };
   };
-  const deckSource = new DeckSource(entry, config);
+  const deckSource = new DeckSource(entry, config, () => publicDir);
 
   const presenterEnabled = (): boolean =>
     !isBuild || (options.presenter ?? config.presenter ?? false);
@@ -293,6 +309,8 @@ export function prismdeck(options: PrismdeckPluginOptions = {}): Plugin[] {
       root = normalizePath(resolved.root);
       isBuild = resolved.command === 'build';
       ({ logger } = resolved);
+      // Vite resolves `publicDir: false` to the empty string.
+      publicDir = resolved.publicDir === '' ? null : resolved.publicDir;
     },
 
     async buildStart() {

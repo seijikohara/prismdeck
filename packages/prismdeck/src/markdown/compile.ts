@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 import type { PrismdeckConfig, SlideKeys } from '../config/define.ts';
 import { DEFAULT_PRESET, PRESETS } from '../config/presets.ts';
@@ -13,7 +15,14 @@ import {
 } from '../config/validate.ts';
 import type { DeckData, NotesData, SlideData, SlideLayout } from '../deck-data.ts';
 import { assignAccents } from './accents.ts';
-import { extractAssets, findUndrawable, type AssetRef } from './assets.ts';
+import {
+  extractAssets,
+  findUndrawable,
+  MissingImageError,
+  type AssetRef,
+  type ImageFileCheck,
+  type MissingImage,
+} from './assets.ts';
 import { extractNotes, splitSteps } from './notes.ts';
 import {
   CODE_THEMES,
@@ -33,6 +42,17 @@ export interface CompileWarning {
   readonly message: string;
 }
 
+/** The directories that the local image sources of a deck name files in. */
+export interface ImageDirectories {
+  /** The directory of `slides.md`, which relative image paths resolve against. */
+  readonly sourceDir: string;
+  /**
+   * The directory whose files the site serves at its root, Vite's `publicDir`; null when the
+   * site has none.
+   */
+  readonly publicDir: string | null;
+}
+
 /** The input of {@link compileDeck}. */
 export interface CompileDeckOptions {
   /** The text of `slides.md`. */
@@ -41,6 +61,13 @@ export interface CompileDeckOptions {
   readonly file: string;
   /** The object that `deck.config.ts` default-exports. */
   readonly config: PrismdeckConfig;
+  /**
+   * The directories of the deck's images. With them, every relative image path must name a
+   * file, and a root-relative image path that names a file in `publicDir` becomes an asset
+   * import. Without them, the compiler checks no file and leaves root-relative paths as
+   * written.
+   */
+  readonly imageDirectories?: ImageDirectories;
 }
 
 /** The result of {@link compileDeck}. */
@@ -128,10 +155,69 @@ function slideTitle(slide: ParsedSlide, index: number): string {
   return slide.keys.title ?? firstHeadingText(slide.body) ?? `Slide ${index + FIRST_SLIDE_NUMBER}`;
 }
 
-/** Renders HTML and moves its relative image sources into `assets`. */
-function renderWithAssets(html: string, assets: AssetRef[]): string {
-  const extracted = extractAssets(html, assets.length);
+/** Whether `path` names a file; false for a directory or a path that does not exist. */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const PARENT_DIRECTORY = '..';
+
+/** Whether `path` lies inside `directory`. */
+function isInside(directory: string, path: string): boolean {
+  const fromDirectory = relative(directory, path);
+  return (
+    fromDirectory !== '' &&
+    fromDirectory !== PARENT_DIRECTORY &&
+    !fromDirectory.startsWith(`${PARENT_DIRECTORY}${sep}`) &&
+    !isAbsolute(fromDirectory)
+  );
+}
+
+/** The file check of the images of a deck in `directories`. */
+function imageFileCheck(directories: ImageDirectories): ImageFileCheck {
+  const { sourceDir, publicDir } = directories;
+  return {
+    relative: (path) => isFile(resolve(sourceDir, path)),
+    public: (path) => {
+      if (publicDir === null) {
+        return false;
+      }
+      // The path starts at the site root, which is the public directory.
+      const file = resolve(publicDir, `.${path}`);
+      return isInside(publicDir, file) && isFile(file);
+    },
+  };
+}
+
+/** Where {@link renderWithAssets} collects the images and the problems of a deck. */
+interface AssetCollector {
+  readonly file: string;
+  readonly files: ImageFileCheck | undefined;
+  readonly assets: AssetRef[];
+  readonly missing: MissingImage[];
+  readonly warnings: CompileWarning[];
+}
+
+/**
+ * Moves the local image sources of `html`, rendered for the slide at `line`, into the assets
+ * of `collector`, and records the images that name no file.
+ */
+function renderWithAssets(html: string, line: number, collector: AssetCollector): string {
+  const { file, assets } = collector;
+  const extracted = extractAssets(html, assets.length, collector.files);
   assets.push(...extracted.assets);
+  collector.missing.push(...extracted.missing.map((path) => ({ file, line, path })));
+  collector.warnings.push(
+    ...extracted.unresolved.map((path) => ({
+      file,
+      line,
+      message: `the image "${path}" names no file in the public directory; its root-relative URL stays as written`,
+    })),
+  );
   return extracted.html;
 }
 
@@ -169,6 +255,8 @@ async function createRenderer(
  * @throws {ConfigError} with the issues of the headmatter, of every slide, and of a `codeTheme`
  * that Shiki does not bundle.
  * @throws {SlidesSyntaxError} for a source that cannot be split into slides.
+ * @throws {MissingImageError} with every relative image path that names no file, when
+ * `imageDirectories` is given.
  */
 export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDeck> {
   const { source, file, config } = input;
@@ -193,25 +281,31 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
   const renderer = await createRenderer(slides, options.codeTheme);
 
   const warnings: CompileWarning[] = [];
-  const assets: AssetRef[] = [];
+  const collector: AssetCollector = {
+    file,
+    files:
+      input.imageDirectories === undefined ? undefined : imageFileCheck(input.imageDirectories),
+    assets: [],
+    missing: [],
+    warnings,
+  };
   const slideData = slides.map((slide, index): SlideData => {
     const { layout } = slide;
+    const { line } = slide.raw;
     const assigned = accents[index];
     if (assigned === undefined) {
       throw new Error(`no accent was assigned to slide ${index + FIRST_SLIDE_NUMBER}`);
     }
     if (layout === 'end' && slide.keys.effect !== undefined) {
-      warnings.push({ file, line: slide.raw.line, message: END_EFFECT_WARNING });
+      warnings.push({ file, line, message: END_EFFECT_WARNING });
     }
     const effect = layout === 'end' ? options.effect : (slide.keys.effect ?? options.effect);
-    const steps = slide.steps.map((step) => renderWithAssets(renderer.renderBlock(step), assets));
+    const steps = slide.steps.map((step) =>
+      renderWithAssets(renderer.renderBlock(step), line, collector),
+    );
     const slab = slide.keys.slab;
     for (const finding of steps.flatMap(findUndrawable)) {
-      warnings.push({
-        file,
-        line: slide.raw.line,
-        message: `HTML in Canvas does not draw ${finding}`,
-      });
+      warnings.push({ file, line, message: `HTML in Canvas does not draw ${finding}` });
     }
     return {
       id: slideId(slide.raw.source),
@@ -222,11 +316,16 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
       accent: assigned.accent,
       spectrum: assigned.spectrum,
       glyph: slide.keys.glyph ?? null,
-      slabHtml: slab === undefined ? null : renderWithAssets(renderer.renderInline(slab), assets),
+      slabHtml:
+        slab === undefined ? null : renderWithAssets(renderer.renderInline(slab), line, collector),
       recap: slide.keys.recap ?? false,
       steps,
     };
   });
+
+  if (collector.missing.length > 0) {
+    throw new MissingImageError(collector.missing);
+  }
 
   const deck: DeckData = {
     title: options.title ?? slideData[0]?.title ?? `Slide ${FIRST_SLIDE_NUMBER}`,
@@ -249,5 +348,5 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
   const sortedWarnings = [...unknownLanguageWarnings(slides, file), ...warnings].toSorted(
     (left, right) => left.line - right.line,
   );
-  return { deck, notes, assets, warnings: sortedWarnings };
+  return { deck, notes, assets: collector.assets, warnings: sortedWarnings };
 }

@@ -21,6 +21,7 @@ import type { PrismdeckConfig } from '../config/define.ts';
 import { DEFAULT_PRESET, PRESETS } from '../config/presets.ts';
 import { CONFIG_FILE, ConfigError } from '../config/validate.ts';
 import { VERSION } from '../index.ts';
+import { MissingImageError } from '../markdown/assets.ts';
 import { SlidesSyntaxError } from '../markdown/split.ts';
 import { prismdeck } from '../vite/index.ts';
 import { styleImports } from '../vite/modules.ts';
@@ -202,6 +203,7 @@ function isAuthorError(error: Error): boolean {
     error instanceof CliError ||
     error instanceof ConfigError ||
     error instanceof SlidesSyntaxError ||
+    error instanceof MissingImageError ||
     error.name === CAC_ERROR_NAME
   );
 }

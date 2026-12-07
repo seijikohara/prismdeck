@@ -89,7 +89,8 @@ Precedence: slide frontmatter, then headmatter, then `deck.config.ts`, then the 
 ## Code and images
 
 - Name the language after a code fence. `{1,3-4}` after it highlights lines; `// [!code ++]`, `// [!code highlight]` and `// [!code focus]` mark single lines.
-- Put images next to `slides.md` and use a relative path, such as `./images/chart.png`, or put them in `public/` and use a root path, such as `/logo.png`.
+- Put images next to `slides.md` and use a relative path, such as `./images/chart.png`, or put them in `public/` and use a root path, such as `/logo.png`. The build turns both into URLs that work when the site is served from a sub-path.
+- A relative image path that names no file stops the build. A root path that names no file in `public/` stays as written, and the build warns about it.
 - The canvas does not draw images or iframes from another origin, CSS `url()` references, or SVG `<use>` and `<pattern>`. The build warns about each of them.
 
 ## Checklist
