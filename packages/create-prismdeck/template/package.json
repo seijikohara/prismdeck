@@ -1,0 +1,16 @@
+{
+  "name": "prismdeck-deck",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "prismdeck dev",
+    "build": "prismdeck build",
+    "preview": "prismdeck preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

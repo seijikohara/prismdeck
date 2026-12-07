@@ -5,7 +5,8 @@ const config: UserConfig = defineConfig({
   format: 'esm',
   platform: 'node',
   fixedExtension: false,
-  dts: true,
+  // The package is an executable only; it exports no module, so it ships no declarations.
+  dts: false,
 });
 
 export default config;

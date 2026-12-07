@@ -1,8 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": ".",
-    "types": ["node", "vitest/globals"]
+    "types": ["node", "vitest/globals"],
+    "paths": {
+      "prismdeck/vite": ["../prismdeck/src/vite/index.ts"]
+    }
   },
   "include": ["src", "test", "*.config.ts", "package.json"]
 }
