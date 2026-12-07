@@ -5,9 +5,10 @@
  * (the latest request), so key presses during a move chain from its destination.
  *
  * In the canvas and static modes the deck joins its presenter channel (spec §8): it posts
- * `hello` when it opens, posts the position or the variant that its own input requests, and
- * follows the positions and variants that other windows post with its usual moves. The
- * audience window that the presenter opens also asks for full screen.
+ * `hello` when it opens, posts the position or the variant that its own input requests,
+ * answers the `hello` of another window with its position and variant, and follows the
+ * positions and variants that other windows post with its usual moves. The audience window
+ * that the presenter opens also asks for full screen.
  */
 import type { DeckData, Variant } from '../deck-data.ts';
 import { commandForKey, leavesKeyToTarget, type Command } from './deck/keys.ts';
@@ -342,16 +343,27 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
     old.element.remove();
   }
 
-  /** Follows a position or a variant that another window of the deck posted. */
+  /**
+   * Follows a position or a variant that another window of the deck posted, and answers the
+   * `hello` of a window that opens, such as a presenter reopened mid-talk, with the latest
+   * requested position and variant.
+   */
   function follow(message: SyncMessage): void {
-    if (message.type === 'position') {
-      goTo(clampPosition(message.position, deck));
-    } else if (message.type === 'variant') {
-      requestVariant(message.variant);
+    switch (message.type) {
+      case 'position':
+        goTo(clampPosition(message.position, deck));
+        break;
+      case 'variant':
+        requestVariant(message.variant);
+        break;
+      case 'hello':
+        sharePosition();
+        channel?.post({ type: 'variant', variant: navigator.target.variant });
+        break;
     }
   }
 
-  /** Joins the channel of the current deck; `hello` asks the presenter for its position. */
+  /** Joins the channel of the current deck; `hello` asks the other windows for their position. */
   function joinChannel(greet: boolean): DeckChannel | null {
     if (!canSync(options.channelFactory)) {
       return null;

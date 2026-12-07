@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { DeckData } from '../../../src/deck-data.ts';
 import type { ModeEnvironment } from '../../../src/runtime/detect.ts';
-import { mountDeck, type DeckHandle } from '../../../src/runtime/index.ts';
+import { mountDeck, mountPresenter, type DeckHandle } from '../../../src/runtime/index.ts';
 import {
   channelName,
   DeckChannel,
@@ -149,6 +149,65 @@ test('the audience follows position messages with its usual moves and posts its 
     { type: 'position', position: { slide: 2, step: 0 } },
     { type: 'variant', variant: 'keynote' },
   ]);
+});
+
+test('answers hello with its position and variant', async () => {
+  const other = presenter();
+  mount();
+  other.channel.post({ type: 'position', position: { slide: 2, step: 0 } });
+  await settle();
+  other.channel.post({ type: 'hello' });
+  await settle();
+  expect(withoutSender(other.seen)).toEqual([
+    { type: 'hello' },
+    { type: 'position', position: { slide: 2, step: 0 } },
+    { type: 'variant', variant: 'keynote' },
+  ]);
+});
+
+/** The presenter page's window: `window` with a location and a history of its own. */
+function presenterView(): Window {
+  const location = { href: new URL('presenter/', window.location.href).href, hash: '' };
+  const history = {
+    replaceState: (_state: unknown, _unused: string, hash: string) => {
+      location.hash = hash;
+    },
+  };
+  return new Proxy(window, {
+    get: (target, property) => {
+      if (property === 'location') {
+        return location;
+      }
+      return property === 'history' ? history : Reflect.get(target, property);
+    },
+  });
+}
+
+test('a presenter that mounts after the audience moved follows the audience', async () => {
+  const deckHandle = mount();
+  press('End');
+  await settle();
+  expect(deckHandle.view.slide).toBe(3);
+
+  const presenterRoot = document.createElement('div');
+  document.body.append(presenterRoot);
+  const presenterHandle = mountPresenter({
+    deck,
+    notes: { notes: deck.slides.map(() => null) },
+    root: presenterRoot,
+    view: presenterView(),
+    channelFactory: bus.factory,
+  });
+  try {
+    await settle();
+    expect(
+      presenterRoot.querySelector<HTMLElement>('.presenter-current .page')?.dataset.slide,
+    ).toBe('4');
+    // The answer moves the presenter only: the audience stays where it was.
+    expect(deckHandle.view.slide).toBe(3);
+  } finally {
+    presenterHandle.dispose();
+  }
 });
 
 test('clamps a position outside the deck and ignores other decks', async () => {

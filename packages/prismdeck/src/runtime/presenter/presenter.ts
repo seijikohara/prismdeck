@@ -5,9 +5,10 @@
  * The views are the slides' static DOM, laid out at the fixed stage size and scaled with a CSS
  * transform to the width of their box; the presenter uses no WebGPU. Keys and picks from the
  * slide list move the presenter at once and post the new position on the deck's channel; the
- * presenter follows the positions and variants that other windows post, and answers `hello`
- * with its position and variant. The position also lives in the presenter page's URL hash, so
- * a reload or a development remount keeps it.
+ * presenter follows the positions and variants that other windows post, including the answers
+ * to its own `hello`, and answers `hello` with its position and variant. The position also
+ * lives in the presenter page's URL hash, so a reload keeps it; a development remount passes
+ * the position of the presenter it replaces, clamped to the new deck.
  */
 import { stepCount, type DeckData, type NotesData, type Variant } from '../../deck-data.ts';
 import { commandForKey, leavesKeyToTarget, type Command } from '../deck/keys.ts';
@@ -45,10 +46,18 @@ export interface MountPresenterOptions {
   readonly view?: Window;
   /** Opens the port of the deck's channel; a `BroadcastChannel` by default. */
   readonly channelFactory?: ChannelFactory;
+  /**
+   * The position to show first, clamped to the deck; the position of the URL hash by default.
+   * A development remount passes the position of the presenter it replaces, so a deck that
+   * lost its last slides shows its new last slide, as the audience does.
+   */
+  readonly position?: Position;
 }
 
 /** The control of a mounted presenter. */
 export interface PresenterHandle {
+  /** The position that the presenter shows. */
+  readonly position: Position;
   /** Removes the presenter from its root, leaves the channel and stops listening to the page. */
   dispose(): void;
 }
@@ -157,7 +166,10 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   const { document } = view;
 
   const storage = storageOf(view);
-  let position: Position = parseHash(view.location.hash, deck);
+  let position: Position =
+    options.position === undefined
+      ? parseHash(view.location.hash, deck)
+      : clampPosition(options.position, deck);
   let variant: Variant = loadVariant(deck.settings.variant, storage);
   // A presenter that mounts after the first slide, such as on a reload mid-talk, counts from
   // the mount.
@@ -366,6 +378,9 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   channel?.post({ type: 'hello' });
 
   return {
+    get position(): Position {
+      return position;
+    },
     dispose(): void {
       if (disposed) {
         return;

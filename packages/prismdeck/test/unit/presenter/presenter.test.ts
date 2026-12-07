@@ -175,6 +175,25 @@ test('answers hello with its position and variant', async () => {
   ]);
 });
 
+test('a remount with a shorter deck keeps the position, clamped to the new deck', () => {
+  mount('#/3');
+  const previous = handle;
+  expect(previous?.position).toEqual({ slide: 2, step: 0 });
+  previous?.dispose();
+  // A development remount after the last slide was deleted, as the presenter entry does it.
+  handle = mountPresenter({
+    deck: makeDeck([{ steps: 1 }, { steps: 2 }]),
+    notes,
+    root,
+    view: window,
+    channelFactory: bus.factory,
+    ...(previous === null ? {} : { position: previous.position }),
+  });
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '2', step: '1' } });
+  expect(handle.position).toEqual({ slide: 1, step: 0 });
+  expect(location.hash).toBe('#/2');
+});
+
 test('the fixed-stage checkbox adds ?stage=fixed to the audience URL', async () => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   mount('#/2');

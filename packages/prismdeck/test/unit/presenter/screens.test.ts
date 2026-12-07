@@ -11,8 +11,11 @@ import {
 import { settle } from './fake-channel.ts';
 
 const URL = 'https://example.com/talk/index.html#/1';
-// The feature that opens the default-place window as its own window, not as a tab.
-const POPUP = 'popup';
+/** The available area of the presenter's screen. */
+const PRESENTER_SCREEN = { availWidth: 1440, availHeight: 900 };
+// The features that open the default-place window as its own window, not as a tab, at the
+// size of the presenter's screen, so that the audience page gets the canvas mode.
+const POPUP = 'popup,width=1440,height=900';
 
 function area(availLeft: number, availTop = 0): ScreenArea {
   return { availLeft, availTop, availWidth: 1920, availHeight: 1080 };
@@ -47,7 +50,10 @@ function opener(setup: OpenerSetup): AudienceOpener & {
       : Promise.resolve({ state: permission ?? 'prompt' }),
   );
   return {
-    screen: setup.isExtended === undefined ? {} : { isExtended: setup.isExtended },
+    screen:
+      setup.isExtended === undefined
+        ? PRESENTER_SCREEN
+        : { ...PRESENTER_SCREEN, isExtended: setup.isExtended },
     ...(permission === undefined ? {} : { navigator: { permissions: { query } } }),
     ...(setup.getScreenDetails === undefined ? {} : { getScreenDetails: setup.getScreenDetails }),
     open,

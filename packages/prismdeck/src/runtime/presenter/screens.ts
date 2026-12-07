@@ -9,6 +9,9 @@
  * (https://html.spec.whatwg.org/multipage/nav-history-apis.html#popup-window-is-requested),
  * where the browser puts new windows; without a feature, Chrome opens a tab of the
  * presenter's window, which hides the presenter and which `moveTo` and `resizeTo` cannot move.
+ * That window takes the available size of the presenter's screen, which needs no permission:
+ * the audience page chooses its mode once, at load, from its viewport, and a smaller default
+ * pop-up would keep the static display for the whole talk.
  * While the permission is still to be asked, the window moves to the other screen once the
  * user grants it. Full screen needs a user activation in the window itself, so the audience window asks
  * for it once at start and again on its first click, and shows a one-line prompt while no
@@ -31,10 +34,10 @@ export const FULLSCREEN_PROMPT = 'Click to enter full screen';
 const PROMPT_CLASS = 'fullscreen-prompt';
 
 /**
- * The `window.open` features of the audience window at the browser's default place: a window
+ * The `window.open` feature of the audience window at the browser's default place: a window
  * of its own, not a tab of the presenter's window.
  */
-const DEFAULT_PLACE_FEATURES = 'popup';
+const POPUP_FEATURE = 'popup';
 
 const FRAGMENT_DELIMITER = '#';
 
@@ -54,7 +57,7 @@ interface PermissionQuery {
 
 /** The members of a window that opening the audience window uses. */
 export interface AudienceOpener {
-  readonly screen: Pick<Screen, 'isExtended'>;
+  readonly screen: Pick<Screen, 'isExtended' | 'availWidth' | 'availHeight'>;
   readonly navigator?: { readonly permissions?: PermissionQuery };
   getScreenDetails?(): Promise<{
     readonly screens: readonly ScreenArea[];
@@ -126,16 +129,29 @@ function moveOver(opened: AudienceWindow, area: ScreenArea): void {
   }
 }
 
-/** Opens `url` in the audience window at the browser's default place, as a window of its own. */
+/**
+ * The `window.open` features of the audience window at the browser's default place: a window
+ * of its own, at the available size of the presenter's screen.
+ */
+function defaultPlaceFeatures(view: AudienceOpener): string {
+  const { availWidth, availHeight } = view.screen;
+  return [POPUP_FEATURE, `width=${availWidth}`, `height=${availHeight}`].join(',');
+}
+
+/**
+ * Opens `url` in the audience window at the browser's default place, as a window of its own
+ * at the available size of the presenter's screen.
+ */
 function openAtDefaultPlace(view: AudienceOpener, url: string): AudienceWindow | null {
-  return view.open(url, AUDIENCE_WINDOW_NAME, DEFAULT_PLACE_FEATURES);
+  return view.open(url, AUDIENCE_WINDOW_NAME, defaultPlaceFeatures(view));
 }
 
 /**
  * Opens `url` in the window named AUDIENCE_WINDOW_NAME. With more than one screen and the
  * granted `window-management` permission, the window opens over another screen, placed by
  * the `left`, `top`, `width` and `height` features. Otherwise it opens with the `popup`
- * feature, as a window of its own at the browser's default place, before anything else is
+ * feature and the available size of the presenter's screen, as a window of its own at the
+ * browser's default place, before anything else is
  * awaited, while the click's activation holds; when the permission is still to be asked, the
  * prompt follows, and a grant moves and resizes that window over another screen. Resolves the
  * window, or null when the browser blocked it.
