@@ -46,7 +46,8 @@ function openFence(line: string): Fence | null {
     return null;
   }
   const info = match[2] ?? '';
-  // The info string of a backtick fence cannot contain a backtick (CommonMark 4.5).
+  // The info string of a backtick fence cannot contain a backtick (CommonMark 0.31.2, 4.5
+  // Fenced code blocks: https://spec.commonmark.org/0.31.2/#fenced-code-blocks).
   if (marker.startsWith(BACKTICK) && info.includes(BACKTICK)) {
     return null;
   }

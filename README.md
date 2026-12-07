@@ -59,6 +59,8 @@ pnpm add prismdeck
 pnpm add -D vite
 ```
 
+Run the deck with the `prismdeck` CLI, for example from a script such as `"slides": "prismdeck dev slides/slides.md"`, rather than adding the Vite plugin of `prismdeck/vite` to the project's Vite configuration: the CLI loads and validates `deck.config.ts`, and builds the deck with a Vite configuration of its own.
+
 Prereleases are published under an npm dist-tag such as `beta` or `next` instead of `latest`, for example `pnpm add prismdeck@beta`.
 
 ## Configuration
@@ -144,6 +146,30 @@ Pause after the first step. Ask how long the last review took.
 | `recap`  | boolean                                         | `false`                                                  | On an `end` slide, adds a step with a tile per `default` slide that links to it                                                                       |
 
 An unknown key is an error that suggests the nearest known key.
+
+## Presenting
+
+The deck moves with the keyboard:
+
+| Key                            | Command                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `→` `Space` `PageDown` `Enter` | Next step or slide                                                                                 |
+| `←` `PageUp` `Shift+Space`     | Previous step or slide; a previous slide opens at its last step                                    |
+| `Home` `End`                   | First slide, last slide                                                                            |
+| `L`                            | Toggle the variant; stored in `localStorage` under `prismdeck:variant`                             |
+| `T`                            | Toggle the HUD (elapsed time)                                                                      |
+| `F`                            | Full screen                                                                                        |
+| `O`                            | Toggle the overview (canvas mode only); leaving returns to the slide the overview was entered from |
+| `Escape`                       | Leave the overview back to the slide it was entered from (canvas mode only)                        |
+| `?`                            | Key list                                                                                           |
+
+The URL hash names the position: `#/<slide>` for the first step of a slide and `#/<slide>/<step>` for a later step, both one-based.
+
+The presenter screen at `/presenter/` shows the current view, the next view, the notes of the current slide, the elapsed time and the slide list:
+
+- `prismdeck dev` and `prismdeck preview` serve the presenter screen. `prismdeck build` writes `presenter/index.html` and the notes only with `presenter: true` in `deck.config.ts`; without it, no file of the built site contains a note.
+- The **Open audience window** button opens the deck in a window of its own. The presenter and every window of the deck follow each other's moves over a `BroadcastChannel`, so a key in either window moves both.
+- The **Fixed 1920×1080 stage** checkbox opens the audience window with the stage laid out at 1920×1080 CSS px and scaled to the window.
 
 ## Browser support
 

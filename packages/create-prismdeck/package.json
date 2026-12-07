@@ -2,6 +2,18 @@
   "name": "create-prismdeck",
   "version": "0.0.0",
   "description": "Create a prismdeck project",
+  "keywords": [
+    "create",
+    "markdown",
+    "presentation",
+    "prismdeck",
+    "scaffold",
+    "slides"
+  ],
+  "homepage": "https://github.com/seijikohara/prismdeck#readme",
+  "bugs": {
+    "url": "https://github.com/seijikohara/prismdeck/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

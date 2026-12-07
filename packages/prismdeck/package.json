@@ -2,6 +2,20 @@
   "name": "prismdeck",
   "version": "0.0.0",
   "description": "Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas",
+  "keywords": [
+    "deck",
+    "html-in-canvas",
+    "markdown",
+    "presentation",
+    "slides",
+    "vite",
+    "vite-plugin",
+    "webgpu"
+  ],
+  "homepage": "https://github.com/seijikohara/prismdeck#readme",
+  "bugs": {
+    "url": "https://github.com/seijikohara/prismdeck/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

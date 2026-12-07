@@ -91,6 +91,13 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 - Do not edit `CHANGELOG.md` by hand. The release workflow writes it from the commit messages.
 - The `Quality` workflow must pass: build, typecheck, lint, format check, the tier 1 tests on Node.js 24 and 26, the package checks (`check:publishable`, `check:size`, knip), and the tier 2 and tier 3 tests.
 
+## Maintainer setup
+
+Some repository settings live on GitHub, not in a file of the repository. A maintainer sets them once:
+
+- Enable private vulnerability reporting in the repository's security settings (see [Configuring private vulnerability reporting for a repository](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)). `SECURITY.md`, `CODE_OF_CONDUCT.md` and the "Security vulnerability" link of the issue forms send reports to it; without the setting, GitHub accepts no private report.
+- Set up the releases: the `npm` environment, the release GitHub App and its credentials, as [Releases](#releases) describes.
+
 ## Releases
 
 Maintainers publish releases from GitHub Actions with the `Publish` workflow (`.github/workflows/publish.yml`). `prismdeck` and `create-prismdeck` share one version. Each release publishes both packages to npm with provenance through npm Trusted Publishing, so the workflow holds no npm token.
