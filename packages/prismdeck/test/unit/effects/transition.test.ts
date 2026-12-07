@@ -60,6 +60,14 @@ test('the screen-space transitions are the page moves but particles', () => {
   expect(isScreenTransitionId('grand-tour')).toBe(false);
 });
 
+test('page-curl samples the page leaving only on its face, so no text shows mirrored', () => {
+  // `uv0` is the point of the page leaving under the curled underside and the flipped part;
+  // sampling it there would draw that page's text mirrored.
+  const samples = TRANSITION_BODIES['page-curl'].match(/getFromColor\(\s*(\w+)\s*\)/g) ?? [];
+  expect(samples.length).toBeGreaterThan(0);
+  expect(samples.filter((call) => /\(\s*uv0\s*\)/.test(call))).toEqual([]);
+});
+
 test('every transition body defines fn transition(uv: vec2f) -> vec4f', () => {
   const programs = SCREEN_TRANSITION_IDS.map((id) => {
     const code = transitionSource(TRANSITION_BODIES[id]);
