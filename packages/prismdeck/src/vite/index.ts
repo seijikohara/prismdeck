@@ -3,6 +3,7 @@
  * notes, the theme and the two entry modules as virtual modules, answers the audience and
  * presenter pages, and updates the deck on a change of `slides.md`.
  */
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 
@@ -11,7 +12,7 @@ import { normalizePath, type Logger, type ModuleNode, type Plugin, type ViteDevS
 import type { PrismdeckConfig } from '../config/define.ts';
 import { DEFAULT_PRESET, PRESETS } from '../config/presets.ts';
 import { compileDeck, type CompiledDeck, type CompileWarning } from '../markdown/compile.ts';
-import { audienceHtml, presenterHtml } from './html.ts';
+import { audienceHtml, presenterHtml, PUBLIC_ICON, type PageOptions } from './html.ts';
 import {
   audienceModule,
   deckModule,
@@ -229,9 +230,15 @@ export function prismdeck(options: PrismdeckPluginOptions = {}): Plugin[] {
     logger?.warn(message);
   };
 
+  /** The page options: the icon of the public directory when it holds one. */
+  const pageOptions = (): PageOptions =>
+    publicDir !== null && existsSync(join(publicDir, PUBLIC_ICON)) ? { icon: PUBLIC_ICON } : {};
+
   async function pageHtml(page: Page, warn: (message: string) => void): Promise<string> {
     const { deck } = await deckSource.current(warn);
-    return page === 'audience' ? audienceHtml(deck) : presenterHtml(deck);
+    return page === 'audience'
+      ? audienceHtml(deck, pageOptions())
+      : presenterHtml(deck, pageOptions());
   }
 
   /**
@@ -243,7 +250,9 @@ export function prismdeck(options: PrismdeckPluginOptions = {}): Plugin[] {
       return await pageHtml(page, devWarn);
     } catch {
       const fallback = { title: entry().file, lang: config.lang ?? preset.options.lang };
-      return page === 'audience' ? audienceHtml(fallback) : presenterHtml(fallback);
+      return page === 'audience'
+        ? audienceHtml(fallback, pageOptions())
+        : presenterHtml(fallback, pageOptions());
     }
   }
 

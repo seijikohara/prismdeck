@@ -1,4 +1,4 @@
-import { audienceHtml, presenterHtml } from '../../../src/vite/html.ts';
+import { audienceHtml, presenterHtml, PUBLIC_ICON } from '../../../src/vite/html.ts';
 import { PUBLIC_PATHS } from '../../../src/vite/virtual.ts';
 
 test('escapes the title and sets lang', () => {
@@ -26,4 +26,23 @@ test('loads the presenter entry on the presenter page with the deck title', () =
   expect(html).toContain(`src="${PUBLIC_PATHS.presenter}"`);
   expect(html).not.toContain(PUBLIC_PATHS.audience);
   expect(html).toMatch(/<title>[^<]*Talk[^<]*<\/title>/);
+});
+
+test('declares an empty icon, so the browser requests no /favicon.ico', () => {
+  for (const html of [
+    audienceHtml({ title: 'T', lang: 'en' }),
+    presenterHtml({ title: 'T', lang: 'en' }),
+  ]) {
+    expect(html).toContain('<link rel="icon" href="data:,">');
+  }
+});
+
+test('links the icon of the public directory when the options name it', () => {
+  for (const html of [
+    audienceHtml({ title: 'T', lang: 'en' }, { icon: PUBLIC_ICON }),
+    presenterHtml({ title: 'T', lang: 'en' }, { icon: PUBLIC_ICON }),
+  ]) {
+    expect(html).toContain('<link rel="icon" href="/favicon.ico">');
+    expect(html).not.toContain('data:,');
+  }
 });

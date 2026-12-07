@@ -94,6 +94,9 @@ test(
     const presenter = await readFile(join(out, 'presenter/index.html'), 'utf8');
     expect(index).toMatch(/src="\.\/assets\/[^"]+\.js"/);
     expect(presenter).toMatch(/src="\.\.\/assets\/[^"]+\.js"/);
+    // Without public/favicon.ico, both pages declare an empty icon.
+    expect(index).toContain('<link rel="icon" href="data:,">');
+    expect(presenter).toContain('<link rel="icon" href="data:,">');
 
     const files = await listFiles(out);
     const stylesheets = files.filter((file) => file.endsWith('.css'));
@@ -163,6 +166,29 @@ test(
       /^assets\/.+\.svg$/.test(file),
     );
     expect(images).toHaveLength(3);
+  },
+  BUILD_TIMEOUT_MS,
+);
+
+test(
+  'links the favicon of public/ from both pages, relative to each page',
+  async () => {
+    const root = await copyFixture('basic');
+    await writeFile(join(root, 'public', 'favicon.ico'), '');
+    await build({
+      root,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [prismdeck({ presenter: true, runtime: STUB_RUNTIME })],
+      build: { outDir: OUT_DIR },
+    });
+    const out = join(root, OUT_DIR);
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain(
+      '<link rel="icon" href="./favicon.ico">',
+    );
+    expect(await readFile(join(out, 'presenter/index.html'), 'utf8')).toContain(
+      '<link rel="icon" href="../favicon.ico">',
+    );
   },
   BUILD_TIMEOUT_MS,
 );
