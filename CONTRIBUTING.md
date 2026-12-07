@@ -189,11 +189,11 @@ npm Trusted Publishing needs the packages to exist on npm, so the first release 
    npm publish "$out/create-prismdeck-0.1.0.tgz" --access public
    ```
 
-3. Register the workflow as the trusted publisher of each package (npm 11.15.0 or later; see the [`npm trust` documentation](https://docs.npmjs.com/cli/v11/commands/npm-trust)):
+3. Register the workflow as the trusted publisher of each package (npm 11.15.0 or later; see the [`npm trust` documentation](https://docs.npmjs.com/cli/v11/commands/npm-trust)). npm 12 requires `--allow-publish` or `--allow-stage-publish` when it creates a trust; `--allow-publish` lets the workflow run `npm publish`:
 
    ```sh
-   npm trust github prismdeck --repo seijikohara/prismdeck --file publish.yml --env npm
-   npm trust github create-prismdeck --repo seijikohara/prismdeck --file publish.yml --env npm
+   npm trust github prismdeck --repo seijikohara/prismdeck --file publish.yml --env npm --allow-publish
+   npm trust github create-prismdeck --repo seijikohara/prismdeck --file publish.yml --env npm --allow-publish
    ```
 
 4. Create the `npm` environment in the repository settings. Under "Deployment branches and tags", allow only the `main` branch, and optionally add required reviewers. npm Trusted Publishing checks the workflow file name and the environment, not the branch, and a branch can edit its own `publish.yml`, so this environment setting, not the `main` check of `validate`, is the control that keeps releases on `main`.
