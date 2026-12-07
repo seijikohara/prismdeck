@@ -196,6 +196,16 @@ jobs:
             exit 1
           fi
           action="$(node scripts/check-registry.mjs "$PACKAGE" "$VERSION" "${tarballs[0]}")"
+          # Any output but publish or skip, an empty one included, stops the run before the
+          # publish and before finalize, which would tag a version that npm may not hold.
+          case "$action" in
+            publish | skip) ;;
+            *)
+              printf 'check-registry.mjs printed: %q\n' "$action"
+              echo "::error::check-registry.mjs printed no known action for $PACKAGE; expected publish or skip"
+              exit 1
+              ;;
+          esac
           echo "action=$action" >> "$GITHUB_OUTPUT"
           echo "tarball=${tarballs[0]}" >> "$GITHUB_OUTPUT"
       # An empty NODE_AUTH_TOKEN makes a failed OIDC exchange surface as ENEEDAUTH.
@@ -259,6 +269,16 @@ jobs:
             exit 1
           fi
           action="$(node scripts/check-registry.mjs "$PACKAGE" "$VERSION" "${tarballs[0]}")"
+          # Any output but publish or skip, an empty one included, stops the run before the
+          # publish and before finalize, which would tag a version that npm may not hold.
+          case "$action" in
+            publish | skip) ;;
+            *)
+              printf 'check-registry.mjs printed: %q\n' "$action"
+              echo "::error::check-registry.mjs printed no known action for $PACKAGE; expected publish or skip"
+              exit 1
+              ;;
+          esac
           echo "action=$action" >> "$GITHUB_OUTPUT"
           echo "tarball=${tarballs[0]}" >> "$GITHUB_OUTPUT"
       # An empty NODE_AUTH_TOKEN makes a failed OIDC exchange surface as ENEEDAUTH.

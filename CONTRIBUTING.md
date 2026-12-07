@@ -29,20 +29,20 @@ Contributions follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security 
 
 Run the commands from the repository root.
 
-| Command                          | Action                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------- |
-| `pnpm build`                     | Builds every package with tsdown                                                 |
-| `pnpm test`                      | Runs the tier 1 tests of every package                                           |
-| `pnpm test:browser`              | Runs the tier 2 tests in Chrome                                                  |
-| `pnpm test:e2e`                  | Runs the tier 3 tests                                                            |
-| `pnpm typecheck`                 | Type-checks every package and the end-to-end tests with `tsc --noEmit`           |
-| `pnpm lint`                      | Lints with oxlint, including type-aware rules                                    |
-| `pnpm format`                    | Formats with oxfmt                                                               |
-| `pnpm format:check`              | Checks the formatting without writing                                            |
-| `pnpm knip`                      | Reports unused files, exports and dependencies                                   |
-| `pnpm check:publishable`         | Checks that the packed packages contain no `workspace:` or `catalog:` specifiers |
-| `pnpm check:size`                | Checks the gzip size of each package's `dist/`                                   |
-| `node --test scripts/*.test.mjs` | Runs the tests of the repository scripts                                         |
+| Command                          | Action                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `pnpm build`                     | Builds every package with tsdown                                                                             |
+| `pnpm test`                      | Runs the tier 1 tests of every package                                                                       |
+| `pnpm test:browser`              | Runs the tier 2 tests in Chrome                                                                              |
+| `pnpm test:e2e`                  | Runs the tier 3 tests                                                                                        |
+| `pnpm typecheck`                 | Type-checks every package and the end-to-end tests with `tsc --noEmit`                                       |
+| `pnpm lint`                      | Lints with oxlint, including type-aware rules                                                                |
+| `pnpm format`                    | Formats with oxfmt                                                                                           |
+| `pnpm format:check`              | Checks the formatting without writing                                                                        |
+| `pnpm knip`                      | Reports unused files, exports and dependencies                                                               |
+| `pnpm check:publishable`         | Checks that the packed packages contain no `workspace:` or `catalog:` specifiers and no local absolute paths |
+| `pnpm check:size`                | Checks the gzip size of each package's `dist/`                                                               |
+| `node --test scripts/*.test.mjs` | Runs the tests of the repository scripts                                                                     |
 
 Type checking and type-aware lint read the built declarations of workspace dependencies, so run `pnpm build` before `pnpm typecheck` and `pnpm lint`. The build also runs publint on both packages and arethetypeswrong on `prismdeck`; an error of either fails it.
 
@@ -132,7 +132,7 @@ The workflow releases the versions after the first release, which is manual (see
 - The previous release tag is the latest `v*` tag reachable from the commit that the run releases, prereleases included. A stable release after a prerelease, such as `1.0.0` after `1.0.0-beta.2`, lists only the commits since that prerelease.
 - A `skip-git` release leaves no tag and no version commit: `main` keeps the previous version in its `package.json` files, and the commits of that release appear in the changelog section of the next release that runs `finalize`.
 - `finalize` adds the release commit on top of the commit that the run started from. When `main` moves during the run, the push fails after both packages are published; add the version commit, the tag and the GitHub release by hand then. When `finalize` fails for another reason, fix the cause and re-run the failed job.
-- Integrity rule: before each publish, `scripts/check-registry.mjs` compares the sha512 integrity of the tarball with `npm view <package>@<version> dist.integrity`. The job publishes when npm answers E404, skips the publish when npm holds the version with the same integrity, and fails before any write when npm holds the version with another integrity or `npm view` fails otherwise.
+- Integrity rule: before each publish, `scripts/check-registry.mjs` compares the sha512 integrity of the tarball with `npm view <package>@<version> dist.integrity`. The job publishes when npm answers E404, skips the publish when npm holds the version with the same integrity, and fails before any write when npm holds the version with another integrity or `npm view` fails otherwise. The job also fails before any write when the script prints anything but `publish` or `skip`, an empty output included, so that `finalize` never tags a version that npm may not hold.
 - When a publish job fails, fix the cause and use "Re-run failed jobs" on the run. The rerun reuses the packed tarballs and the outputs of the jobs that passed, so the integrity rule skips the package that npm already holds. "Re-run failed jobs" works only while the `packages` artifact exists, which is 7 days after the run. After that, start a new run with the same version only when `main` has not moved since the failed run; a new run builds from the current `main`, and the integrity rule fails a run whose tarball differs from the one npm holds.
 
 ### Prereleases
