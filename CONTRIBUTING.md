@@ -35,7 +35,7 @@ Run the commands from the repository root.
 | `pnpm test`                      | Runs the tier 1 tests of every package                                           |
 | `pnpm test:browser`              | Runs the tier 2 tests in Chrome                                                  |
 | `pnpm test:e2e`                  | Runs the tier 3 tests                                                            |
-| `pnpm typecheck`                 | Type-checks every package with `tsc --noEmit`                                    |
+| `pnpm typecheck`                 | Type-checks every package and the end-to-end tests with `tsc --noEmit`           |
 | `pnpm lint`                      | Lints with oxlint, including type-aware rules                                    |
 | `pnpm format`                    | Formats with oxfmt                                                               |
 | `pnpm format:check`              | Checks the formatting without writing                                            |
@@ -44,7 +44,17 @@ Run the commands from the repository root.
 | `pnpm check:size`                | Checks the gzip size of each package's `dist/`                                   |
 | `node --test scripts/*.test.mjs` | Runs the tests of the repository scripts                                         |
 
-Type checking and type-aware lint read the built declarations of workspace dependencies, so run `pnpm build` before `pnpm typecheck` and `pnpm lint`.
+Type checking and type-aware lint read the built declarations of workspace dependencies, so run `pnpm build` before `pnpm typecheck` and `pnpm lint`. The build also runs publint on both packages and arethetypeswrong on `prismdeck`; an error of either fails it.
+
+### End-to-end tests
+
+The tier 2 and tier 3 tests run in the installed Google Chrome. Install it once with Playwright when it is missing:
+
+```sh
+pnpm exec playwright install chrome
+```
+
+`pnpm test:e2e` starts two servers: `prismdeck preview` of `examples/basic` on port 4173, and `examples/basic/dist/` as `pnpm build` writes it on port 4174. Run `pnpm build` first. Outside CI, a server that already listens on either port is reused. A failed run writes its report to `playwright-report/`; open it with `pnpm exec playwright show-report`.
 
 ## Test tiers
 
@@ -79,7 +89,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 - Add or update tests for every change of behavior.
 - Update `README.md`, `CONTRIBUTING.md` and `AGENTS.md` when a change affects what they describe.
 - Do not edit `CHANGELOG.md` by hand. The release workflow writes it from the commit messages.
-- The `Quality` workflow must pass: build, typecheck, lint, format check, and the tier 1 tests on Node.js 24 and 26.
+- The `Quality` workflow must pass: build, typecheck, lint, format check, the tier 1 tests on Node.js 24 and 26, the package checks (`check:publishable`, `check:size`, knip), and the tier 2 and tier 3 tests.
 
 ## Releases
 

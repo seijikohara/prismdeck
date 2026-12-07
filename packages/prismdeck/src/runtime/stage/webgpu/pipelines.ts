@@ -37,7 +37,7 @@ export interface ComputeProgram {
 }
 
 /** How a draw combines its premultiplied color with its target; 'replace' writes it as it is. */
-export type PipelineBlend = 'replace' | 'over' | 'multiply' | 'additive';
+type PipelineBlend = 'replace' | 'over' | 'multiply' | 'additive';
 
 export interface PipelineKey {
   readonly program: StageProgram;

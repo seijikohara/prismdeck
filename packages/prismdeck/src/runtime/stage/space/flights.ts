@@ -60,7 +60,7 @@ import {
 } from './math.ts';
 
 /** The camera paths of page moves. */
-export type FlightId = 'swoop';
+type FlightId = 'swoop';
 
 /** Any move the camera can make. */
 type MoveId = PageMoveId | FixedMoveId;

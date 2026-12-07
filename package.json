@@ -10,16 +10,17 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "test:browser": "pnpm -r --if-present test:browser",
-    "test:e2e": "echo not configured",
-    "typecheck": "pnpm -r typecheck",
+    "test:e2e": "playwright test",
+    "typecheck": "pnpm -r typecheck && tsc --noEmit",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "knip": "knip",
-    "check:publishable": "echo not configured",
-    "check:size": "echo not configured"
+    "check:publishable": "node scripts/check-publishable.mjs",
+    "check:size": "node scripts/check-size.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "catalog:",
     "@types/node": "catalog:",
     "knip": "catalog:",
     "lefthook": "catalog:",

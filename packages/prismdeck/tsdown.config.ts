@@ -18,6 +18,9 @@ const config: UserConfig = defineConfig({
   plugins: [rawPlugin()],
   // The Vite plugin imports the runtime style sheets by path from dist/runtime/styles/.
   copy: [{ from: 'src/runtime/styles/*.css', to: 'dist/runtime/styles' }],
+  // The packed package is checked after each build; an error of either check fails the build.
+  publint: true,
+  attw: { profile: 'esm-only', level: 'error' },
 });
 
 export default config;

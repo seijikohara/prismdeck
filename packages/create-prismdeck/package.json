@@ -30,6 +30,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "prismdeck": "workspace:*",
+    "publint": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",

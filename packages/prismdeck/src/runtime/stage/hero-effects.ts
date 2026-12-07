@@ -39,9 +39,9 @@ export interface EffectColors {
  * The rest pose of the slab, as `.slab-frame` sets it:
  * `perspective(110u) rotateX(26deg) rotateZ(-3.5deg)` about `50% 0`.
  */
-export const SLAB_PERSPECTIVE_U = 110;
-export const SLAB_REST_TILT_X_DEG = 26;
-export const SLAB_REST_TILT_Z_DEG = -3.5;
+const SLAB_PERSPECTIVE_U = 110;
+const SLAB_REST_TILT_X_DEG = 26;
+const SLAB_REST_TILT_Z_DEG = -3.5;
 
 /** The largest extra tilt toward the pointer, per axis, in degrees. */
 export const SLAB_MAX_TILT_DEG = { x: 6, y: 9 } as const;

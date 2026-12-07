@@ -47,7 +47,7 @@ export const FAKE_CANVAS_FORMAT: GPUTextureFormat = 'bgra8unorm';
 const FAKE_CANVAS_SIZE = { width: 1920, height: 1080 } as const;
 
 /** A pipeline build the fake device started, of a render or a compute pipeline. */
-export interface FakeBuild<Descriptor = GPURenderPipelineDescriptor> {
+interface FakeBuild<Descriptor = GPURenderPipelineDescriptor> {
   readonly descriptor: Descriptor;
   /** Settled by `finishBuilds`, or at once without `holdBuilds`. */
   settled: boolean;
@@ -56,7 +56,7 @@ export interface FakeBuild<Descriptor = GPURenderPipelineDescriptor> {
 }
 
 /** A `writeBuffer` call: the buffer's label, the byte offset, and the floats written. */
-export interface FakeWrite {
+interface FakeWrite {
   readonly buffer: string;
   readonly offset: number;
   readonly data: readonly number[];

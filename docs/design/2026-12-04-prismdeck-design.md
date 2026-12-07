@@ -560,7 +560,7 @@ The `neon` preset (§4) sets the color tokens and the faces below. The contrast 
 | Type definitions | `@types/*` | one group named "type definitions" |
 - `scripts/check-publishable.mjs` packs each package with `pnpm pack` and fails when a packed `package.json` contains `workspace:` or `catalog:`.
 - `scripts/check-size.mjs` fails when the gzip size of all `.js` files of a package's `dist/` exceeds its limit: `prismdeck` 160 kB, `create-prismdeck` 20 kB. A change of a limit states its reason in the commit message.
-- `quality.yml` runs on pull requests and on `main`: install, typecheck, build, lint, format check, tier 1 tests on Node 24 and 26, `check:publishable`, `check:size`, knip, then tiers 2 and 3 (GPU tests skip without an adapter).
+- `quality.yml` runs on pull requests and on `main`: install, build, typecheck, lint, format check, tier 1 tests on Node 24 and 26, `check:publishable`, `check:size`, knip, then tiers 2 and 3 (GPU tests skip without an adapter).
 
 ### 13. Release
 

@@ -6,7 +6,7 @@ allowBuilds:
   lefthook: false
 
 catalog:
-  '@arethetypeswrong/cli': ^0.18.5
+  '@arethetypeswrong/core': ^0.18.5
   '@clack/prompts': ^1.9.0
   '@fontsource/dela-gothic-one': 5.3.0
   '@fontsource/m-plus-1-code': 5.3.1
