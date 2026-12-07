@@ -28,10 +28,9 @@ const SHADOW_FALLOFF = 0.5;
 // Shadow of the flipped sheet on the face still lying flat.
 const SHEET_SHADOW_REACH = 0.035;
 const SHEET_SHADOW_DEPTH = 0.45;
-// Underside: base level, show-through of the printed side, the highlight on the roll and the
-// light running along it.
+// Underside: base level, the highlight on the roll and the light running along it. The underside
+// never samples the printed side, so no text of the page leaving appears mirrored.
 const UNDERSIDE_LEVEL = 0.018;
-const SHOW_THROUGH = 0.1;
 const HIGHLIGHT_ANGLE = 2.7;
 const HIGHLIGHT_WIDTH = 0.2;
 const HIGHLIGHT_GAIN = 1.45;
@@ -121,7 +120,7 @@ fn transition(uv: vec2f) -> vec4f {
     if (s0 >= 0.0 && insideStage(uv0)) {
       let facing = -cos(angle);
       let highlight = gaussian((angle - HIGHLIGHT_ANGLE) / HIGHLIGHT_WIDTH);
-      var color = vec3f(UNDERSIDE_LEVEL) + getFromColor(uv0).rgb * SHOW_THROUGH * facing;
+      var color = vec3f(UNDERSIDE_LEVEL);
       color += light * (SHEEN_GAIN * facing * facing + HIGHLIGHT_GAIN * highlight) * fade;
       color += mix(light, WHITE, RUNNER_WHITE) * highlight * running * RUNNER_GAIN * fade;
       let edge = edgeDistance(s0, uv0, extent);
@@ -145,7 +144,7 @@ fn transition(uv: vec2f) -> vec4f {
     let s0 = 2.0 * fold - s - PI * radius;
     let uv0 = (corner + direction * (s0 + sMin) + across * w) / extent;
     if (s0 >= 0.0 && insideStage(uv0)) {
-      var color = vec3f(UNDERSIDE_LEVEL) + getFromColor(uv0).rgb * SHOW_THROUGH;
+      var color = vec3f(UNDERSIDE_LEVEL);
       let reflection = exp(-(s - fold) / REFLECTION_REACH);
       color += light * reflection * REFLECTION_GAIN * fade;
       let edge = edgeDistance(s0, uv0, extent);
