@@ -97,6 +97,18 @@ Some repository settings live on GitHub, not in a file of the repository. A main
 
 - Enable private vulnerability reporting in the repository's security settings (see [Configuring private vulnerability reporting for a repository](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)). `SECURITY.md`, `CODE_OF_CONDUCT.md` and the "Security vulnerability" link of the issue forms send reports to it; without the setting, GitHub accepts no private report.
 - Set up the releases: the `npm` environment, the release GitHub App and its credentials, as [Releases](#releases) describes.
+- Set the Pages source to GitHub Actions in the repository's Pages settings, as [The demo site](#the-demo-site) describes.
+
+## The demo site
+
+The `Pages` workflow (`.github/workflows/pages.yml`) deploys the sample deck to GitHub Pages at <https://seijikohara.github.io/prismdeck/>. It runs on every push to `main` and on a manual run from the Actions tab.
+
+- The `build` job builds the packages, then builds `examples/basic` with its own `deck.config.ts`, so the site holds no presenter page and no note. It uploads `examples/basic/dist` as the Pages artifact.
+- The `deploy` job deploys the artifact in the `github-pages` environment.
+- Runs share one concurrency group and do not cancel each other, so a deployment in progress finishes before the next starts.
+- The build emits relative URLs (`base: './'`), so the deck runs under the `/prismdeck/` sub-path without a base setting.
+
+The workflow deploys only after a maintainer sets the Pages source to **GitHub Actions** once, in the repository's Pages settings.
 
 ## Releases
 
