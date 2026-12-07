@@ -1,5 +1,9 @@
 # prismdeck
 
+[![npm: prismdeck](https://img.shields.io/npm/v/prismdeck?label=prismdeck)](https://www.npmjs.com/package/prismdeck)
+[![npm: create-prismdeck](https://img.shields.io/npm/v/create-prismdeck?label=create-prismdeck)](https://www.npmjs.com/package/create-prismdeck)
+[![License: MIT](https://img.shields.io/npm/l/prismdeck)](LICENSE)
+
 Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
 
 ## What it is
@@ -45,6 +49,17 @@ pnpm dev
 | `prismdeck preview [entry]` | Builds the deck with the presenter screen and serves it on port 4173 |
 
 `entry` defaults to `slides.md` in the current directory.
+
+## Install
+
+`pnpm create prismdeck` starts a new project. To add prismdeck to an existing project, install it and its peer dependency Vite:
+
+```sh
+pnpm add prismdeck
+pnpm add -D vite
+```
+
+Prereleases are published under an npm dist-tag such as `beta` or `next` instead of `latest`, for example `pnpm add prismdeck@beta`.
 
 ## Configuration
 

@@ -21,7 +21,7 @@ const LOCAL_PROTOCOLS = ['workspace:', 'catalog:'];
 const PACKAGES_DIR = fileURLToPath(new URL('../packages/', import.meta.url));
 
 /** The path of package.json inside a tarball that `pnpm pack` writes. */
-const PACKED_MANIFEST = 'package/package.json';
+export const PACKED_MANIFEST = 'package/package.json';
 
 /**
  * Returns `<name>@<specifier>` for each dependency of a package.json whose specifier uses a
