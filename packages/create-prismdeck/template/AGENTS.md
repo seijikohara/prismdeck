@@ -31,13 +31,14 @@ Guide for coding agents that write or edit this prismdeck deck. prismdeck turns 
 
 - The frontmatter at the top of the file (the headmatter) holds the deck keys and the keys of the first slide.
 - A line `---` separates slides. When the line right after a separator looks like `key: value`, the lines up to the next `---` are the YAML frontmatter of that slide.
+- Write the first key line of a slide's frontmatter on the line right after `---`, with no blank line between them. After a blank line, the key lines become body text.
 - A `---` inside a fenced code block or inside an HTML comment does not separate slides.
 - Use `***` for a horizontal rule, because `---` separates slides.
 - `<!-- step -->` on a line of its own splits a slide into steps. Each step is a card; the next key press moves to the next card.
 - The last HTML comment of a slide, when only whitespace follows it, holds the speaker notes. Notes are Markdown. `<!-- step -->` never becomes a note.
 - Quote YAML values that start with `#` or contain `: `, for example `glyph: '#'` and `accent: '#00f0e0'`.
 
-```markdown
+```text
 ---
 title: Release notes
 lang: en
@@ -48,7 +49,6 @@ lang: en
 What changed this month
 
 ---
-
 title: Faster search
 glyph: S
 slab: Search returns in **half** the time.
@@ -76,7 +76,7 @@ Show the search box before the second step.
 | `title`  | string                                            | Text of the first heading, else `Slide <n>` | Name in the header, the presenter list and the label above the content                       |
 | `effect` | `random` or a move id                             | The deck's `effect`                         | The page move into this slide. Ignored with a warning on an `end` slide                      |
 | `accent` | `'#rrggbb'`, `['#rrggbb', '#rrggbb']`, `spectrum` | Assigned from the preset's colors           | The slide's two-color gradient, or the full spectrum                                         |
-| `glyph`  | one character                                     | none                                        | The `monolith` hero: one large character drawn as a neon tube                                |
+| `glyph`  | one grapheme                                      | none                                        | The `monolith` hero: one large character drawn as a neon tube                                |
 | `slab`   | inline Markdown                                   | none                                        | The `keynote` hero: text on a tilted slab with a glowing rim                                 |
 | `recap`  | `true`, `false`                                   | `false`                                     | On an `end` slide, adds a step with a link tile per `default` slide                          |
 
@@ -126,15 +126,17 @@ The build prints a warning for each of them. Keep every image local, as describe
 
 ## Keys during the talk
 
-| Key                            | Command                                 |
-| ------------------------------ | --------------------------------------- |
-| `→` `Space` `PageDown` `Enter` | Next step or slide                      |
-| `←` `PageUp` `Shift+Space`     | Previous step or slide                  |
-| `Home` `End`                   | First slide, last slide                 |
-| `L`                            | Switch between `keynote` and `monolith` |
-| `O`                            | Overview                                |
-| `F`                            | Full screen                             |
-| `?`                            | Key list                                |
+| Key                            | Command                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `→` `Space` `PageDown` `Enter` | Next step or slide                                                                                 |
+| `←` `PageUp` `Shift+Space`     | Previous step or slide; a previous slide opens at its last step                                    |
+| `Home` `End`                   | First slide, last slide                                                                            |
+| `L`                            | Toggle the variant; stored in `localStorage` under `prismdeck:variant`                             |
+| `T`                            | Toggle the HUD (elapsed time)                                                                      |
+| `F`                            | Full screen                                                                                        |
+| `O`                            | Toggle the overview (canvas mode only); leaving returns to the slide the overview was entered from |
+| `Escape`                       | Leave the overview back to the slide it was entered from (canvas mode only)                        |
+| `?`                            | Key list                                                                                           |
 
 ## Checklist
 

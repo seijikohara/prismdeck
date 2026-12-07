@@ -39,7 +39,8 @@ const USAGE = `Usage: create-prismdeck [dir] [--yes]
 Creates a prismdeck project in dir (default: ${DEFAULT_TARGET_DIR}).
 
 Options:
-  -y, --yes   Accept the defaults without prompts; never write into a non-empty directory
+  -y, --yes   Accept the defaults without prompts: skip the install and never write into a
+              non-empty directory
   -h, --help  Show this message`;
 
 const MESSAGES = {
@@ -53,13 +54,33 @@ const MESSAGES = {
   installFailed: (packageManager: PackageManager): string =>
     `${packageManager} install failed. Run it again in the project directory.`,
   cancelled: 'Cancelled.',
+  scaffoldFailed: (dir: string, reason: string): string =>
+    `Could not create the project in ${dir}: ${reason}`,
   done: (dir: string): string => `Created a prismdeck project in ${dir}.`,
   nextSteps: 'Next steps:',
 } as const;
 
-/** A path in a shell command, quoted when it holds characters that a shell treats specially. */
-function shellPath(path: string): string {
-  return /^[\w./-]+$/.test(path) ? path : JSON.stringify(path);
+/** A path that every shell reads as written, so it needs no quotes. */
+const PLAIN_PATH_PATTERN = /^[\w./-]+$/;
+const WINDOWS_PLATFORM: NodeJS.Platform = 'win32';
+const SINGLE_QUOTE = "'";
+/** Ends a single-quoted POSIX string, adds an escaped `'`, and starts a new single-quoted one. */
+const ESCAPED_SINGLE_QUOTE = "'\\''";
+
+/**
+ * A path in a shell command of the next steps. A path of letters, digits, `_`, `.`, `/` and `-`
+ * stays as written. On Windows the path goes in double quotes, which cannot occur in a Windows
+ * path. On POSIX the path goes in single quotes, inside which a shell expands neither `$` nor
+ * backticks, and each `'` in the path becomes `'\''`.
+ */
+export function shellPath(path: string, platform: NodeJS.Platform): string {
+  if (PLAIN_PATH_PATTERN.test(path)) {
+    return path;
+  }
+  if (platform === WINDOWS_PLATFORM) {
+    return `"${path}"`;
+  }
+  return `${SINGLE_QUOTE}${path.replaceAll(SINGLE_QUOTE, ESCAPED_SINGLE_QUOTE)}${SINGLE_QUOTE}`;
 }
 
 interface ParsedArgs {
@@ -150,19 +171,27 @@ export async function runCli(args: readonly string[], context: CliContext): Prom
     return EXIT_SUCCESS;
   }
 
-  await scaffold({
-    targetDir,
-    projectName: toValidPackageName(basename(targetDir)),
-    version: VERSION,
-    templateDir: TEMPLATE_DIR,
-  });
+  try {
+    await scaffold({
+      targetDir,
+      projectName: toValidPackageName(basename(targetDir)),
+      version: VERSION,
+      templateDir: TEMPLATE_DIR,
+    });
+  } catch (error) {
+    // A file system error, such as EACCES, or a target path that is a file, ends the command.
+    context.stderr(
+      MESSAGES.scaffoldFailed(shownDir, error instanceof Error ? error.message : String(error)),
+    );
+    return EXIT_FAILURE;
+  }
   const installed = install && (await context.install(packageManager, targetDir));
   if (install && !installed) {
     context.stderr(MESSAGES.installFailed(packageManager));
   }
 
   const steps = [
-    ...(shownDir === '.' ? [] : [`cd ${shellPath(shownDir)}`]),
+    ...(shownDir === '.' ? [] : [`cd ${shellPath(shownDir, process.platform)}`]),
     ...(installed ? [] : [`${packageManager} install`]),
     `${packageManager} run dev`,
   ];

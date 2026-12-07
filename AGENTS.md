@@ -28,7 +28,7 @@ Run the commands from the repository root.
 | `pnpm test`                         | Runs the tier 1 tests                                                 |
 | `pnpm test:browser`                 | Runs the tier 2 tests in Chrome                                       |
 | `pnpm test:e2e`                     | Runs the tier 3 tests                                                 |
-| `pnpm typecheck`                    | Type-checks every package                                             |
+| `pnpm typecheck`                    | Type-checks every package; run `pnpm build` first                     |
 | `pnpm lint`                         | Lints with oxlint, including type-aware rules; run `pnpm build` first |
 | `pnpm format` / `pnpm format:check` | Formats with oxfmt, or checks the formatting                          |
 | `pnpm knip`                         | Reports unused files, exports and dependencies                        |

@@ -25,9 +25,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
+      # Type checking and type-aware lint read the built declarations of workspace dependencies,
+      # so both run after the build.
       - run: pnpm build
-      # Type-aware lint reads the built declarations of workspace dependencies, so it runs after the build.
+      - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check
       - run: node --test scripts/*.test.mjs

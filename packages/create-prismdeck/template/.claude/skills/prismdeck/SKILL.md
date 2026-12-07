@@ -12,13 +12,14 @@ A prismdeck project holds the slides in `slides.md` and the deck settings in `de
 
 - The frontmatter at the top of `slides.md` (the headmatter) holds the deck keys and the keys of slide 1.
 - A line `---` separates slides. YAML lines right after a separator, up to the next `---`, are the frontmatter of that slide.
+- Write the first key line of a slide's frontmatter on the line right after `---`, with no blank line between them. After a blank line, the key lines become body text.
 - `---` inside a fenced code block or an HTML comment does not separate slides.
 - `***` draws a horizontal rule.
 - `<!-- step -->` on a line of its own splits a slide into steps.
 - The last HTML comment of a slide holds its speaker notes, in Markdown.
 - Quote YAML values that start with `#`: `glyph: '#'`, `accent: '#00f0e0'`.
 
-```markdown
+```text
 ---
 title: Quarterly review
 ---
@@ -26,7 +27,6 @@ title: Quarterly review
 # Quarterly review
 
 ---
-
 title: Results
 slab: Revenue grew **twelve** percent.
 glyph: R
@@ -46,7 +46,6 @@ Pause before the list.
 -->
 
 ---
-
 layout: end
 recap: true
 ---
@@ -62,7 +61,7 @@ recap: true
 | `title`  | string                                            | Text of the first heading, else `Slide <n>` |
 | `effect` | `random` or a move id; ignored on an `end` slide  | The deck's `effect`                         |
 | `accent` | `'#rrggbb'`, `['#rrggbb', '#rrggbb']`, `spectrum` | Assigned from the preset's colors           |
-| `glyph`  | one character, the `monolith` hero                | none                                        |
+| `glyph`  | one grapheme, the `monolith` hero                 | none                                        |
 | `slab`   | inline Markdown, the `keynote` hero               | none                                        |
 | `recap`  | `true`, `false`; link tiles on an `end` slide     | `false`                                     |
 

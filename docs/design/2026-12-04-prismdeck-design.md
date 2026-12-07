@@ -511,7 +511,7 @@ The `neon` preset (§4) sets the color tokens and the faces below. The contrast 
 
 `create-prismdeck` follows create-vite 9.4.0 (<https://github.com/vitejs/vite/blob/main/packages/create-vite/src/index.ts>): a bundled template, `@clack/prompts` 1.9.0, and tsdown.
 
-- Usage: `pnpm create prismdeck [dir]`. Prompts: project directory (default `prismdeck-deck`); confirmation before writing into a non-empty directory; install dependencies now. `--yes` accepts the defaults and never overwrites a non-empty directory.
+- Usage: `pnpm create prismdeck [dir]`. Prompts: project directory (default `prismdeck-deck`); confirmation before writing into a non-empty directory; install dependencies now. The install prompt defaults to No, so `--yes` skips the install. `--yes` accepts the defaults and never overwrites a non-empty directory.
 - The package ships `template/` and copies it. `_gitignore` becomes `.gitignore`. giget is not used, because it fetches at run time and breaks offline and on version skew.
 - The template's `package.json` gets `"prismdeck": "^<version>"` (the scaffolder's own version, since both packages share one version) and `"vite": "^8.4.1"`, written by the scaffolder because templates cannot use `catalog:` (<https://pnpm.io/catalogs>).
 

@@ -9,7 +9,7 @@ import { TEMPLATE_DIR } from '../src/scaffold.ts';
 /** The slide keys of spec §3.2. */
 const SLIDE_KEYS = ['layout', 'title', 'effect', 'accent', 'glyph', 'slab', 'recap'];
 
-/** The guides whose `markdown` code block is a sample deck. */
+/** The guides that hold sample decks. */
 const GUIDES = ['AGENTS.md', '.claude/skills/prismdeck/SKILL.md'];
 
 async function templateFile(name: string): Promise<string> {
@@ -48,10 +48,89 @@ test('the template config holds the defaults and passes validation', async () =>
   expect(deck).toEqual(defaults.deck);
 });
 
-test.each(GUIDES)('the sample deck in %s compiles without warnings', async (guide) => {
-  const text = await templateFile(guide);
-  const sample = /^```markdown\n([\s\S]*?)^```$/m.exec(text)?.[1];
-  expect(sample).toBeDefined();
-  const { warnings } = await compileDeck({ source: sample ?? '', file: 'slides.md', config: {} });
-  expect(warnings).toEqual([]);
+/** A fenced code block of a guide: its info string and its content. */
+interface FencedBlock {
+  readonly info: string;
+  readonly content: string;
+}
+
+const FENCED_BLOCK_PATTERN = /^```([^\n]*)\n([\s\S]*?)^```$/gm;
+/** A line of a sample deck that separates slides or encloses frontmatter. */
+const SEPARATOR_LINE_PATTERN = /^---$/m;
+/** Each slide of a guide sample has one top-level heading. */
+const SLIDE_HEADING_PATTERN = /^# /gm;
+/** A slide key line of a sample, with the key and its value. */
+const SLIDE_KEY_LINE_PATTERN = new RegExp(`^(${SLIDE_KEYS.join('|')}):\\s*(.*)$`, 'gm');
+/**
+ * oxfmt formats a `markdown` fence inside a Markdown file and inserts a blank line after each
+ * `---`, which turns the frontmatter of a slide into body text; a `text` fence keeps the sample.
+ */
+const SAMPLE_FENCE_INFO = 'text';
+
+/** The fenced blocks of `text` that hold a `---` line: the sample decks of a guide. */
+function sampleDecks(text: string): FencedBlock[] {
+  return [...text.matchAll(FENCED_BLOCK_PATTERN)]
+    .map(([, info = '', content = '']) => ({ info: info.trim(), content }))
+    .filter(({ content }) => SEPARATOR_LINE_PATTERN.test(content));
+}
+
+/** The values of the slide key lines of `sample`, per key. */
+function keyValues(sample: string): Map<string, string[]> {
+  const values = new Map<string, string[]>();
+  for (const [, key = '', value = ''] of sample.matchAll(SLIDE_KEY_LINE_PATTERN)) {
+    values.set(key, [...(values.get(key) ?? []), value]);
+  }
+  return values;
+}
+
+/** A sample deck of a guide, named by the guide and its position there. */
+interface GuideSample extends FencedBlock {
+  readonly name: string;
+}
+
+const GUIDE_SAMPLES: readonly GuideSample[] = (
+  await Promise.all(
+    GUIDES.map(async (guide) =>
+      sampleDecks(await templateFile(guide)).map(({ info, content }, index) => ({
+        info,
+        content,
+        name: `${guide} #${index + 1}`,
+      })),
+    ),
+  )
+).flat();
+
+test.each(GUIDES)('%s holds a sample deck', (guide) => {
+  expect(GUIDE_SAMPLES.some((sample) => sample.name.startsWith(`${guide} #`))).toBe(true);
 });
+
+test.each(GUIDE_SAMPLES)(
+  'the sample deck $name compiles to the slides that it shows',
+  async ({ info, content }) => {
+    const { deck, warnings } = await compileDeck({
+      source: content,
+      file: 'slides.md',
+      config: {},
+    });
+    expect(warnings).toEqual([]);
+    expect(deck.slides).toHaveLength(content.match(SLIDE_HEADING_PATTERN)?.length ?? 0);
+    // A key line that the parser missed lands in the body of a slide as text.
+    const bodies = deck.slides.flatMap((slide) => slide.steps).join('\n');
+    expect(SLIDE_KEYS.filter((key) => bodies.includes(`${key}:`))).toEqual([]);
+
+    const keys = keyValues(content);
+    const titles = deck.slides.map((slide) => slide.title);
+    expect(titles).toEqual(expect.arrayContaining(keys.get('title') ?? []));
+    const glyphs = deck.slides.flatMap((slide) => (slide.glyph === null ? [] : [slide.glyph]));
+    expect(glyphs).toEqual(keys.get('glyph') ?? []);
+    const slabs = deck.slides.filter((slide) => slide.slabHtml !== null);
+    expect(slabs).toHaveLength(keys.get('slab')?.length ?? 0);
+    const recaps = deck.slides.filter((slide) => slide.recap);
+    expect(recaps).toHaveLength(keys.get('recap')?.filter((value) => value === 'true').length ?? 0);
+    // A sample with `layout: end` ends on its one `end` slide.
+    const endSlides = deck.slides.flatMap((slide) => (slide.layout === 'end' ? [slide.index] : []));
+    const hasEndLayout = keys.get('layout')?.includes('end') === true;
+    expect(endSlides).toEqual(hasEndLayout ? [deck.slides.length - 1] : []);
+    expect(info).toBe(SAMPLE_FENCE_INFO);
+  },
+);

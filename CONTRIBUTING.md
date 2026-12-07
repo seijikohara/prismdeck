@@ -44,7 +44,7 @@ Run the commands from the repository root.
 | `pnpm check:size`                | Checks the gzip size of each package's `dist/`                                   |
 | `node --test scripts/*.test.mjs` | Runs the tests of the repository scripts                                         |
 
-Type-aware lint reads the built declarations of workspace dependencies, so run `pnpm build` before `pnpm lint`.
+Type checking and type-aware lint read the built declarations of workspace dependencies, so run `pnpm build` before `pnpm typecheck` and `pnpm lint`.
 
 ## Test tiers
 
@@ -79,7 +79,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 - Add or update tests for every change of behavior.
 - Update `README.md`, `CONTRIBUTING.md` and `AGENTS.md` when a change affects what they describe.
 - Do not edit `CHANGELOG.md` by hand. The release workflow writes it from the commit messages.
-- The `Quality` workflow must pass: typecheck, build, lint, format check, and the tier 1 tests on Node.js 24 and 26.
+- The `Quality` workflow must pass: build, typecheck, lint, format check, and the tier 1 tests on Node.js 24 and 26.
 
 ## Releases
 

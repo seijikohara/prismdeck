@@ -1,10 +1,10 @@
-import { access, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
 import { parse } from 'yaml';
 
-import { runCli, type CliContext } from '../src/cli.ts';
+import { runCli, shellPath, type CliContext } from '../src/cli.ts';
 import { DEFAULT_TARGET_DIR } from '../src/names.ts';
 import type { PackageManager } from '../src/package-manager.ts';
 import { RENAMED_FILES, scaffold, TEMPLATE_DIR, VITE_RANGE } from '../src/scaffold.ts';
@@ -149,7 +149,7 @@ test('--yes creates the project without installing it', async () => {
   expect(recordAt(pkg, 'dependencies')).toEqual({ prismdeck: `^${VERSION}` });
   expect(context.installs).toEqual([]);
   const output = context.out.join('\n');
-  expect(output).toContain('cd "My Talk"');
+  expect(output).toContain(`cd ${shellPath('My Talk', process.platform)}`);
   expect(output).toContain('pnpm install');
   expect(output).toContain('pnpm run dev');
 });
@@ -184,6 +184,39 @@ test('prints the usage for --help', async () => {
   const context = fakeContext(false);
   const code = await runCli(['--help'], context);
   expect(code).toBe(0);
-  expect(context.out.join('\n')).toContain('create-prismdeck [dir] [--yes]');
+  const usage = context.out.join('\n');
+  expect(usage).toContain('create-prismdeck [dir] [--yes]');
+  expect(usage).toMatch(/--yes .*skip the install/);
   expect(await listFiles(tmp)).toEqual([]);
+});
+
+/** The mode of a directory that its owner can read and enter but not write. */
+const READ_ONLY_DIR_MODE = 0o555;
+
+test('reports a scaffold failure and exits with code 1', async ({ skip }) => {
+  // Windows ignores the mode, and root writes into a read-only directory.
+  skip(process.platform === 'win32' || process.getuid?.() === 0);
+  const context = fakeContext(false);
+  const locked = join(tmp, 'locked');
+  await mkdir(locked);
+  await chmod(locked, READ_ONLY_DIR_MODE);
+  const code = await runCli([join('locked', 'deck')], context);
+  expect(code).toBe(1);
+  expect(context.err.join('\n')).toContain('EACCES');
+  expect(context.out).toEqual([]);
+});
+
+test('leaves a path without special characters unquoted', () => {
+  expect(shellPath('decks/my-deck_1.0', 'linux')).toBe('decks/my-deck_1.0');
+});
+
+test('quotes a path with single quotes on POSIX, so that a shell expands nothing in it', () => {
+  expect(shellPath('My Talk', 'darwin')).toBe("'My Talk'");
+  expect(shellPath('$HOME `id`', 'linux')).toBe("'$HOME `id`'");
+  expect(shellPath("it's", 'linux')).toBe("'it'\\''s'");
+});
+
+test('quotes a path with double quotes on Windows', () => {
+  expect(shellPath('My Talk', 'win32')).toBe('"My Talk"');
+  expect(shellPath('decks\\My Talk', 'win32')).toBe('"decks\\My Talk"');
 });
