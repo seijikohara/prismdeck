@@ -5,9 +5,12 @@
  * can expire while a permission prompt waits for an answer. So the window opens on the first
  * screen other than the presenter's, filling that screen's available area, only when the
  * `window-management` permission (https://w3c.github.io/window-management/) is already
- * granted. Otherwise it opens at once where the browser puts new windows; while the
- * permission is still to be asked, the window moves to the other screen once the user grants
- * it. Full screen needs a user activation in the window itself, so the audience window asks
+ * granted. Otherwise it opens at once as a window of its own, with the `popup` feature
+ * (https://html.spec.whatwg.org/multipage/nav-history-apis.html#popup-window-is-requested),
+ * where the browser puts new windows; without a feature, Chrome opens a tab of the
+ * presenter's window, which hides the presenter and which `moveTo` and `resizeTo` cannot move.
+ * While the permission is still to be asked, the window moves to the other screen once the
+ * user grants it. Full screen needs a user activation in the window itself, so the audience window asks
  * for it once at start and again on its first click, and shows a one-line prompt while no
  * request has succeeded.
  */
@@ -26,6 +29,12 @@ export const WINDOW_MANAGEMENT_PERMISSION = 'window-management';
 export const FULLSCREEN_PROMPT = 'Click to enter full screen';
 
 const PROMPT_CLASS = 'fullscreen-prompt';
+
+/**
+ * The `window.open` features of the audience window at the browser's default place: a window
+ * of its own, not a tab of the presenter's window.
+ */
+const DEFAULT_PLACE_FEATURES = 'popup';
 
 const FRAGMENT_DELIMITER = '#';
 
@@ -117,28 +126,35 @@ function moveOver(opened: AudienceWindow, area: ScreenArea): void {
   }
 }
 
+/** Opens `url` in the audience window at the browser's default place, as a window of its own. */
+function openAtDefaultPlace(view: AudienceOpener, url: string): AudienceWindow | null {
+  return view.open(url, AUDIENCE_WINDOW_NAME, DEFAULT_PLACE_FEATURES);
+}
+
 /**
  * Opens `url` in the window named AUDIENCE_WINDOW_NAME. With more than one screen and the
- * granted `window-management` permission, the window opens over another screen. Otherwise it
- * opens at the default place before anything else is awaited, while the click's activation
- * holds; when the permission is still to be asked, the prompt follows, and a grant moves the
- * window over another screen. Resolves the window, or null when the browser blocked it.
+ * granted `window-management` permission, the window opens over another screen, placed by
+ * the `left`, `top`, `width` and `height` features. Otherwise it opens with the `popup`
+ * feature, as a window of its own at the browser's default place, before anything else is
+ * awaited, while the click's activation holds; when the permission is still to be asked, the
+ * prompt follows, and a grant moves and resizes that window over another screen. Resolves the
+ * window, or null when the browser blocked it.
  */
 export async function openAudienceWindow(
   view: AudienceOpener,
   url: string,
 ): Promise<AudienceWindow | null> {
   if (view.screen.isExtended !== true || view.getScreenDetails === undefined) {
-    return view.open(url, AUDIENCE_WINDOW_NAME);
+    return openAtDefaultPlace(view, url);
   }
   const state = await permissionState(view);
   if (state === 'granted') {
     const screen = await audienceScreen(view);
     return screen === null
-      ? view.open(url, AUDIENCE_WINDOW_NAME)
+      ? openAtDefaultPlace(view, url)
       : view.open(url, AUDIENCE_WINDOW_NAME, placement(screen));
   }
-  const opened = view.open(url, AUDIENCE_WINDOW_NAME);
+  const opened = openAtDefaultPlace(view, url);
   if (opened !== null && state === 'prompt') {
     void audienceScreen(view).then((screen) => {
       if (screen !== null) {
@@ -158,10 +174,10 @@ function withoutFragment(url: string): string {
 /** Opens the audience window and keeps it, so that asking again does not reload it. */
 export interface AudienceLauncher {
   /**
-   * Focuses the audience window that this launcher opened when it is still open and was
-   * opened with `url` apart from the fragment; otherwise opens `url` with
-   * `openAudienceWindow`, which navigates an open audience window to `url`. Resolves the
-   * window, or null when the browser blocked it.
+   * While an opening is pending, returns its promise and opens nothing. Otherwise focuses the
+   * audience window that this launcher opened when it is still open and was opened with `url`
+   * apart from the fragment, or opens `url` with `openAudienceWindow`, which navigates an
+   * open audience window to `url`. Resolves the window, or null when the browser blocked it.
    */
   open(url: string): Promise<AudienceWindow | null>;
 }
@@ -169,23 +185,38 @@ export interface AudienceLauncher {
 /**
  * A launcher of the audience window from `view`. The fragment holds the position, which the
  * open audience window already follows through the deck's channel, so a URL that differs
- * only in the fragment focuses the window instead of navigating it.
+ * only in the fragment focuses the window instead of navigating it. A second click before
+ * the opening settles, as a double click makes, gets the pending opening instead of opening
+ * the window again, which would reload it.
  */
 export function createAudienceLauncher(view: AudienceOpener): AudienceLauncher {
   let last: { readonly audience: AudienceWindow; readonly url: string } | null = null;
+  let pending: Promise<AudienceWindow | null> | null = null;
+
+  async function launch(url: string): Promise<AudienceWindow | null> {
+    const audience = await openAudienceWindow(view, url);
+    last = audience === null ? null : { audience, url };
+    return audience;
+  }
+
   return {
-    async open(url: string): Promise<AudienceWindow | null> {
+    open(url: string): Promise<AudienceWindow | null> {
+      if (pending !== null) {
+        return pending;
+      }
       if (
         last !== null &&
         !last.audience.closed &&
         withoutFragment(last.url) === withoutFragment(url)
       ) {
         last.audience.focus();
-        return last.audience;
+        return Promise.resolve(last.audience);
       }
-      const audience = await openAudienceWindow(view, url);
-      last = audience === null ? null : { audience, url };
-      return audience;
+      const opening = launch(url).finally(() => {
+        pending = null;
+      });
+      pending = opening;
+      return opening;
     },
   };
 }

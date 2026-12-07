@@ -11,6 +11,8 @@ import {
 import { settle } from './fake-channel.ts';
 
 const URL = 'https://example.com/talk/index.html#/1';
+// The feature that opens the default-place window as its own window, not as a tab.
+const POPUP = 'popup';
 
 function area(availLeft: number, availTop = 0): ScreenArea {
   return { availLeft, availTop, availWidth: 1920, availHeight: 1080 };
@@ -85,7 +87,7 @@ test('returns null with one screen', () => {
   expect(pickAudienceScreen({ screens: [laptop], currentScreen: laptop })).toBeNull();
 });
 
-test('opens at the default place without asking for screens when the permission is denied', async () => {
+test('opens a pop-up at the default place without asking for screens when the permission is denied', async () => {
   const getScreenDetails = vi.fn<GetScreenDetails>(() =>
     Promise.reject(new DOMException('Permission denied', 'NotAllowedError')),
   );
@@ -94,7 +96,7 @@ test('opens at the default place without asking for screens when the permission 
   await settle();
   expect(view.query).toHaveBeenCalledWith({ name: WINDOW_MANAGEMENT_PERMISSION });
   expect(getScreenDetails).not.toHaveBeenCalled();
-  expect(view.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(view.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
 });
 
 test('opens at the default place when the permission query throws or is missing', async () => {
@@ -103,11 +105,11 @@ test('opens at the default place when the permission query throws or is missing'
   );
   const throwing = opener({ isExtended: true, getScreenDetails, permission: 'throws' });
   await openAudienceWindow(throwing, URL);
-  expect(throwing.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(throwing.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
 
   const missing = opener({ isExtended: true, getScreenDetails });
   await openAudienceWindow(missing, URL);
-  expect(missing.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(missing.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
   await settle();
   expect(getScreenDetails).not.toHaveBeenCalled();
 });
@@ -119,15 +121,15 @@ test('opens at the default place with one screen or without the API', async () =
   const single = opener({ isExtended: false, getScreenDetails, permission: 'granted' });
   await openAudienceWindow(single, URL);
   expect(getScreenDetails).not.toHaveBeenCalled();
-  expect(single.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(single.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
 
   const withoutApi = opener({ isExtended: true, permission: 'granted' });
   await openAudienceWindow(withoutApi, URL);
-  expect(withoutApi.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(withoutApi.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
 
   const lone = opener({ isExtended: true, getScreenDetails, permission: 'granted' });
   await openAudienceWindow(lone, URL);
-  expect(lone.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(lone.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
 });
 
 test('places the window on the other screen with its avail rectangle when granted', async () => {
@@ -155,7 +157,7 @@ test('opens at once without waiting for getScreenDetails when the permission is 
     opened,
   });
   expect(await openAudienceWindow(view, URL)).toBe(opened);
-  expect(view.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME);
+  expect(view.open).toHaveBeenCalledWith(URL, AUDIENCE_WINDOW_NAME, POPUP);
   expect(opened.moveTo).not.toHaveBeenCalled();
 
   // Once the prompt is answered, the opened window moves over the other screen.
@@ -201,10 +203,44 @@ test('navigates the audience window when the URL changed or the window closed', 
   await launcher.open(URL);
   const fixed = 'https://example.com/talk/index.html?stage=fixed#/1';
   await launcher.open(fixed);
-  expect(view.open).toHaveBeenLastCalledWith(fixed, AUDIENCE_WINDOW_NAME);
+  expect(view.open).toHaveBeenLastCalledWith(fixed, AUDIENCE_WINDOW_NAME, POPUP);
 
   opened.closed = true;
   await launcher.open(fixed);
   expect(view.open).toHaveBeenCalledTimes(3);
   expect(opened.focus).not.toHaveBeenCalled();
+});
+
+test('opens once when a second call comes before the first resolves', async () => {
+  const opened = audienceWindow();
+  const view = opener({
+    isExtended: true,
+    permission: 'prompt',
+    getScreenDetails: () => Promise.resolve({ screens: [laptop], currentScreen: laptop }),
+    opened,
+  });
+  const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<Query>>>();
+  view.query.mockReturnValueOnce(promise);
+  const launcher = createAudienceLauncher(view);
+
+  // A double click asks twice while the permission query of the first click is pending.
+  const first = launcher.open(URL);
+  const second = launcher.open('https://example.com/talk/index.html?stage=fixed#/1');
+  resolve({ state: 'prompt' });
+  expect(await first).toBe(opened);
+  expect(await second).toBe(opened);
+  expect(view.open).toHaveBeenCalledOnce();
+  expect(opened.focus).not.toHaveBeenCalled();
+});
+
+test('opens again after an opening that rejected', async () => {
+  const opened = audienceWindow();
+  const view = opener({ opened });
+  view.open.mockImplementationOnce(() => {
+    throw new DOMException('Blocked', 'SecurityError');
+  });
+  const launcher = createAudienceLauncher(view);
+  await expect(launcher.open(URL)).rejects.toThrow('Blocked');
+  expect(await launcher.open(URL)).toBe(opened);
+  expect(view.open).toHaveBeenCalledTimes(2);
 });
