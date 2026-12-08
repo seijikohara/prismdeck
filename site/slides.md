@@ -8,7 +8,7 @@ lang: en
 Drawn with WebGPU and HTML in Canvas. Press → to begin.
 
 <!--
-This deck explains prismdeck and is built with prismdeck from `site/slides.md` in the repository. Each slide that explains a feature uses that feature. The presenter screen shows a note like this one for every slide.
+This deck explains prismdeck and is built with prismdeck from `site/slides.md` in the repository. The slides use the features they explain wherever a slide can show them. The presenter screen shows a note like this one for every slide.
 -->
 
 ---
@@ -35,7 +35,7 @@ title: Moving around
 
 # Press the keys as you read
 
-→ moves on and ← moves back. Try the other keys on any slide; each of them toggles back.
+→ moves on and ← moves back. Try `O`, `L`, `T`, `F` and `?` on any slide; a second press of the same key toggles each of them back.
 
 <!-- step -->
 
@@ -63,13 +63,14 @@ title: Create a project
 ```sh
 pnpm create prismdeck
 cd prismdeck-deck
+pnpm install
 pnpm dev
 ```
 
-The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies. A generated project runs without edits.
+The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies. Run `pnpm install` when it did not install them.
 
 <!--
-`pnpm create prismdeck [dir] --yes` accepts the defaults without prompts: it skips the install and never writes into a non-empty directory.
+The install prompt defaults to no. `pnpm create prismdeck [dir] --yes` accepts the defaults without prompts: it skips the install and never writes into a non-empty directory. A generated project runs without edits.
 -->
 
 ---
@@ -302,7 +303,7 @@ Write them in the frontmatter of a slide. An unknown key is an error that sugges
 The next five slides use `accent`, `glyph` and `slab`.
 
 <!--
-A slide without a `title` takes the text of its first heading, else `Slide <n>`.
+A slide without a `title` takes the text of its first heading, else `Slide <n>`. This deck does not set `recap` on its end slide, because a tile for each of its `default` slides would not fit one card.
 -->
 
 ---
@@ -511,7 +512,7 @@ Three deck keys decide which move carries a slide in when the slide sets no `eff
 <!-- step -->
 
 - `effect: random`, the default, picks a move from the deck's `effects` and never repeats the previous page move.
-- `seed`, an integer from 0 to 4294967295, makes the picks the same on every page load. This deck sets `seed: 2026`; without a seed, each page load picks new moves.
+- `seed`, an integer from 0 to 4294967295, makes the picks the same for the same sequence of moves. This deck sets `seed: 2026`; without a seed, each page load picks new moves.
 - `effects` narrows the pool of `random`, for example `effects: [neon-burn, page-curl]`. The default is all seven.
 
 <!--
@@ -715,7 +716,7 @@ title: Audience window
 <!-- step -->
 
 - The presenter and every window of the deck follow each other's moves over a `BroadcastChannel`, so a key in either window moves both.
-- With a second display, the presenter places the audience window on the other screen through the Window Management API. The audience window asks for full screen on its first click.
+- With a second display, the presenter places the audience window on the other screen through the Window Management API when the browser grants the `window-management` permission; otherwise the window opens at the browser's default place. The audience window asks for full screen on its first click.
 
 <!--
 A presenter reopened mid-talk asks the other windows for their position, so it shows the slide that the audience sees.

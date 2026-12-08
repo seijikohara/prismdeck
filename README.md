@@ -6,7 +6,7 @@
 
 Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
 
-**Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) is the documentation deck of `site/`, built with prismdeck: it explains prismdeck and uses each feature it explains. Its presenter screen, with the speaker notes, is at [`/presenter/`](https://seijikohara.github.io/prismdeck/presenter/). The deck needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
+**Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) is the documentation deck of `site/`, built with prismdeck: it explains prismdeck and uses the features it explains wherever a slide can show them. Its presenter screen, with the speaker notes, is at [`/presenter/`](https://seijikohara.github.io/prismdeck/presenter/). The deck needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
 
 ## What it is
 
@@ -37,10 +37,11 @@ The repository holds two packages:
 pnpm create prismdeck
 ```
 
-The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies. A generated project runs without edits:
+The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies; the default answer is no. A generated project runs without edits. `pnpm install` is needed when the generator did not install the dependencies:
 
 ```sh
 cd prismdeck-deck
+pnpm install
 pnpm dev
 ```
 
