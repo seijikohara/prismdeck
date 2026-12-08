@@ -6,7 +6,7 @@
 
 Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
 
-**Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) shows the sample deck of `examples/basic`. It needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
+**Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) is the documentation deck of `site/`, built with prismdeck: it explains prismdeck and uses each feature it explains. Its presenter screen, with the speaker notes, is at [`/presenter/`](https://seijikohara.github.io/prismdeck/presenter/). The deck needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
 
 ## What it is
 

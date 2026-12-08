@@ -8,6 +8,7 @@ Guide for coding agents that contribute to prismdeck. `CONTRIBUTING.md` holds th
 packages/prismdeck/         runtime + Vite plugin + CLI (exports ".", "./vite", "./runtime"; bin "prismdeck")
 packages/create-prismdeck/  scaffolder; ships template/ and copies it
 examples/basic/             sample deck; the target of the E2E smoke tests
+site/                       documentation deck, deployed to GitHub Pages with the presenter page
 e2e/                        Playwright smoke tests (10 or fewer)
 scripts/                    repository scripts (commit message check, publishability check, size check, changelog)
 docs/                       design/, plans/, notes/

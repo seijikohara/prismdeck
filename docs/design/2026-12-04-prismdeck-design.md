@@ -107,6 +107,7 @@ All choices in this section are Proposed (D16) unless they cite a Decided row.
 packages/prismdeck/         runtime + Vite plugin + CLI (exports ".", "./vite", "./runtime"; bin "prismdeck")
 packages/create-prismdeck/  scaffolder; ships template/ and copies it
 examples/basic/             sample deck; the target of the E2E smoke tests
+site/                       documentation deck, deployed to GitHub Pages with the presenter page
 e2e/                        Playwright smoke tests (10 or fewer)
 scripts/                    repository scripts (commit message check, publishability check, size check, changelog)
 docs/                       design/, plans/, notes/
@@ -117,7 +118,7 @@ Root files:
 | File | Content |
 | --- | --- |
 | `package.json` | Private; workspace scripts; `packageManager: pnpm@12.26.0`; `engines.node: ">=24"` |
-| `pnpm-workspace.yaml` | `packages/*`, `examples/*`; the `catalog:` versions |
+| `pnpm-workspace.yaml` | `packages/*`, `examples/*`, `site`; the `catalog:` versions |
 | `tsconfig.base.json` | Shared compiler options (§12) |
 | `.oxlintrc.json`, `.oxfmtrc.json` | Lint and format settings |
 | `lefthook.yml` | Git hooks |
