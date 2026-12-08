@@ -785,7 +785,7 @@ The runtime chooses a mode when the page loads. See [the static display](./?mode
 | ------------- | -------------------------------------------------------------------------------- |
 | `canvas`      | HTML in Canvas and WebGPU are present, and no `static` condition applies         |
 | `static`      | `?mode=fallback`, `prefers-reduced-motion: reduce`, or a viewport below 1024×640 |
-| `unsupported` | HTML in Canvas or WebGPU element upload is missing: a notice only                |
+| `unsupported` | HTML in Canvas or WebGPU element upload is missing: a notice and a README link   |
 
 <!-- step -->
 

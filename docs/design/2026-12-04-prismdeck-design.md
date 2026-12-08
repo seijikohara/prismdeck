@@ -26,7 +26,7 @@ The rendering rests on two browser features. HTML in Canvas draws the slide DOM 
 ## Non-goals
 
 - WebGL2 rendering, GLSL shaders, and any fallback that keeps transitions.
-- Browsers without HTML in Canvas and WebGPU. Those browsers get a notice only.
+- Browsers without HTML in Canvas and WebGPU. Those browsers get a notice and a link to the README only.
 - Four effects planned after the MVP: animated code diffs, decoding text, a laser pointer, and headings assembled from particles.
 - API documentation (typedoc) and a documentation site.
 - Themes other than the default theme, and a theme API.
@@ -382,7 +382,7 @@ cac 7.1.1.
 | `canvas` | Otherwise |
 
 - The canvas mode switches to `static` for the rest of the page's life when the adapter or device cannot be obtained at mount, when a lost device is not restored within `CONTEXT_RESTORE_TIMEOUT_MS` (5000 ms of visible time), when the device reports an uncaptured error, or when the viewport shrinks below 1024×640.
-- The `unsupported` mode shows only this notice: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later."
+- The `unsupported` mode shows only a notice and a link below it. The notice reads: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later." The link reads "Read the prismdeck README for the supported browsers and the documentation" and opens `https://github.com/seijikohara/prismdeck#readme` in the same tab. `detect.ts` exports the notice, the link text and the URL as constants.
 - The `static` mode renders every step card of every slide in one scrolling column with the theme's CSS and no canvas. The hash scrolls to its slide and step. The navigation keys and the presenter sync scroll to the target card.
 
 #### 7.2 Deck state, hash and keys

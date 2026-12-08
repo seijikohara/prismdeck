@@ -7,6 +7,8 @@ import {
   supportsHtmlInCanvas,
   supportsWebgpuElements,
   UNSUPPORTED_NOTICE,
+  UNSUPPORTED_README_LINK_TEXT,
+  UNSUPPORTED_README_URL,
   type ModeEnvironment,
 } from '../../src/runtime/detect.ts';
 
@@ -139,5 +141,12 @@ test('measures the environment of a window', () => {
 test('names the supported browsers in the unsupported notice', () => {
   expect(UNSUPPORTED_NOTICE).toBe(
     'This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later.',
+  );
+});
+
+test('links the unsupported notice to the README', () => {
+  expect(UNSUPPORTED_README_URL).toBe('https://github.com/seijikohara/prismdeck#readme');
+  expect(UNSUPPORTED_README_LINK_TEXT).toBe(
+    'Read the prismdeck README for the supported browsers and the documentation',
   );
 });

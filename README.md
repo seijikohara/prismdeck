@@ -183,7 +183,7 @@ prismdeck supports the latest browsers that run both HTML in Canvas and WebGPU. 
 | `static`      | Supported, and one of: `?mode=fallback`, `prefers-reduced-motion: reduce`, a viewport below 1024×640 CSS px                                                                                                                                                    |
 | `canvas`      | Otherwise                                                                                                                                                                                                                                                      |
 
-- The `unsupported` mode shows only this notice: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later."
+- The `unsupported` mode shows only a notice and a link below it. The notice reads: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later." The link reads "Read the prismdeck README for the supported browsers and the documentation" and opens this README in the same tab.
 - The `static` mode renders every step card of every slide in one scrolling column with the theme's CSS and no canvas.
 - The canvas mode switches to `static` for the rest of the page's life when the GPU adapter or device cannot be obtained, when a lost device is not restored within 5 seconds of visible time, when the device reports an uncaptured error, or when the viewport shrinks below 1024×640 CSS px.
 

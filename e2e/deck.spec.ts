@@ -65,8 +65,13 @@ test('an unsupported browser shows only the notice', async ({ page }) => {
     }
   });
   await page.goto('/');
-  await expect(page.locator('main.notice')).toHaveText(
+  await expect(page.locator('main.notice > p').first()).toHaveText(
     'This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later.',
+  );
+  const link = page.locator('main.notice a');
+  await expect(link).toHaveAttribute('href', 'https://github.com/seijikohara/prismdeck#readme');
+  await expect(link).toHaveText(
+    'Read the prismdeck README for the supported browsers and the documentation',
   );
   await expect(page.locator('canvas, .deck-header, .static-display')).toHaveCount(0);
 });

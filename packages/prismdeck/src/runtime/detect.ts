@@ -38,6 +38,13 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 export const UNSUPPORTED_NOTICE =
   'This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later.';
 
+/** Target of the link under the unsupported notice: the README, readable in any browser. */
+export const UNSUPPORTED_README_URL = 'https://github.com/seijikohara/prismdeck#readme';
+
+/** Text of the link under the unsupported notice. */
+export const UNSUPPORTED_README_LINK_TEXT =
+  'Read the prismdeck README for the supported browsers and the documentation';
+
 /** The mode for `env`, honoring `?mode=fallback`. */
 export function chooseMode(params: URLSearchParams, env: ModeEnvironment): RenderMode {
   if (!env.htmlInCanvas || !env.webgpu) {

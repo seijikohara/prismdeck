@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import type { DeckData } from '../../src/deck-data.ts';
 import { VARIANT_STORAGE_KEY } from '../../src/runtime/deck/settings.ts';
-import { UNSUPPORTED_NOTICE, type ModeEnvironment } from '../../src/runtime/detect.ts';
+import {
+  UNSUPPORTED_NOTICE,
+  UNSUPPORTED_README_LINK_TEXT,
+  type ModeEnvironment,
+} from '../../src/runtime/detect.ts';
 import { StaticDisplay } from '../../src/runtime/fallback/static-display.ts';
 import { mountDeck, type CanvasRendererFactory, type DeckHandle } from '../../src/runtime/index.ts';
 import { FallbackRequested } from '../../src/runtime/stage/failover-renderer.ts';
@@ -40,6 +44,9 @@ const CANVAS_ENVIRONMENT: ModeEnvironment = {
   width: 1280,
   height: 800,
 };
+
+/** The whole text of the root in the unsupported mode: the notice, then the README link. */
+const NOTICE_TEXT = UNSUPPORTED_NOTICE + UNSUPPORTED_README_LINK_TEXT;
 
 const deck: DeckData = makeDeck([{ steps: 1 }, { steps: 2 }, { steps: 1 }, { steps: 1 }]);
 
@@ -151,15 +158,15 @@ afterEach(async () => {
 
 test('shows only the notice in an unsupported browser', () => {
   const shown = mount({ htmlInCanvas: false });
-  expect(shown.textContent).toBe(UNSUPPORTED_NOTICE);
+  expect(shown.textContent).toBe(NOTICE_TEXT);
   expect(shown.querySelector('.page')).toBeNull();
   press('ArrowRight');
   mounted().go({ slide: 2, step: 0 });
-  expect(shown.textContent).toBe(UNSUPPORTED_NOTICE);
+  expect(shown.textContent).toBe(NOTICE_TEXT);
 });
 
 test('shows only the notice without WebGPU element uploads', () => {
-  expect(mount({ webgpu: false }).textContent).toBe(UNSUPPORTED_NOTICE);
+  expect(mount({ webgpu: false }).textContent).toBe(NOTICE_TEXT);
 });
 
 test('opens the hash position and writes the hash after each move', async () => {

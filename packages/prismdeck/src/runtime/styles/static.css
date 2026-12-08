@@ -242,9 +242,12 @@
 
 /* ---------- Unsupported notice ---------- */
 
+/* The notice and the README link below it sit together at the center of the viewport. */
 .notice {
   display: grid;
   place-items: center;
+  align-content: center;
+  gap: 16px;
   min-height: 100dvh;
   padding: 24px 16px;
 }
@@ -255,6 +258,18 @@
   line-height: 1.6;
   text-align: center;
   color: var(--text);
+}
+
+/* The README link keeps the notice color, so it reads against --ink as the notice does. */
+.notice a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.notice a:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 4px;
 }
 
 /* ---------- Full-screen prompt ---------- */
