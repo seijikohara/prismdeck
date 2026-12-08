@@ -20,10 +20,11 @@ The project holds:
 | `AGENTS.md`, `CLAUDE.md`    | The guide to the deck format for coding agents        |
 | `.claude/skills/prismdeck/` | A skill for coding agents that write or edit the deck |
 
-A generated project runs without edits:
+A generated project runs without edits. The install prompt defaults to no; `pnpm install` is needed when the generator did not install the dependencies:
 
 ```sh
 cd prismdeck-deck
+pnpm install
 pnpm dev
 ```
 
