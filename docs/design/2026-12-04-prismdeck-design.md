@@ -28,7 +28,7 @@ The rendering rests on two browser features. HTML in Canvas draws the slide DOM 
 - WebGL2 rendering, GLSL shaders, and any fallback that keeps transitions.
 - Browsers without HTML in Canvas and WebGPU. Those browsers get a notice and a link to the README only.
 - Four effects planned after the MVP: animated code diffs, decoding text, a laser pointer, and headings assembled from particles.
-- API documentation (typedoc), and any documentation site other than the documentation deck in `site/`. The deck in `site/`, built with prismdeck, is the project's GitHub Pages site (decided 2026-12-08).
+- API documentation (typedoc), and any documentation site other than the documentation deck in `site/`. The deck in `site/`, built with prismdeck, is the project's GitHub Pages site (D28).
 - Themes other than the default theme, and a theme API.
 - PDF export, printing layouts, recording, and remote control over a network.
 - The canvas mode on small screens. Viewports below 1024×640 CSS px get the static display.
@@ -81,7 +81,7 @@ Each decision has a status. "Decided" decisions are settled. "Proposed" decision
 | D10 | `<!-- step -->` inside a slide stacks a card per step vertically; → moves the camera down to the next card with the fixed `step-descend` move | Long slides reveal in steps without scrolling inside the canvas | Decided (2026-12-04) |
 | D11 | `prismdeck build` leaves out the presenter page and the notes by default; `presenter: true` includes them; `dev` and `preview` always offer them | Speaker notes are private by default when a deck is published | Decided (2026-12-04) |
 | D12 | Supported browsers are the latest browsers that run HTML in Canvas and WebGPU. No WebGL2 rendering, no GLSL backgrounds, no fallback with transitions | One rendering path to build and test | Decided (2026-12-02) |
-| D13 | An unsupported browser gets a notice that names the supported browsers and nothing else. A supported browser gets a minimal static display (the slide HTML in a column, no effects) in four cases: a lost GPU device that cannot be restored, a small screen, `prefers-reduced-motion`, and `?mode=fallback` | The deck stays readable where the canvas cannot or should not run | Decided (2026-12-02) |
+| D13 | An unsupported browser gets a notice that names the supported browsers and a link to the README, and nothing else. A supported browser gets a minimal static display (the slide HTML in a column, no effects) in four cases: a lost GPU device that cannot be restored, a small screen, `prefers-reduced-motion`, and `?mode=fallback` | The deck stays readable where the canvas cannot or should not run | Decided (2026-12-02) |
 | D14 | The repository language is English, without jokes | Open-source audience | Decided (2026-12-04) |
 | D15 | MIT license; the project is open source | Wide reuse | Decided (2026-12-04) |
 | D16 | Every design choice marked "Proposed" in the sections below | Derived from D1 to D15 and the platform research | Proposed (2026-12-04) |
@@ -96,6 +96,7 @@ Each decision has a status. "Decided" decisions are settled. "Proposed" decision
 | D25 | The "no blur at rest" rule covers the slide DOM drawn on the cards; the check compares the canvas at rest with the slide DOM rendered at the same stage size (§7.4, §11) | The static display has a different layout, and the hero slab and glyph are decorative GPU layers | Proposed (2026-12-04) |
 | D26 | Body text uses `--text` or `--text-2`; `--text-3` keeps 4.5:1 against a background pixel at the luminance cap (§7.4, §9) | The background shows behind the slide text, so contrast is measured against its brightest pixel, not against black | Proposed (2026-12-04) |
 | D27 | Every move into an `end` slide flies `grand-tour`; an `effect` key on an `end` slide is a build warning and is ignored; the random picker remembers the last page move and never counts a fixed move as the previous move (§3.2, §7.6) | One closing move for every deck; a fixed move between two random picks must not let them repeat | Proposed (2026-12-04) |
+| D28 | The GitHub Pages site is the documentation deck in `site/`, built with prismdeck with the presenter page and the notes; `examples/basic` stays the target of the tier 3 tests only | The deck shows each feature by using it, and the project documents itself with the project | Decided (2026-12-08) |
 
 ## Design
 
