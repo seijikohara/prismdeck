@@ -1,0 +1,18 @@
+{
+  "name": "site",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Documentation deck of prismdeck, deployed to GitHub Pages",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "prismdeck dev",
+    "build": "prismdeck build",
+    "preview": "prismdeck preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "prismdeck": "workspace:*",
+    "vite": "catalog:"
+  }
+}
