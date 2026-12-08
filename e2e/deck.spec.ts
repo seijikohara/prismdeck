@@ -58,7 +58,7 @@ test('?mode=fallback shows every card in one column', async ({ page }) => {
   }
 });
 
-test('an unsupported browser shows only the notice', async ({ page }) => {
+test('an unsupported browser shows only the notice and the README link', async ({ page }) => {
   await page.addInitScript(() => {
     if (typeof GPUQueue === 'function') {
       Reflect.deleteProperty(GPUQueue.prototype, 'drawElementImageToTexture');

@@ -17,4 +17,5 @@ test('the notice holds UNSUPPORTED_NOTICE and one README link, and replaces the 
   expect(links[0]?.textContent).toBe(UNSUPPORTED_README_LINK_TEXT);
   expect(links[0]?.hasAttribute('target')).toBe(false);
   expect(root.querySelector('canvas')).toBeNull();
+  expect(root.textContent).toBe(UNSUPPORTED_NOTICE + UNSUPPORTED_README_LINK_TEXT);
 });
