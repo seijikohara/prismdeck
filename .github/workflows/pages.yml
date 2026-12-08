@@ -1,6 +1,7 @@
 name: Pages
 
-# Deploys the sample deck (examples/basic) to GitHub Pages as the project's live demo.
+# Deploys the documentation deck (site/) to GitHub Pages: a prismdeck deck that explains prismdeck,
+# published with its presenter page and speaker notes.
 on:
   push:
     branches: [main]
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build the sample deck
+    name: Build the documentation deck
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -29,15 +30,15 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The deck builds with the workspace's own prismdeck, so the packages build first.
-      - run: pnpm build
-      # The default configuration of the sample deck writes no presenter page and no note.
+      # `pnpm build` builds every workspace package in dependency order, so the packages build
+      # first and the deck in site/ builds with the workspace's own prismdeck. `presenter: true`
+      # in site/deck.config.ts writes the presenter page and the speaker notes into the site.
       # The build emits relative URLs (`base: './'`), so the site runs under the project's
       # sub-path without a base setting.
-      - run: pnpm --filter basic build
+      - run: pnpm build
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: examples/basic/dist
+          path: site/dist
 
   deploy:
     name: Deploy to GitHub Pages
