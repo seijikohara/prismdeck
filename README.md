@@ -6,7 +6,7 @@
 
 Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
 
-**Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) shows the sample deck of `examples/basic`. It needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
+**Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) is the documentation deck of `site/`, built with prismdeck: it explains prismdeck and uses the features it explains wherever a slide can show them. Its presenter screen, with the speaker notes, is at [`/presenter/`](https://seijikohara.github.io/prismdeck/presenter/). The deck needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
 
 ## What it is
 
@@ -37,10 +37,11 @@ The repository holds two packages:
 pnpm create prismdeck
 ```
 
-The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies. A generated project runs without edits:
+The generator asks for a project directory (default `prismdeck-deck`) and whether to install the dependencies; the default answer is no. A generated project runs without edits. `pnpm install` is needed when the generator did not install the dependencies:
 
 ```sh
 cd prismdeck-deck
+pnpm install
 pnpm dev
 ```
 
@@ -183,7 +184,7 @@ prismdeck supports the latest browsers that run both HTML in Canvas and WebGPU. 
 | `static`      | Supported, and one of: `?mode=fallback`, `prefers-reduced-motion: reduce`, a viewport below 1024×640 CSS px                                                                                                                                                    |
 | `canvas`      | Otherwise                                                                                                                                                                                                                                                      |
 
-- The `unsupported` mode shows only this notice: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later."
+- The `unsupported` mode shows only a notice and a link below it. The notice reads: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later." The link reads "Read the prismdeck README for the supported browsers and the documentation" and opens this README in the same tab.
 - The `static` mode renders every step card of every slide in one scrolling column with the theme's CSS and no canvas.
 - The canvas mode switches to `static` for the rest of the page's life when the GPU adapter or device cannot be obtained, when a lost device is not restored within 5 seconds of visible time, when the device reports an uncaptured error, or when the viewport shrinks below 1024×640 CSS px.
 

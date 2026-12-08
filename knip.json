@@ -10,6 +10,9 @@
     "examples/*": {
       "entry": ["deck.config.ts"]
     },
+    "site": {
+      "entry": ["deck.config.ts"]
+    },
     "packages/prismdeck": {
       "project": ["src/**/*.ts", "test/**/*.ts"],
       "ignoreDependencies": [

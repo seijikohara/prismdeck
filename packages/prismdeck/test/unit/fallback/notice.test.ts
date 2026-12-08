@@ -1,11 +1,21 @@
 // @vitest-environment happy-dom
-import { UNSUPPORTED_NOTICE } from '../../../src/runtime/detect.ts';
+import {
+  UNSUPPORTED_NOTICE,
+  UNSUPPORTED_README_LINK_TEXT,
+  UNSUPPORTED_README_URL,
+} from '../../../src/runtime/detect.ts';
 import { showNotice } from '../../../src/runtime/fallback/notice.ts';
 
-test('the notice text equals UNSUPPORTED_NOTICE and replaces the root content', () => {
+test('the notice holds UNSUPPORTED_NOTICE and one README link, and replaces the root content', () => {
   const root = document.createElement('div');
   root.append(document.createElement('canvas'));
   showNotice(root);
-  expect(root.textContent).toBe(UNSUPPORTED_NOTICE);
+  expect(root.querySelector('main.notice > p:first-child')?.textContent).toBe(UNSUPPORTED_NOTICE);
+  const links = root.querySelectorAll('a');
+  expect(links).toHaveLength(1);
+  expect(links[0]?.getAttribute('href')).toBe(UNSUPPORTED_README_URL);
+  expect(links[0]?.textContent).toBe(UNSUPPORTED_README_LINK_TEXT);
+  expect(links[0]?.hasAttribute('target')).toBe(false);
   expect(root.querySelector('canvas')).toBeNull();
+  expect(root.textContent).toBe(UNSUPPORTED_NOTICE + UNSUPPORTED_README_LINK_TEXT);
 });

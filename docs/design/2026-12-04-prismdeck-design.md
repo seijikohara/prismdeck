@@ -26,9 +26,9 @@ The rendering rests on two browser features. HTML in Canvas draws the slide DOM 
 ## Non-goals
 
 - WebGL2 rendering, GLSL shaders, and any fallback that keeps transitions.
-- Browsers without HTML in Canvas and WebGPU. Those browsers get a notice only.
+- Browsers without HTML in Canvas and WebGPU. Those browsers get a notice and a link to the README only.
 - Four effects planned after the MVP: animated code diffs, decoding text, a laser pointer, and headings assembled from particles.
-- API documentation (typedoc) and a documentation site.
+- API documentation (typedoc), and any documentation site other than the documentation deck in `site/`. The deck in `site/`, built with prismdeck, is the project's GitHub Pages site (D28).
 - Themes other than the default theme, and a theme API.
 - PDF export, printing layouts, recording, and remote control over a network.
 - The canvas mode on small screens. Viewports below 1024×640 CSS px get the static display.
@@ -81,7 +81,7 @@ Each decision has a status. "Decided" decisions are settled. "Proposed" decision
 | D10 | `<!-- step -->` inside a slide stacks a card per step vertically; → moves the camera down to the next card with the fixed `step-descend` move | Long slides reveal in steps without scrolling inside the canvas | Decided (2026-12-04) |
 | D11 | `prismdeck build` leaves out the presenter page and the notes by default; `presenter: true` includes them; `dev` and `preview` always offer them | Speaker notes are private by default when a deck is published | Decided (2026-12-04) |
 | D12 | Supported browsers are the latest browsers that run HTML in Canvas and WebGPU. No WebGL2 rendering, no GLSL backgrounds, no fallback with transitions | One rendering path to build and test | Decided (2026-12-02) |
-| D13 | An unsupported browser gets a notice that names the supported browsers and nothing else. A supported browser gets a minimal static display (the slide HTML in a column, no effects) in four cases: a lost GPU device that cannot be restored, a small screen, `prefers-reduced-motion`, and `?mode=fallback` | The deck stays readable where the canvas cannot or should not run | Decided (2026-12-02) |
+| D13 | An unsupported browser gets a notice that names the supported browsers and a link to the README, and nothing else. A supported browser gets a minimal static display (the slide HTML in a column, no effects) in four cases: a lost GPU device that cannot be restored, a small screen, `prefers-reduced-motion`, and `?mode=fallback` | The deck stays readable where the canvas cannot or should not run | Decided (2026-12-02) |
 | D14 | The repository language is English, without jokes | Open-source audience | Decided (2026-12-04) |
 | D15 | MIT license; the project is open source | Wide reuse | Decided (2026-12-04) |
 | D16 | Every design choice marked "Proposed" in the sections below | Derived from D1 to D15 and the platform research | Proposed (2026-12-04) |
@@ -96,6 +96,7 @@ Each decision has a status. "Decided" decisions are settled. "Proposed" decision
 | D25 | The "no blur at rest" rule covers the slide DOM drawn on the cards; the check compares the canvas at rest with the slide DOM rendered at the same stage size (§7.4, §11) | The static display has a different layout, and the hero slab and glyph are decorative GPU layers | Proposed (2026-12-04) |
 | D26 | Body text uses `--text` or `--text-2`; `--text-3` keeps 4.5:1 against a background pixel at the luminance cap (§7.4, §9) | The background shows behind the slide text, so contrast is measured against its brightest pixel, not against black | Proposed (2026-12-04) |
 | D27 | Every move into an `end` slide flies `grand-tour`; an `effect` key on an `end` slide is a build warning and is ignored; the random picker remembers the last page move and never counts a fixed move as the previous move (§3.2, §7.6) | One closing move for every deck; a fixed move between two random picks must not let them repeat | Proposed (2026-12-04) |
+| D28 | The GitHub Pages site is the documentation deck in `site/`, built with prismdeck with the presenter page and the notes; `examples/basic` stays the target of the tier 3 tests only | The deck shows each feature by using it, and the project documents itself with the project | Decided (2026-12-08) |
 
 ## Design
 
@@ -107,6 +108,7 @@ All choices in this section are Proposed (D16) unless they cite a Decided row.
 packages/prismdeck/         runtime + Vite plugin + CLI (exports ".", "./vite", "./runtime"; bin "prismdeck")
 packages/create-prismdeck/  scaffolder; ships template/ and copies it
 examples/basic/             sample deck; the target of the E2E smoke tests
+site/                       documentation deck, deployed to GitHub Pages with the presenter page
 e2e/                        Playwright smoke tests (10 or fewer)
 scripts/                    repository scripts (commit message check, publishability check, size check, changelog)
 docs/                       design/, plans/, notes/
@@ -117,7 +119,7 @@ Root files:
 | File | Content |
 | --- | --- |
 | `package.json` | Private; workspace scripts; `packageManager: pnpm@12.26.0`; `engines.node: ">=24"` |
-| `pnpm-workspace.yaml` | `packages/*`, `examples/*`; the `catalog:` versions |
+| `pnpm-workspace.yaml` | `packages/*`, `examples/*`, `site`; the `catalog:` versions |
 | `tsconfig.base.json` | Shared compiler options (§12) |
 | `.oxlintrc.json`, `.oxfmtrc.json` | Lint and format settings |
 | `lefthook.yml` | Git hooks |
@@ -381,7 +383,7 @@ cac 7.1.1.
 | `canvas` | Otherwise |
 
 - The canvas mode switches to `static` for the rest of the page's life when the adapter or device cannot be obtained at mount, when a lost device is not restored within `CONTEXT_RESTORE_TIMEOUT_MS` (5000 ms of visible time), when the device reports an uncaptured error, or when the viewport shrinks below 1024×640.
-- The `unsupported` mode shows only this notice: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later."
+- The `unsupported` mode shows only a notice and a link below it. The notice reads: "This presentation needs a browser that supports HTML in Canvas and WebGPU, such as Chrome 157 or later." The link reads "Read the prismdeck README for the supported browsers and the documentation" and opens `https://github.com/seijikohara/prismdeck#readme` in the same tab. `detect.ts` exports the notice, the link text and the URL as constants.
 - The `static` mode renders every step card of every slide in one scrolling column with the theme's CSS and no canvas. The hash scrolls to its slide and step. The navigation keys and the presenter sync scroll to the target card.
 
 #### 7.2 Deck state, hash and keys

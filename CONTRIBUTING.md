@@ -21,6 +21,7 @@ Contributions follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security 
 | `packages/prismdeck/`        | Runtime, Vite plugin and CLI                          |
 | `packages/create-prismdeck/` | Project generator; ships `template/` and copies it    |
 | `examples/basic/`            | Sample deck; the target of the end-to-end smoke tests |
+| `site/`                      | Documentation deck, deployed to GitHub Pages          |
 | `e2e/`                       | Playwright smoke tests                                |
 | `scripts/`                   | Repository scripts                                    |
 | `docs/`                      | Design documents and implementation plans             |
@@ -97,13 +98,13 @@ Some repository settings live on GitHub, not in a file of the repository. A main
 
 - Enable private vulnerability reporting in the repository's security settings (see [Configuring private vulnerability reporting for a repository](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)). `SECURITY.md`, `CODE_OF_CONDUCT.md` and the "Security vulnerability" link of the issue forms send reports to it; without the setting, GitHub accepts no private report.
 - Set up the releases: the `npm` environment, the release GitHub App and its credentials, as [Releases](#releases) describes.
-- Set the Pages source to GitHub Actions in the repository's Pages settings, as [The demo site](#the-demo-site) describes.
+- Set the Pages source to GitHub Actions in the repository's Pages settings, as [The documentation site](#the-documentation-site) describes.
 
-## The demo site
+## The documentation site
 
-The `Pages` workflow (`.github/workflows/pages.yml`) deploys the sample deck to GitHub Pages at <https://seijikohara.github.io/prismdeck/>. It runs on every push to `main` and on a manual run from the Actions tab.
+The `Pages` workflow (`.github/workflows/pages.yml`) deploys the documentation deck of `site/` to GitHub Pages at <https://seijikohara.github.io/prismdeck/>. The deck explains prismdeck and is built with the workspace's own prismdeck. The workflow runs on every push to `main` and on a manual run from the Actions tab.
 
-- The `build` job builds the packages, then builds `examples/basic` with its own `deck.config.ts`, so the site holds no presenter page and no note. It uploads `examples/basic/dist` as the Pages artifact.
+- The `build` job runs `pnpm build`, which builds the packages and then the deck. `site/deck.config.ts` sets `presenter: true`, so the site holds the presenter page at `/presenter/` and the speaker notes. The job uploads `site/dist` as the Pages artifact.
 - The `deploy` job deploys the artifact in the `github-pages` environment.
 - Runs share one concurrency group and do not cancel each other, so a deployment in progress finishes before the next starts.
 - The build emits relative URLs (`base: './'`), so the deck runs under the `/prismdeck/` sub-path without a base setting.
