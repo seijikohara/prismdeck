@@ -28,7 +28,7 @@ The rendering rests on two browser features. HTML in Canvas draws the slide DOM 
 - WebGL2 rendering, GLSL shaders, and any fallback that keeps transitions.
 - Browsers without HTML in Canvas and WebGPU. Those browsers get a notice and a link to the README only.
 - Four effects planned after the MVP: animated code diffs, decoding text, a laser pointer, and headings assembled from particles.
-- API documentation (typedoc) and a documentation site.
+- API documentation (typedoc), and any documentation site other than the documentation deck in `site/`. The deck in `site/`, built with prismdeck, is the project's GitHub Pages site (decided 2026-12-08).
 - Themes other than the default theme, and a theme API.
 - PDF export, printing layouts, recording, and remote control over a network.
 - The canvas mode on small screens. Viewports below 1024×640 CSS px get the static display.
