@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Features
+
+- runtime: link the unsupported-browser notice to the README (d16a6bf)
+
+### Fixes
+
+- effects: stop page-curl from showing the page leaving mirrored (2ebd6df)
+
+### Other
+
+- docs: pass --allow-publish to npm trust for npm 12 (4d35e8c)
+- docs(site): add a deck that explains prismdeck (ac29844)
+- ci(pages): deploy the documentation deck (684b2a0)
+- docs: point the README and contributor docs at the documentation deck (f2747e7)
+- docs(design): exempt the documentation deck from the non-goals (21ea5b6)
+- docs(site): correct statements and getting-started steps in the deck (19bcb6e)
+- docs(design): record the documentation deck and the notice link as decisions (2b0bc01)
+- test: check the whole notice text and name the README link (3c41667)
+- docs(create): run pnpm install when the generator skipped it (125c8e9)
+
 ## [0.1.0] - 2026-12-07
 
 ### Features
