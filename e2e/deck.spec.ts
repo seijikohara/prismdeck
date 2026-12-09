@@ -21,6 +21,10 @@ import {
 
 /** Step cards of the sample deck: slides of 1, 1, 1, 3 and 1 steps, then the end slide and its recap. */
 const SAMPLE_STEP_CARDS = 9;
+/** Recap tiles of the sample deck: one per `default` slide. */
+const SAMPLE_RECAP_TILES = 4;
+/** Columns of the recap grid at desktop sizes. */
+const RECAP_COLUMNS = 3;
 /** Images of the sample deck: one next to slides.md and one in public/. */
 const SAMPLE_IMAGES = 2;
 /** The image of the sample deck's public/, relative to the site root. */
@@ -39,7 +43,9 @@ test('opens the cover and moves with the keyboard; the hash follows', async ({ p
   await expectHash(page, '#/1');
 });
 
-test('?mode=fallback shows every card in one column', async ({ page }) => {
+test('?mode=fallback shows every card in one column and the recap tiles in a grid', async ({
+  page,
+}) => {
   await page.goto('/?mode=fallback');
   const cards = page.locator(`${STATIC_COLUMN} .step`);
   await expect(cards).toHaveCount(SAMPLE_STEP_CARDS);
@@ -55,6 +61,29 @@ test('?mode=fallback shows every card in one column', async ({ page }) => {
     if (index > 0) {
       expect(box.top).toBeGreaterThanOrEqual(boxes[index - 1]?.bottom ?? Number.POSITIVE_INFINITY);
     }
+  }
+
+  // The recap card lays its tiles out as a grid of RECAP_COLUMNS columns inside the card.
+  const recapCard = `${STATIC_COLUMN} .step:has(.recap)`;
+  await expect(page.locator(`${recapCard} .recap`)).toHaveCSS('display', 'grid');
+  await expect(page.locator(`${recapCard} .recap-tile`)).toHaveCount(SAMPLE_RECAP_TILES);
+  // Document order puts the card before its tiles.
+  const [card, ...tiles] = await page
+    .locator(`${recapCard}, ${recapCard} .recap-tile`)
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      }),
+    );
+  expect(new Set(tiles.map((tile) => tile.left)).size).toBe(
+    Math.min(RECAP_COLUMNS, SAMPLE_RECAP_TILES),
+  );
+  for (const tile of tiles) {
+    expect(tile.left).toBeGreaterThanOrEqual(card?.left ?? Number.POSITIVE_INFINITY);
+    expect(tile.top).toBeGreaterThanOrEqual(card?.top ?? Number.POSITIVE_INFINITY);
+    expect(tile.right).toBeLessThanOrEqual(card?.right ?? Number.NEGATIVE_INFINITY);
+    expect(tile.bottom).toBeLessThanOrEqual(card?.bottom ?? Number.NEGATIVE_INFINITY);
   }
 });
 
