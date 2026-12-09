@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### Features
+
+- **Breaking:** config: pick the background at random unless the deck names one (47b7771)
+
 ## [0.2.0] - 2026-12-09
 
 ### Features
