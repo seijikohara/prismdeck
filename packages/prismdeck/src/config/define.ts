@@ -1,5 +1,5 @@
 import type {
-  BackgroundId,
+  BackgroundChoice,
   EffectChoice,
   PageMoveId,
   SlideLayout,
@@ -15,11 +15,11 @@ export interface PrismdeckConfig {
   title?: string;
   /** BCP 47 language tag of the deck. */
   lang?: string;
-  background?: BackgroundId;
+  background?: BackgroundChoice;
   effect?: EffectChoice;
   /** The moves that a `random` effect picks from; non-empty and distinct. */
   effects?: readonly PageMoveId[];
-  /** Integer from 0 to 2^32 - 1 that fixes the random move choices. */
+  /** Integer from 0 to 2^32 - 1 that fixes the random move and background choices. */
   seed?: number;
   space?: SpaceId;
   variant?: Variant;

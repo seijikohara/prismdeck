@@ -9,8 +9,9 @@ export default defineConfig({
   // title: 'My deck',
   // The language of the slides, as a BCP 47 tag.
   lang: 'en',
-  // The animated background: 'aurora', 'nebula' or 'bokeh'.
-  background: 'aurora',
+  // The animated background: 'random', 'aurora', 'nebula' or 'bokeh'.
+  // 'random' picks one of the other three on each page load.
+  background: 'random',
   // The page move into each slide: 'random', or one of the moves in `effects`.
   effect: 'random',
   // The page moves that 'random' picks from.
@@ -23,8 +24,8 @@ export default defineConfig({
     'liquid-ripple',
     'scanline-wipe',
   ],
-  // An integer from 0 to 4294967295 repeats the same random moves on every load.
-  // Without it, each page load picks new moves.
+  // An integer from 0 to 4294967295 repeats the same random moves and background on every load.
+  // Without it, each page load picks them anew.
   // seed: 7,
   // How the slides are placed in space: 'constellation', 'helix' or 'ring'.
   space: 'constellation',

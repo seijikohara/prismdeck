@@ -56,6 +56,15 @@ test('accepts every key of deck.config.ts', () => {
   expect(validateConfig(config, 'deck.config.ts')).toEqual(config);
 });
 
+test('accepts random as the background in deck.config.ts and in the headmatter', () => {
+  expect(validateConfig({ background: 'random' }, 'deck.config.ts')).toEqual({
+    background: 'random',
+  });
+  const { value, issues } = checkHeadmatter({ background: 'random' }, 'slides.md headmatter');
+  expect(issues).toEqual([]);
+  expect(value.deck).toEqual({ background: 'random' });
+});
+
 test('collects every issue before it throws', () => {
   const error = catchError(() =>
     validateConfig({ background: 'galaxy', seed: -1, effects: [] }, 'deck.config.ts'),
@@ -63,7 +72,7 @@ test('collects every issue before it throws', () => {
   expect(error).toBeInstanceOf(ConfigError);
   expect(error.issues.map((i) => i.path)).toEqual(['background', 'seed', 'effects']);
   expect(error.issues[0]?.message).toBe(
-    'expected one of "aurora", "nebula", "bokeh", received "galaxy"',
+    'expected one of "random", "aurora", "nebula", "bokeh", received "galaxy"',
   );
 });
 

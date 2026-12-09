@@ -19,6 +19,7 @@ export type {
 } from './config/index.ts';
 export type {
   AccentPair,
+  BackgroundChoice,
   BackgroundId,
   DeckData,
   DeckSettings,

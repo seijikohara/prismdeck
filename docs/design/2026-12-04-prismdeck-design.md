@@ -77,7 +77,7 @@ Each decision has a status. "Decided" decisions are settled. "Proposed" decision
 | D6 | Two packages, `prismdeck` and `create-prismdeck`, published from a `workflow_dispatch` workflow with npm Trusted Publishing and provenance | No long-lived npm token; verifiable builds | Decided (2026-12-01) |
 | D7 | The default page moves are seven: `particles` and the screen-space transitions `neon-burn`, `pixel-disintegrate`, `glitch-slit`, `page-curl`, `liquid-ripple` and `scanline-wipe`. A random choice excludes the previous move. The spatial deck, the overview and the neon look are part of the default | Seven distinct moves keep consecutive slides visibly different | Decided (2026-12-04) |
 | D8 | The four extra effects (animated code diffs, decoding text, a laser pointer, headings assembled from particles) come after the MVP | Keeps the MVP to the rendering core | Decided (2026-12-04) |
-| D9 | The default background is `aurora`; `nebula` and `bokeh` are selectable | One default for a consistent first impression; alternatives by configuration | Decided (2026-12-04) |
+| D9 | The default background is `random`: one of `aurora`, `nebula` and `bokeh`, picked once per page load from the deck seed with a generator of its own. A deck can name one of the three, and `?bg=` overrides the setting (§7.6) | The three backgrounds are equal alternatives, and a random default shows each of them, as `effect: random` does for the page moves. `seed` (D3) fixes the background, and the separate generator keeps the page moves of a fixed seed unchanged | Decided (2026-12-04, revised 2026-12-09) |
 | D10 | `<!-- step -->` inside a slide stacks a card per step vertically; → moves the camera down to the next card with the fixed `step-descend` move | Long slides reveal in steps without scrolling inside the canvas | Decided (2026-12-04) |
 | D11 | `prismdeck build` leaves out the presenter page and the notes by default; `presenter: true` includes them; `dev` and `preview` always offer them | Speaker notes are private by default when a deck is published | Decided (2026-12-04) |
 | D12 | Supported browsers are the latest browsers that run HTML in Canvas and WebGPU. No WebGL2 rendering, no GLSL backgrounds, no fallback with transitions | One rendering path to build and test | Decided (2026-12-02) |
@@ -265,7 +265,7 @@ An unknown key is an error that suggests the nearest known key (edit distance 2 
 | `preset` | `neon` | `neon` | config |
 | `title` | string | Title of slide 1 | config, headmatter |
 | `lang` | BCP 47 tag | `en` | config, headmatter |
-| `background` | `aurora` \| `nebula` \| `bokeh` | `aurora` (D9) | config, headmatter |
+| `background` | `random` \| `aurora` \| `nebula` \| `bokeh` | `random` (D9) | config, headmatter |
 | `effect` | `random` \| move id | `random` | config, headmatter |
 | `effects` | non-empty array of distinct move ids | all seven (D7) | config, headmatter |
 | `seed` | integer 0 to 2^32−1 | none (random per page load) | config, headmatter |
@@ -455,6 +455,7 @@ The slide text at rest is the slide DOM drawn on the card. It matches the same s
 
 - The page move between slides A and B uses B's `effect` in both directions. A jump (Home, End, hash, presenter list) uses the destination's `effect`. Slidev uses the same rule for its transitions. A move into an `end` slide is the exception: it always flies `grand-tour`. The compiler ignores an `effect` key on an `end` slide with a warning, so a move back out of an `end` slide uses the deck's `effect`.
 - `random` picks from the deck's `effects` and excludes the previous page move (D7). The picker remembers the last page move that ran, whether the picker chose it or a slide's `effect` or `?transition=` set it. Fixed moves (`step-descend`, `card-flip`, `grand-tour`, `overview-enter`, `overview-leave`) are not pooled moves and never count as the previous move (D27). The picker is `mulberry32(seed)`; without `seed`, the seed comes from `crypto.getRandomValues` per page load. A fixed `seed` gives the same picks for the same sequence of moves (D3).
+- `background: random` picks one of `aurora`, `nebula` and `bokeh` once per page load from `mulberry32(seed ^ BACKGROUND_SEED_SALT)`, a generator apart from the picker's, from the same seed: `?seed=`, else `seed`, else the value from `crypto.getRandomValues`. A fixed `seed` gives the same background, and the page moves of a seed are the same whatever `background` holds (D9). `?bg=<id>` overrides the setting. The renderer decides the background once, before it makes the backend, and the backend keeps it when it restores a lost device.
 - Both ends of every move match the still frames: the first and last frames of a move equal the rest frames of its two views within one 8-bit level per channel in text areas.
 - Development parameters for screenshots and tests: `?transition=<move id>` forces a page move, `?freeze=<0..1>` holds every move at that progress, `?seed=<n>`, `?space=<id>`, `?bg=<id>`, `?mode=fallback`, `?stage=fixed`.
 

@@ -10,11 +10,18 @@
  * pipelines are not built unless a test says otherwise.
  */
 import { makeDeck } from '../deck/decks.ts';
-import { VARIANTS, type DeckData, type Variant } from '../../../src/deck-data.ts';
+import {
+  RANDOM_CHOICE,
+  VARIANTS,
+  type BackgroundChoice,
+  type DeckData,
+  type Variant,
+} from '../../../src/deck-data.ts';
 import { type DevParams, parseDevParams } from '../../../src/runtime/deck/params.ts';
 import { DRAWABLE } from '../../../src/runtime/detect.ts';
 import { toneWeight } from '../../../src/runtime/effects/matter/schedule.ts';
 import type { ScreenTransitionId } from '../../../src/runtime/effects/transitions/transition.ts';
+import { resolveBackground } from '../../../src/runtime/stage/background-variant.ts';
 import { stepElements } from '../../../src/runtime/dom/slide-dom.ts';
 import type {
   EffectState,
@@ -39,15 +46,20 @@ import { textureExtent } from '../../../src/runtime/stage/texels.ts';
 import type { ViewState } from '../../../src/runtime/stage/types.ts';
 import type { WebgpuBackendOptions } from '../../../src/runtime/stage/webgpu/backend.ts';
 
-/** The fake backend the mocked `createWebgpuBackend` hands out, and the options it got. */
+/**
+ * The fake backend the mocked `createWebgpuBackend` hands out, the options it got last and how
+ * many backends it has made.
+ */
 const made = vi.hoisted(() => ({
   backend: null as unknown,
   options: null as unknown,
+  count: 0,
 }));
 
 vi.mock('../../../src/runtime/stage/webgpu/backend.ts', () => ({
   createWebgpuBackend: (_canvas: HTMLCanvasElement, options: unknown) => {
     made.options = options;
+    made.count += 1;
     return Promise.resolve(made.backend);
   },
 }));
@@ -58,6 +70,8 @@ const TRANSITION_ATTRIBUTE = 'data-transition';
 const LAST_TRANSITION_ATTRIBUTE = 'data-last-transition';
 const PARAMS: DevParams = parseDevParams(new URLSearchParams('seed=1'));
 const DECK: DeckData = makeDeck([{ steps: 2 }, {}, {}, {}]);
+/** Slides of the deck whose seven page moves two renderers compare. */
+const PAGE_MOVE_SLIDES = 8;
 
 function noop(): void {}
 
@@ -808,6 +822,73 @@ test('afterNextFrame resolves without waiting when the document is hidden', asyn
   setHidden(true);
   await expect(withTimeout(renderer.afterNextFrameForTest(), 10)).resolves.toBeUndefined();
   expect(requestPaintSpy).not.toHaveBeenCalled();
+});
+
+/** DECK with the `background` setting `background` and the `seed` setting `seed`. */
+function deckWith(background: BackgroundChoice, seed: number | null = null): DeckData {
+  return { ...DECK, settings: { ...DECK.settings, background, seed } };
+}
+
+/** The background the renderer handed to the latest backend it made. */
+function madeBackground(): string {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the stage passed
+  return (made.options as WebgpuBackendOptions).background;
+}
+
+test('the backend draws the named background, else one drawn from the seed, unless ?bg= names one', async () => {
+  await mounted({ deck: deckWith('bokeh') });
+  expect(madeBackground()).toBe('bokeh');
+
+  // PARAMS sets ?seed=1.
+  await mounted({ deck: deckWith(RANDOM_CHOICE) });
+  expect(madeBackground()).toBe(resolveBackground(RANDOM_CHOICE, 1));
+
+  await mounted({ deck: deckWith(RANDOM_CHOICE, 2026), params: { seed: null } });
+  expect(madeBackground()).toBe(resolveBackground(RANDOM_CHOICE, 2026));
+
+  await mounted({ deck: deckWith(RANDOM_CHOICE), params: { background: 'nebula' } });
+  expect(madeBackground()).toBe('nebula');
+  await mounted({ deck: deckWith('bokeh'), params: { background: 'nebula' } });
+  expect(madeBackground()).toBe('nebula');
+});
+
+/** The page moves a renderer of `deck` flies from slide 0 through each later slide. */
+async function pageMovesOf(deck: DeckData): Promise<(string | null)[]> {
+  const { renderer, canvas } = await mounted({ deck });
+  const moves: (string | null)[] = [];
+  for (let slide = 1; slide < deck.slides.length; slide += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each move starts after the previous one
+    await renderer.show(view(slide), 'page');
+    moves.push(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE));
+  }
+  return moves;
+}
+
+test('a random background leaves the page moves of the same seed unchanged', async () => {
+  // PARAMS sets ?seed=1; every slide of the deck picks its page move at random.
+  const deck = makeDeck(Array.from({ length: PAGE_MOVE_SLIDES }, () => ({})));
+  const named = await pageMovesOf({
+    ...deck,
+    settings: { ...deck.settings, background: 'aurora' },
+  });
+  const drawn = await pageMovesOf({
+    ...deck,
+    settings: { ...deck.settings, background: RANDOM_CHOICE },
+  });
+  expect(named).not.toContain(null);
+  expect(drawn).toEqual(named);
+});
+
+test('a restored device makes no new backend', async () => {
+  const { backend, fail } = await mounted({ deck: deckWith(RANDOM_CHOICE) });
+  const count = made.count;
+  const restored = Promise.withResolvers<boolean>();
+  backend.backend.restore.mockImplementationOnce(() => restored.promise);
+  backend.lose();
+  restored.resolve(true);
+  await tasks(2);
+  expect(fail).not.toHaveBeenCalled();
+  expect(made.count).toBe(count);
 });
 
 test('a lost device that is not restored within 5000 ms of visible time fails over', async () => {

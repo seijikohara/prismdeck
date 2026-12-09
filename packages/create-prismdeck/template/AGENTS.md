@@ -86,25 +86,26 @@ Show the search box before the second step.
 
 ## Deck keys
 
-| Key          | Values                              | Default                    | Where                        |
-| ------------ | ----------------------------------- | -------------------------- | ---------------------------- |
-| `preset`     | `neon`                              | `neon`                     | `deck.config.ts`             |
-| `title`      | string                              | Title of slide 1           | `deck.config.ts`, headmatter |
-| `lang`       | BCP 47 tag                          | `en`                       | `deck.config.ts`, headmatter |
-| `background` | `aurora`, `nebula`, `bokeh`         | `aurora`                   | `deck.config.ts`, headmatter |
-| `effect`     | `random` or a move id               | `random`                   | `deck.config.ts`, headmatter |
-| `effects`    | non-empty list of distinct move ids | all seven                  | `deck.config.ts`, headmatter |
-| `seed`       | integer from 0 to 4294967295        | none: random per page load | `deck.config.ts`, headmatter |
-| `space`      | `constellation`, `helix`, `ring`    | `constellation`            | `deck.config.ts`, headmatter |
-| `variant`    | `keynote`, `monolith`               | `keynote`                  | `deck.config.ts`, headmatter |
-| `stage`      | `fit`, `fixed`                      | `fit`                      | `deck.config.ts`             |
-| `presenter`  | `true`, `false`                     | `false`                    | `deck.config.ts`             |
-| `codeTheme`  | Shiki theme name                    | `github-dark`              | `deck.config.ts`             |
+| Key          | Values                                | Default                    | Where                        |
+| ------------ | ------------------------------------- | -------------------------- | ---------------------------- |
+| `preset`     | `neon`                                | `neon`                     | `deck.config.ts`             |
+| `title`      | string                                | Title of slide 1           | `deck.config.ts`, headmatter |
+| `lang`       | BCP 47 tag                            | `en`                       | `deck.config.ts`, headmatter |
+| `background` | `random`, `aurora`, `nebula`, `bokeh` | `random`                   | `deck.config.ts`, headmatter |
+| `effect`     | `random` or a move id                 | `random`                   | `deck.config.ts`, headmatter |
+| `effects`    | non-empty list of distinct move ids   | all seven                  | `deck.config.ts`, headmatter |
+| `seed`       | integer from 0 to 4294967295          | none: random per page load | `deck.config.ts`, headmatter |
+| `space`      | `constellation`, `helix`, `ring`      | `constellation`            | `deck.config.ts`, headmatter |
+| `variant`    | `keynote`, `monolith`                 | `keynote`                  | `deck.config.ts`, headmatter |
+| `stage`      | `fit`, `fixed`                        | `fit`                      | `deck.config.ts`             |
+| `presenter`  | `true`, `false`                       | `false`                    | `deck.config.ts`             |
+| `codeTheme`  | Shiki theme name                      | `github-dark`              | `deck.config.ts`             |
 
 - Precedence: slide frontmatter, then headmatter, then `deck.config.ts`, then the preset.
 - A deck key in the headmatter sets the deck default. A slide key in the headmatter applies to slide 1 only. `title` in the headmatter sets both the deck title and the title of slide 1.
 - `preset`, `stage`, `presenter` and `codeTheme` are valid in `deck.config.ts` only.
 - `stage: 'fixed'` lays the stage out at 1920×1080 and scales it to the window.
+- `background: random` picks one of `aurora`, `nebula` and `bokeh` on each page load. `seed` fixes that background as well as the moves that `effect: random` picks.
 
 ## Code, HTML and images
 
