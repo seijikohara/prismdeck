@@ -29,7 +29,7 @@ test('resolves the config-only keys from deck.config.ts and the preset', () => {
   ).toEqual({
     title: null,
     lang: 'en',
-    background: 'aurora',
+    background: 'random',
     effect: 'random',
     effects: PAGE_MOVE_IDS,
     seed: null,
@@ -103,7 +103,7 @@ test('the neon preset sets the colors, the fonts and the background', () => {
   expect(PRESETS.neon.fonts.body).toMatch(/^'Zen Kaku Gothic New', /);
   expect(PRESETS.neon.fonts.display).toMatch(/^'Dela Gothic One', /);
   expect(PRESETS.neon.fonts.code).toMatch(/^'M PLUS 1 Code', /);
-  expect(PRESETS.neon.options.background).toBe('aurora');
+  expect(PRESETS.neon.options.background).toBe('random');
 });
 
 test('presetCss writes the color and font tokens of a preset', () => {

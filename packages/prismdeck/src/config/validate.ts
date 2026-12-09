@@ -1,7 +1,7 @@
 import {
   BACKGROUND_IDS,
   PAGE_MOVE_IDS,
-  RANDOM_EFFECT,
+  RANDOM_CHOICE,
   SLIDE_LAYOUTS,
   SPACE_IDS,
   STAGE_MODES,
@@ -76,7 +76,8 @@ const SLIDE_KEYS: readonly string[] = [
 const CONFIG_KEYS: readonly string[] = [...CONFIG_ONLY_KEYS, ...DECK_KEYS];
 const HEADMATTER_KEYS: readonly string[] = [...new Set([...DECK_KEYS, ...SLIDE_KEYS])];
 
-const EFFECT_CHOICES: readonly string[] = [RANDOM_EFFECT, ...PAGE_MOVE_IDS];
+const EFFECT_CHOICES: readonly string[] = [RANDOM_CHOICE, ...PAGE_MOVE_IDS];
+const BACKGROUND_CHOICES: readonly string[] = [RANDOM_CHOICE, ...BACKGROUND_IDS];
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -217,7 +218,7 @@ const CHECKS: Readonly<Record<string, Check>> = {
   preset: oneOf(PRESET_IDS),
   title: checkText,
   lang: checkLang,
-  background: oneOf(BACKGROUND_IDS),
+  background: oneOf(BACKGROUND_CHOICES),
   effect: oneOf(EFFECT_CHOICES),
   effects: checkEffects,
   seed: checkSeed,

@@ -18,7 +18,7 @@ export interface DevParams {
   readonly transition: PageMoveId | null;
   /** `?freeze=`: holds every move at this progress, from 0 to 1. */
   readonly freeze: number | null;
-  /** `?seed=`: seeds the random move choice, an unsigned 32-bit integer. */
+  /** `?seed=`: seeds the random move and background choices, an unsigned 32-bit integer. */
   readonly seed: number | null;
   /** `?space=`: the arrangement of the slides in space. */
   readonly space: SpaceId | null;

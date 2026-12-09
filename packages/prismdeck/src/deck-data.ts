@@ -24,10 +24,13 @@ export const PAGE_MOVE_IDS: readonly [
 
 export type PageMoveId = (typeof PAGE_MOVE_IDS)[number];
 
-/** The effect value that lets the runtime pick a page move at random. */
-export const RANDOM_EFFECT = 'random' as const;
+/**
+ * The value of `effect` and `background` that lets the runtime pick at random: a page move per
+ * page change, a background per page load.
+ */
+export const RANDOM_CHOICE = 'random' as const;
 
-export type EffectChoice = PageMoveId | typeof RANDOM_EFFECT;
+export type EffectChoice = PageMoveId | typeof RANDOM_CHOICE;
 
 export const SLIDE_LAYOUTS: readonly ['cover', 'default', 'end'] = ['cover', 'default', 'end'];
 
@@ -40,6 +43,9 @@ export type Variant = (typeof VARIANTS)[number];
 export const BACKGROUND_IDS: readonly ['aurora', 'nebula', 'bokeh'] = ['aurora', 'nebula', 'bokeh'];
 
 export type BackgroundId = (typeof BACKGROUND_IDS)[number];
+
+/** The value of the `background` setting: a background, or `random` for one per page load. */
+export type BackgroundChoice = BackgroundId | typeof RANDOM_CHOICE;
 
 export const SPACE_IDS: readonly ['constellation', 'helix', 'ring'] = [
   'constellation',
@@ -61,10 +67,10 @@ export interface AccentPair {
 
 /** The deck-wide settings the runtime reads. */
 export interface DeckSettings {
-  readonly background: BackgroundId;
+  readonly background: BackgroundChoice;
   readonly effect: EffectChoice;
   readonly effects: readonly PageMoveId[];
-  /** Seed of the random move choices; `null` picks a new seed per page load. */
+  /** Seed of the random move and background choices; `null` picks a new seed per page load. */
   readonly seed: number | null;
   readonly space: SpaceId;
   readonly variant: Variant;

@@ -34,7 +34,7 @@ export interface Picker {
 }
 
 /** Index in 0..count-1 from a number in [0, 1); safe against a source that returns 1. */
-function indexFrom(random: number, count: number): number {
+export function indexFrom(random: number, count: number): number {
   return Math.min(Math.floor(random * count), count - 1);
 }
 

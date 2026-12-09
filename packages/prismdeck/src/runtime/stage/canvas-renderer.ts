@@ -50,7 +50,7 @@
  * `data-last-transition` (the move started last), `data-geometry-version` and
  * `data-thumbnails`.
  */
-import type { DeckData, PageMoveId, SlideData } from '../../deck-data.ts';
+import type { BackgroundId, DeckData, PageMoveId, SlideData } from '../../deck-data.ts';
 import {
   FIXED_MOVE_DURATION_MS,
   type FixedMoveId,
@@ -92,6 +92,7 @@ import {
   backgroundBufferSize,
   followPointer,
 } from './background-motion.ts';
+import { resolveBackground } from './background-variant.ts';
 import {
   BACKGROUND_STILL_TIME_MS,
   CONTEXT_RESTORE_TIMEOUT_MS,
@@ -444,6 +445,11 @@ export class CanvasRenderer implements Renderer {
   readonly #reportFailure: (error: unknown) => void;
   readonly #flights: FlightController;
   readonly #background = new BackgroundMotion();
+  /**
+   * The background the backend draws, decided once per renderer: the backend keeps it when it
+   * restores a lost device, so the background never changes during a page load.
+   */
+  readonly #backgroundId: BackgroundId;
   readonly #cardTargets = new CardTargets();
   /** The targets of a screen-space move's two views, read at one texel per pixel. */
   readonly #viewTargets = new CardTargets({ mipmaps: false });
@@ -531,9 +537,10 @@ export class CanvasRenderer implements Renderer {
     this.#reportFailure = args.fail;
     this.#deck = args.deck;
     this.#gradients = args.deck.slides.map(slideGradient);
-    const random = mulberry32(
-      args.params.seed ?? initialSeed(args.deck.settings, args.view.crypto),
-    );
+    const seed = args.params.seed ?? initialSeed(args.deck.settings, args.view.crypto);
+    const random = mulberry32(seed);
+    this.#backgroundId =
+      args.params.background ?? resolveBackground(args.deck.settings.background, seed);
     this.#flights = new FlightController({
       picker: createPicker(args.deck.settings.effects, random),
       random,
@@ -558,7 +565,7 @@ export class CanvasRenderer implements Renderer {
     }
     const canvas = this.#mountCanvas();
     const backend = await createWebgpuBackend(canvas, {
-      background: this.#params.background ?? this.#deck.settings.background,
+      background: this.#backgroundId,
       onLost: this.#onLost,
       onError: this.#onBackendError,
     });

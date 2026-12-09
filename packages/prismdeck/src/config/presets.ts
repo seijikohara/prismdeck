@@ -1,4 +1,4 @@
-import { PAGE_MOVE_IDS, type DeckSettings } from '../deck-data.ts';
+import { PAGE_MOVE_IDS, RANDOM_CHOICE, type DeckSettings } from '../deck-data.ts';
 
 /** The deck options after every level of configuration is applied. */
 export interface ResolvedOptions extends DeckSettings {
@@ -77,8 +77,8 @@ const NEON: Preset = {
   options: {
     title: null,
     lang: 'en',
-    background: 'aurora',
-    effect: 'random',
+    background: RANDOM_CHOICE,
+    effect: RANDOM_CHOICE,
     effects: PAGE_MOVE_IDS,
     seed: null,
     space: 'constellation',

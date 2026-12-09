@@ -69,7 +69,7 @@ test('compiles the fixture deck', async () => {
 test('takes the deck settings from the preset when no level sets them', async () => {
   const { deck } = await compile('# A\n---\n# B\n');
   expect(deck.settings).toEqual({
-    background: 'aurora',
+    background: 'random',
     effect: 'random',
     effects: PAGE_MOVE_IDS,
     seed: null,
