@@ -512,7 +512,7 @@ Three deck keys decide which move carries a slide in when the slide sets no `eff
 <!-- step -->
 
 - `effect: random`, the default, picks a move from the deck's `effects` and never repeats the previous page move.
-- `seed`, an integer from 0 to 4294967295, makes the picks the same for the same sequence of moves. This deck sets `seed: 2026`; without a seed, each page load picks new moves.
+- `seed`, an integer from 0 to 4294967295, makes the picks the same for the same sequence of moves and fixes the background of `background: random`. This deck sets `seed: 2026`; without a seed, each page load picks new moves and a new background.
 - `effects` narrows the pool of `random`, for example `effects: [neon-burn, page-curl]`. The default is all seven.
 
 <!--
@@ -568,17 +568,18 @@ title: Background
 
 # Three animated backgrounds
 
-Try [nebula](./?bg=nebula#/31) or [bokeh](./?bg=bokeh#/31), then go [back to the defaults](./#/31). Press → for the three backgrounds.
+Try [aurora](./?bg=aurora#/31), [nebula](./?bg=nebula#/31) or [bokeh](./?bg=bokeh#/31), then go [back to the defaults](./#/31). Press → for the three backgrounds.
 
 <!-- step -->
 
-- `aurora`, the default: curtains of light in the slide's two accent colors.
+- `aurora`: curtains of light in the slide's two accent colors.
 - `nebula`: clouds of gas in the accent colors, with twinkling stars.
 - `bokeh`: out-of-focus discs of light that drift upward at three depths.
+- `random`, the default, picks one of the three on each page load.
 - Each background follows the pointer with parallax.
 
 <!--
-The background is drawn at half resolution, capped at a relative luminance of 0.02 so that body text keeps its contrast, and paused while the tab is hidden. `?bg=` overrides the `background` key for one page load.
+This deck sets `seed: 2026`, so `random` picks the same background on every page load. The background is drawn at half resolution, capped at a relative luminance of 0.02 so that body text keeps its contrast, and paused while the tab is hidden. `?bg=` overrides the `background` key for one page load.
 -->
 
 ---
@@ -647,14 +648,14 @@ Every key has a default, so `deck.config.ts` is optional. Press → for the two 
 
 <!-- step -->
 
-| Key          | Values                              | Default          |
-| ------------ | ----------------------------------- | ---------------- |
-| `preset`     | `neon`                              | `neon`           |
-| `title`      | string                              | Title of slide 1 |
-| `lang`       | BCP 47 tag                          | `en`             |
-| `background` | `aurora`, `nebula`, `bokeh`         | `aurora`         |
-| `effect`     | `random` or a move id               | `random`         |
-| `effects`    | non-empty list of distinct move ids | all seven        |
+| Key          | Values                                | Default          |
+| ------------ | ------------------------------------- | ---------------- |
+| `preset`     | `neon`                                | `neon`           |
+| `title`      | string                                | Title of slide 1 |
+| `lang`       | BCP 47 tag                            | `en`             |
+| `background` | `random`, `aurora`, `nebula`, `bokeh` | `random`         |
+| `effect`     | `random` or a move id                 | `random`         |
+| `effects`    | non-empty list of distinct move ids   | all seven        |
 
 <!-- step -->
 

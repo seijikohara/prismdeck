@@ -70,22 +70,23 @@ Prereleases are published under an npm dist-tag such as `beta` or `next` instead
 
 `deck.config.ts` default-exports `defineConfig({...})`. The deck keys:
 
-| Key          | Type                                 | Default                        | Where              |
-| ------------ | ------------------------------------ | ------------------------------ | ------------------ |
-| `preset`     | `neon`                               | `neon`                         | config             |
-| `title`      | string                               | Title of slide 1               | config, headmatter |
-| `lang`       | BCP 47 tag                           | `en`                           | config, headmatter |
-| `background` | `aurora` \| `nebula` \| `bokeh`      | `aurora`                       | config, headmatter |
-| `effect`     | `random` \| move id                  | `random`                       | config, headmatter |
-| `effects`    | non-empty array of distinct move ids | all seven                      | config, headmatter |
-| `seed`       | integer 0 to 2^32−1                  | none (random per page load)    | config, headmatter |
-| `space`      | `constellation` \| `helix` \| `ring` | `constellation`                | config, headmatter |
-| `variant`    | `keynote` \| `monolith`              | `keynote`                      | config, headmatter |
-| `stage`      | `fit` \| `fixed`                     | `fit`                          | config             |
-| `presenter`  | boolean                              | `false` (affects `build` only) | config             |
-| `codeTheme`  | Shiki theme name                     | `github-dark`                  | config             |
+| Key          | Type                                        | Default                        | Where              |
+| ------------ | ------------------------------------------- | ------------------------------ | ------------------ |
+| `preset`     | `neon`                                      | `neon`                         | config             |
+| `title`      | string                                      | Title of slide 1               | config, headmatter |
+| `lang`       | BCP 47 tag                                  | `en`                           | config, headmatter |
+| `background` | `random` \| `aurora` \| `nebula` \| `bokeh` | `random`                       | config, headmatter |
+| `effect`     | `random` \| move id                         | `random`                       | config, headmatter |
+| `effects`    | non-empty array of distinct move ids        | all seven                      | config, headmatter |
+| `seed`       | integer 0 to 2^32−1                         | none (random per page load)    | config, headmatter |
+| `space`      | `constellation` \| `helix` \| `ring`        | `constellation`                | config, headmatter |
+| `variant`    | `keynote` \| `monolith`                     | `keynote`                      | config, headmatter |
+| `stage`      | `fit` \| `fixed`                            | `fit`                          | config             |
+| `presenter`  | boolean                                     | `false` (affects `build` only) | config             |
+| `codeTheme`  | Shiki theme name                            | `github-dark`                  | config             |
 
 - The move ids are `particles`, `neon-burn`, `pixel-disintegrate`, `glitch-slit`, `page-curl`, `liquid-ripple` and `scanline-wipe`.
+- `background: random` draws one of `aurora`, `nebula` and `bokeh` per page load. `seed` fixes that background as well as the moves that `effect: random` picks.
 - Precedence: slide frontmatter > headmatter > `deck.config.ts` > preset > built-in defaults.
 - Scope: a deck key in the headmatter sets the deck default. A slide key in the headmatter applies to slide 1 only. `title` in the headmatter sets both the deck title and the title of slide 1. `effect` is both a deck key and a slide key.
 - `preset`, `stage`, `presenter` and `codeTheme` are valid in `deck.config.ts` only, because the CLI needs them before it compiles `slides.md`.

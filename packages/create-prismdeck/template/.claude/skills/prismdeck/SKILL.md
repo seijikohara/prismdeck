@@ -69,22 +69,24 @@ Move ids: `particles`, `neon-burn`, `pixel-disintegrate`, `glitch-slit`, `page-c
 
 ## Deck keys
 
-| Key          | Values                              | Default                    | Where                        |
-| ------------ | ----------------------------------- | -------------------------- | ---------------------------- |
-| `preset`     | `neon`                              | `neon`                     | `deck.config.ts`             |
-| `title`      | string                              | Title of slide 1           | `deck.config.ts`, headmatter |
-| `lang`       | BCP 47 tag                          | `en`                       | `deck.config.ts`, headmatter |
-| `background` | `aurora`, `nebula`, `bokeh`         | `aurora`                   | `deck.config.ts`, headmatter |
-| `effect`     | `random` or a move id               | `random`                   | `deck.config.ts`, headmatter |
-| `effects`    | non-empty list of distinct move ids | all seven                  | `deck.config.ts`, headmatter |
-| `seed`       | integer from 0 to 4294967295        | none: random per page load | `deck.config.ts`, headmatter |
-| `space`      | `constellation`, `helix`, `ring`    | `constellation`            | `deck.config.ts`, headmatter |
-| `variant`    | `keynote`, `monolith`               | `keynote`                  | `deck.config.ts`, headmatter |
-| `stage`      | `fit`, `fixed`                      | `fit`                      | `deck.config.ts`             |
-| `presenter`  | `true`, `false`                     | `false`                    | `deck.config.ts`             |
-| `codeTheme`  | Shiki theme name                    | `github-dark`              | `deck.config.ts`             |
+| Key          | Values                                | Default                    | Where                        |
+| ------------ | ------------------------------------- | -------------------------- | ---------------------------- |
+| `preset`     | `neon`                                | `neon`                     | `deck.config.ts`             |
+| `title`      | string                                | Title of slide 1           | `deck.config.ts`, headmatter |
+| `lang`       | BCP 47 tag                            | `en`                       | `deck.config.ts`, headmatter |
+| `background` | `random`, `aurora`, `nebula`, `bokeh` | `random`                   | `deck.config.ts`, headmatter |
+| `effect`     | `random` or a move id                 | `random`                   | `deck.config.ts`, headmatter |
+| `effects`    | non-empty list of distinct move ids   | all seven                  | `deck.config.ts`, headmatter |
+| `seed`       | integer from 0 to 4294967295          | none: random per page load | `deck.config.ts`, headmatter |
+| `space`      | `constellation`, `helix`, `ring`      | `constellation`            | `deck.config.ts`, headmatter |
+| `variant`    | `keynote`, `monolith`                 | `keynote`                  | `deck.config.ts`, headmatter |
+| `stage`      | `fit`, `fixed`                        | `fit`                      | `deck.config.ts`             |
+| `presenter`  | `true`, `false`                       | `false`                    | `deck.config.ts`             |
+| `codeTheme`  | Shiki theme name                      | `github-dark`              | `deck.config.ts`             |
 
 Precedence: slide frontmatter, then headmatter, then `deck.config.ts`, then the preset. A slide key in the headmatter applies to slide 1 only.
+
+`background: random` picks one of `aurora`, `nebula` and `bokeh` on each page load. `seed` fixes that background as well as the moves that `effect: random` picks.
 
 ## Code and images
 
