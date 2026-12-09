@@ -512,7 +512,7 @@ Three deck keys decide which move carries a slide in when the slide sets no `eff
 <!-- step -->
 
 - `effect: random`, the default, picks a move from the deck's `effects` and never repeats the previous page move.
-- `seed`, an integer from 0 to 4294967295, makes the picks the same for the same sequence of moves and fixes the background of `background: random`. This deck sets `seed: 2026`; without a seed, each page load picks new moves and a new background.
+- `seed`, an integer from 0 to 4294967295, makes the picks the same for the same sequence of moves and fixes the background of `background: random`. This deck sets no seed, so each page load picks new moves and a new background.
 - `effects` narrows the pool of `random`, for example `effects: [neon-burn, page-curl]`. The default is all seven.
 
 <!--
@@ -579,7 +579,7 @@ Try [aurora](./?bg=aurora#/31), [nebula](./?bg=nebula#/31) or [bokeh](./?bg=boke
 - Each background follows the pointer with parallax.
 
 <!--
-This deck sets `seed: 2026`, so `random` picks the same background on every page load. The background is drawn at half resolution, capped at a relative luminance of 0.02 so that body text keeps its contrast, and paused while the tab is hidden. `?bg=` overrides the `background` key for one page load.
+This deck sets neither `background` nor `seed`, so a reload can show another background. The background is drawn at half resolution, capped at a relative luminance of 0.02 so that body text keeps its contrast, and paused while the tab is hidden. `?bg=` overrides the `background` key for one page load.
 -->
 
 ---
@@ -627,7 +627,6 @@ title: deck.config.ts
 import { defineConfig } from 'prismdeck';
 
 export default defineConfig({
-  seed: 2026,
   presenter: true,
 });
 ```
@@ -688,7 +687,7 @@ From the strongest: slide frontmatter, the headmatter, `deck.config.ts`, the pre
 - `preset`, `stage`, `presenter` and `codeTheme` are valid in `deck.config.ts` only, because the CLI needs them before it compiles `slides.md`.
 
 <!--
-This deck sets `title` and `lang` in the headmatter, and `seed` and `presenter` in `deck.config.ts`.
+This deck sets `title` and `lang` in the headmatter, and `presenter` in `deck.config.ts`.
 -->
 
 ---
