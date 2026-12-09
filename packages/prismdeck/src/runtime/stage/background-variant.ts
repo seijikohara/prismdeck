@@ -13,8 +13,10 @@ import { parseDevParams } from '../deck/params.ts';
 import { indexFrom, mulberry32 } from '../deck/picker.ts';
 
 /**
- * Mixed into the deck seed to seed the background's generator, so the background draw uses a
- * generator of its own and leaves the page-move generator of the same seed untouched.
+ * Mixed into the deck seed to seed the background's generator. `mulberry32` returns a new,
+ * independent generator per call, so the background draw leaves the page-move generator of the
+ * same seed untouched. The salt makes the background's sequence differ from the page moves':
+ * without it, the background and the first page move would both come from the same first draw.
  */
 const BACKGROUND_SEED_SALT = 0x9e_37_79_b9;
 

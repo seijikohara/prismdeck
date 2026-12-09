@@ -58,7 +58,10 @@ const UNIFORM_BLOCKS_PER_FRAME = 1024;
 
 /** What `createWebgpuBackend` tells the stage about. */
 export interface WebgpuBackendOptions {
-  /** The background the deck draws: `parseDevParams(...).background ?? settings.background`. */
+  /**
+   * The background the deck draws: the `?bg=` background when the page names one, else the
+   * background `resolveBackground` picks from the `background` setting and the deck seed.
+   */
   readonly background: BackgroundId;
   /** Called once each time the device is lost; `restore()` brings drawing back. */
   readonly onLost: () => void;
