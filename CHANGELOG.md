@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
+### Fixes
+
+- runtime: lay the recap tiles out as a grid again (8ee20c6)
+
 ## [0.3.0] - 2026-12-09
 
 ### Features
