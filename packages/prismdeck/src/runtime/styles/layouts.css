@@ -571,7 +571,11 @@
 
 /* ---------- Recap tiles ---------- */
 
-.recap {
+/*
+ * The recap list sits in .body-content, so the list rule `.body-content :is(ul, ol)` (0,1,1)
+ * also matches it. The recap selectors carry .body-content (0,2,0) to win over that rule.
+ */
+.body-content .recap {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: calc(var(--u) * 1.2);
@@ -841,7 +845,7 @@
       font-size: 15px;
     }
 
-    .recap {
+    .body-content .recap {
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
       gap: 12px;
     }
