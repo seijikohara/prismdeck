@@ -1,5 +1,5 @@
-import { BACKGROUND_IDS, PAGE_MOVE_IDS, RANDOM_CHOICE } from '../../../src/deck-data.ts';
-import { createPicker, mulberry32 } from '../../../src/runtime/deck/picker.ts';
+import { BACKGROUND_IDS, RANDOM_CHOICE, type BackgroundId } from '../../../src/deck-data.ts';
+import { mulberry32 } from '../../../src/runtime/deck/picker.ts';
 import { resolveBackground } from '../../../src/runtime/stage/background-variant.ts';
 
 /** Seeds enough for a uniform draw over three backgrounds to reach each of them. */
@@ -27,13 +27,24 @@ test('random reaches every background over a range of seeds', () => {
   expect([...drawn].toSorted()).toEqual([...BACKGROUND_IDS].toSorted());
 });
 
-test('drawing the background leaves the page moves of the same seed unchanged', () => {
-  const seed = 2026;
-  const before = createPicker(PAGE_MOVE_IDS, mulberry32(seed));
-  const expected = Array.from({ length: 20 }, () => before.pick());
+/**
+ * Seeds whose background under `random` differs from the background the first draw of the
+ * page-move generator of the same seed would give, and the background each draws.
+ */
+const SALTED_DRAWS: readonly (readonly [number, BackgroundId])[] = [
+  [0, 'nebula'],
+  [1, 'aurora'],
+  [2, 'nebula'],
+  [4, 'aurora'],
+  [7, 'bokeh'],
+];
 
-  const moves = mulberry32(seed);
-  resolveBackground(RANDOM_CHOICE, seed);
-  const after = createPicker(PAGE_MOVE_IDS, moves);
-  expect(Array.from({ length: 20 }, () => after.pick())).toEqual(expected);
-});
+test.each(SALTED_DRAWS)(
+  'random with seed %i draws %s, not the first draw of the page-move generator',
+  (seed, expected) => {
+    const pageMoveDraw = mulberry32(seed)();
+    const unsalted = BACKGROUND_IDS[Math.floor(pageMoveDraw * BACKGROUND_IDS.length)];
+    expect(resolveBackground(RANDOM_CHOICE, seed)).toBe(expected);
+    expect(resolveBackground(RANDOM_CHOICE, seed)).not.toBe(unsalted);
+  },
+);

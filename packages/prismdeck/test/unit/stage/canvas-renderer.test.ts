@@ -70,6 +70,8 @@ const TRANSITION_ATTRIBUTE = 'data-transition';
 const LAST_TRANSITION_ATTRIBUTE = 'data-last-transition';
 const PARAMS: DevParams = parseDevParams(new URLSearchParams('seed=1'));
 const DECK: DeckData = makeDeck([{ steps: 2 }, {}, {}, {}]);
+/** Slides of the deck whose seven page moves two renderers compare. */
+const PAGE_MOVE_SLIDES = 8;
 
 function noop(): void {}
 
@@ -850,10 +852,36 @@ test('the backend draws the named background, else one drawn from the seed, unle
   expect(madeBackground()).toBe('nebula');
 });
 
-test('a restored device keeps the backend and the background it was made with', async () => {
+/** The page moves a renderer of `deck` flies from slide 0 through each later slide. */
+async function pageMovesOf(deck: DeckData): Promise<(string | null)[]> {
+  const { renderer, canvas } = await mounted({ deck });
+  const moves: (string | null)[] = [];
+  for (let slide = 1; slide < deck.slides.length; slide += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each move starts after the previous one
+    await renderer.show(view(slide), 'page');
+    moves.push(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE));
+  }
+  return moves;
+}
+
+test('a random background leaves the page moves of the same seed unchanged', async () => {
+  // PARAMS sets ?seed=1; every slide of the deck picks its page move at random.
+  const deck = makeDeck(Array.from({ length: PAGE_MOVE_SLIDES }, () => ({})));
+  const named = await pageMovesOf({
+    ...deck,
+    settings: { ...deck.settings, background: 'aurora' },
+  });
+  const drawn = await pageMovesOf({
+    ...deck,
+    settings: { ...deck.settings, background: RANDOM_CHOICE },
+  });
+  expect(named).not.toContain(null);
+  expect(drawn).toEqual(named);
+});
+
+test('a restored device makes no new backend', async () => {
   const { backend, fail } = await mounted({ deck: deckWith(RANDOM_CHOICE) });
   const count = made.count;
-  const background = madeBackground();
   const restored = Promise.withResolvers<boolean>();
   backend.backend.restore.mockImplementationOnce(() => restored.promise);
   backend.lose();
@@ -861,7 +889,6 @@ test('a restored device keeps the backend and the background it was made with', 
   await tasks(2);
   expect(fail).not.toHaveBeenCalled();
   expect(made.count).toBe(count);
-  expect(madeBackground()).toBe(background);
 });
 
 test('a lost device that is not restored within 5000 ms of visible time fails over', async () => {

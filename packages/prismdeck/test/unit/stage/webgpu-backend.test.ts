@@ -6,6 +6,7 @@ import {
   stubGpuGlobals,
   stubNavigatorGpu,
 } from '../../fakes/gpu.ts';
+import type { BackgroundId } from '../../../src/deck-data.ts';
 import type { FrameRecorder, StageBackend, Target } from '../../../src/runtime/stage/backend.ts';
 import type { AccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
 import { CENTER } from '../../../src/runtime/stage/background-motion.ts';
@@ -43,8 +44,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A backend on `gpus` (the first, then one per restore) with spies as its callbacks. */
+/** A backend of an aurora deck on `gpus` (the first, then one per restore). */
 async function backendOn(...gpus: readonly (Gpu | null)[]) {
+  return backendDrawing('aurora', ...gpus);
+}
+
+/**
+ * A backend drawing `background` on `gpus` (the first, then one per restore) with spies as its
+ * callbacks.
+ */
+async function backendDrawing(background: BackgroundId, ...gpus: readonly (Gpu | null)[]) {
   stubNavigatorGpu(...gpus);
   const context = gpus[0]?.context;
   if (context === undefined) {
@@ -53,7 +62,7 @@ async function backendOn(...gpus: readonly (Gpu | null)[]) {
   const onLost = vi.fn<() => void>();
   const onError = vi.fn<(error: unknown) => void>();
   const backend = await createWebgpuBackend(fakeCanvas(context), {
-    background: 'aurora',
+    background,
     onLost,
     onError,
   });
@@ -549,6 +558,34 @@ test('a lost device stops drawing, calls onLost, and restore() configures a new 
   drawFrame(backend, texture(second.gpu));
   expect(second.calls.log.at(-1)).toBe('submit 1');
   expect(onLost).toHaveBeenCalledTimes(1);
+});
+
+test('a restored device rebuilds the still frame with the background the backend was made with', async () => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second' });
+  const { backend, onLost } = await backendDrawing('nebula', first.gpu, second.gpu);
+  await backend.ready;
+  first.calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+
+  await expect(backend.restore()).resolves.toBe(true);
+  expect(
+    second.calls.builds
+      .map(({ descriptor }) => descriptor.label)
+      .filter((label) => label?.startsWith('background ')),
+  ).toEqual(['background nebula (replace|rgba8unorm|none)']);
+  const target = backend.createTarget({ width: 960, height: 540 });
+  const start = second.calls.log.length;
+  backend.frame((frame) => {
+    frame.pass(target, 'keep', (pass) => {
+      pass.background(1000, ACCENT, CENTER);
+    });
+  });
+  expect(drawLines(second.calls, start)).toContain(
+    '  pipeline background nebula (replace|rgba8unorm|none)',
+  );
 });
 
 test('restore() resolves false without an adapter and true while the device draws', async () => {
