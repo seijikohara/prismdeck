@@ -121,6 +121,7 @@ export class MarkdownScanner {
   /** Offset of the `<!--` of the comment that is still open, or `null`. */
   #commentStart: number | null = null;
   readonly #comments: CommentSpan[] = [];
+  readonly #strayOpens: number[] = [];
 
   /** Whether the next line starts outside fenced code and outside an HTML comment. */
   get atStructure(): boolean {
@@ -130,6 +131,15 @@ export class MarkdownScanner {
   /** The comments closed so far, outside fenced code and code spans, in source order. */
   get comments(): readonly CommentSpan[] {
     return this.#comments;
+  }
+
+  /**
+   * The offsets of each `<!--` so far that opens in the middle of a line, outside fenced code
+   * and code spans, and does not close on its line. Such a `<!--` opens no comment that runs
+   * past its line, so the scanner reads on past it and it never holds notes.
+   */
+  get strayCommentOpens(): readonly number[] {
+    return this.#strayOpens;
   }
 
   /** Advances the state past one line. */
@@ -173,6 +183,8 @@ export class MarkdownScanner {
       if (close === -1) {
         if (BLOCK_INDENT_PATTERN.test(text.slice(0, open))) {
           this.#commentStart = line.start + open;
+        } else {
+          this.#strayOpens.push(line.start + open);
         }
         return;
       }

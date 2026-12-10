@@ -39,6 +39,55 @@ function compile(source: string): ReturnType<typeof compileDeck> {
   return compileDeck({ source, file: 'slides.md', config: {} });
 }
 
+/** The lines of the warnings about a comment that opens mid-line and runs past its line. */
+async function midlineCommentLines(source: string): Promise<number[]> {
+  const { warnings } = await compile(source);
+  return warnings
+    .filter((warning) => warning.message.includes('opens in the middle of a line'))
+    .map((warning) => warning.line);
+}
+
+test('warns about a comment that opens mid-line and runs past its line, and takes no note', async () => {
+  const source = [
+    '# One',
+    '',
+    'Text <!-- meant as a note',
+    'that runs on -->',
+    '---',
+    '# Two',
+    '',
+    '- item <!--',
+    '  in a list -->',
+    '',
+    '> quote <!-- in',
+    '> a blockquote -->',
+  ].join('\n');
+  expect(await midlineCommentLines(source)).toEqual([3, 8, 11]);
+  const { notes } = await compile(source);
+  expect(notes.notes).toEqual([null, null]);
+});
+
+test('does not warn about comments that open a line, close on their line, or sit in code', async () => {
+  const source = [
+    '# One',
+    '',
+    'Text <!-- closed on its line --> and more',
+    '',
+    'A code span `<!--` that stays open',
+    '',
+    '```html',
+    'text <!-- in a fence',
+    '```',
+    '',
+    '<!--',
+    'A note that opens a line',
+    '-->',
+  ].join('\n');
+  expect(await midlineCommentLines(source)).toEqual([]);
+  const { notes } = await compile(source);
+  expect(notes.notes).toEqual(['<p>A note that opens a line</p>\n']);
+});
+
 test('compiles the fixture deck', async () => {
   const source = fixture('basic');
   const noteText = lastCommentText(source);

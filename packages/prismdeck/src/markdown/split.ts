@@ -28,6 +28,11 @@ export interface RawSlide {
   readonly line: number;
   /** The slide's text as written, frontmatter, body and notes included, with LF line endings. */
   readonly source: string;
+  /**
+   * The 1-based source lines of the body where a `<!--` opens in the middle of the line and
+   * does not close on it (`MarkdownScanner.strayCommentOpens`), in source order.
+   */
+  readonly strayCommentLines: readonly number[];
 }
 
 /** The headmatter and the slides of a `slides.md` source. */
@@ -187,13 +192,18 @@ export function splitSlides(source: string, file: string): SplitSlides {
     const frontmatter = afterSeparator ? readYaml(text, lines, sourceIndex, file) : null;
     const bodyIndex = frontmatter?.bodyIndex ?? sourceIndex;
     const scanner = new MarkdownScanner();
+    const strayCommentLines: number[] = [];
     let endIndex = bodyIndex;
     for (; endIndex < lines.length; endIndex += 1) {
       const line = lines[endIndex];
       if (line === undefined || (scanner.atStructure && isSeparator(line))) {
         break;
       }
+      const strays = scanner.strayCommentOpens.length;
       scanner.feed(line);
+      if (scanner.strayCommentOpens.length > strays) {
+        strayCommentLines.push(lineNumber(endIndex));
+      }
     }
     const value = frontmatter?.value ?? {};
     if (isFirst) {
@@ -208,6 +218,7 @@ export function splitSlides(source: string, file: string): SplitSlides {
         body,
         line: lineNumber(sourceIndex),
         source: text.slice(lineAt(sourceIndex), lineAt(endIndex)),
+        strayCommentLines,
       });
     }
     sourceIndex = endIndex + 1;
