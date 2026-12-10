@@ -1,11 +1,10 @@
 /**
  * Runs a primary renderer (the canvas mode) and replaces it with a fallback renderer (the
  * static display) for the rest of the page's life when the primary cannot be created or
- * mount, reports
- * that it can no longer draw, or asks for the switch with `FallbackRequested`. The
- * navigator holds this one renderer, so the switch needs no rewiring. The fallback mounts
- * at the latest view requested from this renderer, and a request that the primary was
- * running when it failed resolves once the fallback shows.
+ * mount, reports that it can no longer draw, or asks for the switch with `FallbackRequested`.
+ * The navigator holds this one renderer, so the switch needs no rewiring. The fallback mounts
+ * at the latest view requested from this renderer, and a request that the primary was running
+ * when it failed resolves once the fallback shows.
  */
 import type { DeckData } from '../../deck-data.ts';
 import { report } from '../report.ts';

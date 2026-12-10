@@ -13,9 +13,9 @@
  * the audience page chooses its mode once, at load, from its viewport, and a smaller default
  * pop-up would keep the static display for the whole talk.
  * While the permission is still to be asked, the window moves to the other screen once the
- * user grants it. Full screen needs a user activation in the window itself, so the audience window asks
- * for it once at start and again on its first click, and shows a one-line prompt while no
- * request has succeeded.
+ * user grants it. Full screen needs a user activation in the window itself, so the audience
+ * window asks for it once at start and again on its first click, and shows a one-line prompt
+ * while no request has succeeded.
  */
 import { enterFullscreen } from '../ui/fullscreen.ts';
 

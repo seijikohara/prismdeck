@@ -82,8 +82,9 @@ const GRAND_TOUR_HOLD_END =
 
 /**
  * Share of the swoop the camera takes to pull out to its vantage, and to push in from it.
- * While it pulls out and pushes in, it passes the cards near the end cards; in the first and
- * last 0.3 of the flight its energy, and so those cards' glow, stays below a third.
+ * While it pulls out and pushes in, it passes the cards near the end cards; its energy, and
+ * so those cards' glow, rises to 0.49 by the end of the pull-out and the start of the push-in
+ * (0.03 at 0.1, 0.18 at 0.2), and stays below a third from 0 to 0.25 and from 0.75 to 1.
  */
 export const VANTAGE_SHARE = 0.3;
 /**

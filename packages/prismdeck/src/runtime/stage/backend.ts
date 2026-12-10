@@ -280,7 +280,8 @@ export interface PassRecorder {
    * matter, the layer, compressed toward its cap by `tone` (`schedule.ts` toneWeight), then
    * the cards' other fragments. A face with a `mask` hides the cells that are not on its card.
    * Only into the canvas: a pass into a target throws, and so does a frame that recorded no
-   * effect. Draws nothing of a kind whose pipeline is not built yet.
+   * effect. Also throws while a pipeline it needs is not built, so the caller draws it only
+   * while `EffectHost.ready` is true.
    */
   effect(tone: number, draws: readonly CardDraw[], css: CssSize): void;
 }
