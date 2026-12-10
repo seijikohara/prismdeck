@@ -31,8 +31,10 @@ const INTEGRITY_FIELD = 'dist.integrity';
 /**
  * @typedef {object} NpmViewResult
  * @property {number | null} status The exit code of `npm view`, or `null` when it did not exit.
- * @property {string} stdout
- * @property {string} stderr
+ * @property {string | null | undefined} stdout `null` or `undefined` when npm did not start.
+ * @property {string | null | undefined} stderr `null` or `undefined` when npm did not start.
+ * @property {Error} [error] The error of `spawnSync` when npm did not start, such as ENOENT
+ *   when no `npm` command is on the PATH.
  */
 
 /**
@@ -82,24 +84,28 @@ function npmErrorCode(output) {
 
 /**
  * Returns the integrity that `npm view <package>@<version> dist.integrity --json` reports, or
- * `null` when npm answers E404. Throws on any other failure and on output that holds no single
- * sha512 integrity.
+ * `null` when npm answers E404. Throws when npm does not start, on any other failure and on
+ * output that holds no single sha512 integrity.
  * @param {NpmViewResult} result
  * @returns {string | null}
  */
 export function registryIntegrity(result) {
-  const output = parseJson(result.stdout);
+  if (result.error !== undefined) {
+    throw new Error(`could not run npm: ${result.error.message}`, { cause: result.error });
+  }
+  const text = result.stdout ?? '';
+  const output = parseJson(text);
   if (result.status !== 0) {
     if (npmErrorCode(output) === NOT_FOUND_CODE) {
       return null;
     }
-    const detail = result.stderr.trim() || result.stdout.trim();
+    const detail = (result.stderr ?? '').trim() || text.trim();
     throw new Error(`npm view failed with exit code ${result.status}: ${detail}`);
   }
   const values = Array.isArray(output) ? output : [output];
   const [integrity] = values;
   if (values.length !== 1 || typeof integrity !== 'string' || !INTEGRITY_PATTERN.test(integrity)) {
-    throw new Error(`npm view printed no single sha512 integrity: ${result.stdout.trim()}`);
+    throw new Error(`npm view printed no single sha512 integrity: ${text.trim()}`);
   }
   return integrity;
 }

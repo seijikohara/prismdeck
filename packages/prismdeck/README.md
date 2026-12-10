@@ -27,7 +27,7 @@ pnpm create prismdeck
 | `prismdeck build [entry]`   | Writes the static site to `dist`                                     |
 | `prismdeck preview [entry]` | Builds the deck with the presenter screen and serves it on port 4173 |
 
-`entry` defaults to `slides.md` in the current directory. The built site runs from any path of any static host.
+`entry` defaults to `slides.md` in the current directory. The built site runs from any path of any static host. `prismdeck build` empties the output directory (`dist`, or the directory of `--out-dir <dir>`) before it writes, also when the directory lies outside the deck's folder, and refuses an output directory that is or contains the deck's folder.
 
 ## Requirements
 

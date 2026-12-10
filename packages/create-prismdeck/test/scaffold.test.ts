@@ -216,7 +216,10 @@ test('quotes a path with single quotes on POSIX, so that a shell expands nothing
   expect(shellPath("it's", 'linux')).toBe("'it'\\''s'");
 });
 
-test('quotes a path with double quotes on Windows', () => {
-  expect(shellPath('My Talk', 'win32')).toBe('"My Talk"');
-  expect(shellPath('decks\\My Talk', 'win32')).toBe('"decks\\My Talk"');
+test('quotes a path with single quotes on Windows, so that PowerShell expands nothing in it', () => {
+  expect(shellPath('My Talk', 'win32')).toBe("'My Talk'");
+  expect(shellPath('decks\\My Talk', 'win32')).toBe("'decks\\My Talk'");
+  expect(shellPath('my$talk `id`', 'win32')).toBe("'my$talk `id`'");
+  expect(shellPath("it's", 'win32')).toBe("'it''s'");
+  expect(shellPath('it\u2019s', 'win32')).toBe("'it\u2019\u2019s'");
 });

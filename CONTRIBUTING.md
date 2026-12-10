@@ -79,7 +79,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 
 - `<type>` is one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore` and `revert`.
 - `(<scope>)` is optional. `!` marks a breaking change and is optional.
-- The `commit-msg` hook runs `scripts/check-commit-msg.mjs`, which rejects other headers. Merge and revert commits that git generates pass as they are.
+- The `commit-msg` hook runs `scripts/check-commit-msg.mjs`, which rejects other headers. Merge and revert commits that git generates pass as they are. The `fixup! `, `squash! ` and `amend! ` headers that `git commit --fixup` and `git commit --squash` write pass when the header after the prefix passes.
 - The `pre-commit` hook runs oxlint and oxfmt on the staged files.
 - Messages are in English.
 
@@ -146,7 +146,7 @@ The workflow releases the versions after the first release, which is manual (see
 - A `skip-git` release leaves no tag and no version commit: `main` keeps the previous version in its `package.json` files, and the commits of that release appear in the changelog section of the next release that runs `finalize`.
 - `finalize` adds the release commit on top of the commit that the run started from. When `main` moves during the run, the push fails after both packages are published; add the version commit, the tag and the GitHub release by hand then. When `finalize` fails for another reason, fix the cause and re-run the failed job.
 - Integrity rule: before each publish, `scripts/check-registry.mjs` compares the sha512 integrity of the tarball with `npm view <package>@<version> dist.integrity`. The job publishes when npm answers E404, skips the publish when npm holds the version with the same integrity, and fails before any write when npm holds the version with another integrity or `npm view` fails otherwise. The job also fails before any write when the script prints anything but `publish` or `skip`, an empty output included, so that `finalize` never tags a version that npm may not hold.
-- When a publish job fails, fix the cause and use "Re-run failed jobs" on the run. The rerun reuses the packed tarballs and the outputs of the jobs that passed, so the integrity rule skips the package that npm already holds. "Re-run failed jobs" works only while the `packages` artifact exists, which is 7 days after the run. After that, start a new run with the same version only when `main` has not moved since the failed run; a new run builds from the current `main`, and the integrity rule fails a run whose tarball differs from the one npm holds.
+- When a publish job fails, fix the cause and use "Re-run failed jobs" on the run. The rerun reuses the packed tarballs and the outputs of the jobs that passed, so the integrity rule skips the package that npm already holds. "Re-run failed jobs" works only while the `packages` artifact exists, which is 7 days after the run. After that, start a new run with the same version only when `main` has not moved since the failed run; a new run builds from the current `main`, and the integrity rule fails a run whose tarball differs from the one npm holds. A rebuild is not guaranteed to be byte-identical, because `.nvmrc` pins only the Node.js major version; when the integrity rule fails such a run, release a new version.
 
 ### Prereleases
 

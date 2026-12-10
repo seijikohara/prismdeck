@@ -67,6 +67,33 @@ test('fails on any other npm error', () => {
   assert.throws(() => registryIntegrity({ status: null, stdout: '', stderr: '' }), /npm view/);
 });
 
+test('names npm and the cause when npm cannot start', () => {
+  const error = Object.assign(new Error('spawnSync npm ENOENT'), { code: 'ENOENT' });
+  assert.throws(
+    () => registryIntegrity({ status: null, stdout: null, stderr: null, error }),
+    (thrown) =>
+      thrown instanceof Error &&
+      thrown.message.includes('npm') &&
+      thrown.message.includes('ENOENT') &&
+      thrown.cause === error,
+  );
+});
+
+test('fails with the missing npm command named when npm is not on the PATH', async () => {
+  const tarball = join(dir, 'missing-npm.tgz');
+  await writeFile(tarball, '');
+  const emptyPath = await mkdtemp(join(tmpdir(), 'check-registry-path-'));
+  after(() => rm(emptyPath, { recursive: true, force: true }));
+  const result = spawnSync(execPath, [SCRIPT, 'prismdeck', '0.2.0', tarball], {
+    encoding: 'utf8',
+    env: { PATH: emptyPath },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /::error::prismdeck@0\.2\.0: .*npm.*ENOENT/);
+  assert.doesNotMatch(result.stderr, /TypeError/);
+});
+
 test('fails on output that holds no single sha512 integrity', () => {
   for (const stdout of ['', '[]', JSON.stringify([LOCAL, OTHER]), JSON.stringify(['sha1-abc='])]) {
     assert.throws(() => registryIntegrity({ status: 0, stdout, stderr: '' }), /npm view/, stdout);
