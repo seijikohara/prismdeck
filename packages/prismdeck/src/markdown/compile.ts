@@ -37,7 +37,7 @@ import { splitSlides, type RawSlide } from './split.ts';
 /** A problem that does not stop the build; the CLI prints it. */
 export interface CompileWarning {
   readonly file: string;
-  /** The 1-based line of the slide that the warning concerns. */
+  /** The 1-based line that the warning concerns: the slide's first line, or the line it names. */
   readonly line: number;
   readonly message: string;
 }
@@ -90,6 +90,12 @@ const SLIDE_ID_LENGTH = 16;
 const FIRST_SLIDE_NUMBER = 1;
 const END_EFFECT_WARNING =
   'effect is ignored on an end slide; every move into an end slide flies grand-tour';
+/**
+ * A comment that runs past its line opens only where `<!--` starts the line; one that opens
+ * mid-line is neither speaker notes nor, once closed, slide text.
+ */
+const MIDLINE_COMMENT_WARNING =
+  'a comment that opens in the middle of a line and runs past it is not a speaker note; start the comment at the beginning of a line';
 
 /** The first 16 hexadecimal digits of the SHA-256 hash of `source`. */
 export function slideId(source: string): string {
@@ -309,6 +315,9 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
     // slide's own frontmatter is a mistake on an end slide.
     if (layout === 'end' && slide.ownKeys.effect !== undefined) {
       warnings.push({ file, line, message: END_EFFECT_WARNING });
+    }
+    for (const strayLine of slide.raw.strayCommentLines) {
+      warnings.push({ file, line: strayLine, message: MIDLINE_COMMENT_WARNING });
     }
     const effect = layout === 'end' ? options.effect : (slide.keys.effect ?? options.effect);
     const steps = slide.steps.map((step) =>

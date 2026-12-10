@@ -205,7 +205,7 @@ The syntax follows Slidev's conventions (<https://sli.dev/guide/syntax>; parser 
 - The frontmatter at the top of the file (the headmatter) holds the deck keys and the keys of the first slide. Blank lines and a byte order mark may precede its opening `---`.
 - A line `---` separates slides. When the line right after a separator matches `/^[A-Za-z][\w-]*\s*:/`, the lines up to the next `---` are that slide's YAML frontmatter.
 - A `---` inside a fenced code block (three or more backticks or tildes) or inside an HTML comment does not separate slides.
-- An HTML comment that runs past its line opens only where `<!--` starts a line, after up to three spaces, as a CommonMark HTML block does. A `<!--` inside an inline code span opens no comment.
+- An HTML comment that runs past its line opens only where `<!--` starts a line, after up to three spaces, as a CommonMark HTML block does. A `<!--` inside an inline code span opens no comment. A `<!--` that opens in the middle of a line, outside code, and does not close on that line holds no notes; the compiler warns about it with that line (`MarkdownScanner.strayCommentOpens`, `RawSlide.strayCommentLines`).
 - The last HTML comment of a slide, when only whitespace follows it, holds the speaker notes. Notes are Markdown.
 - `<!-- step -->` on a line of its own splits a slide into steps (D10). It is reserved: it never becomes a note.
 - A horizontal rule uses `***`, because `---` separates slides.
