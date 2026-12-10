@@ -10,9 +10,11 @@
  *   distance as it turns to look at the card it flies to, and pushes in to it. Out there,
  *   every other card stands farther from the eye than a card at rest, so the flight neither
  *   magnifies a card it passes nor flies through one. The pull-out and the push-in take
- *   VANTAGE_SHARE of the move each, while the energy is still low. The camera looks at a
- *   focus that moves from the one card to the other between VANTAGE_SHARE and
- *   FOCUS_SHIFT_END, so the card flown to is near the screen's center from the handover on.
+ *   VANTAGE_SHARE of the move each. The energy stays below a third until t = 0.25 and from
+ *   t = 0.75, and is 0.49 at the end of the pull-out and at the start of the push-in. The
+ *   camera looks at a focus that moves from the one card to the other between VANTAGE_SHARE
+ *   and FOCUS_SHIFT_END, so the card flown to is near the screen's center from the handover
+ *   on.
  *   On the way across, the camera swings out to one side about the focus (the seed picks
  *   the side: right, down, left or up, or between) and banks into its turn.
  * - The other page moves are drawn in screen space: the camera holds on the card it leaves
@@ -83,8 +85,9 @@ const GRAND_TOUR_HOLD_END =
 /**
  * Share of the swoop the camera takes to pull out to its vantage, and to push in from it.
  * While it pulls out and pushes in, it passes the cards near the end cards; its energy, and
- * so those cards' glow, rises to 0.49 by the end of the pull-out and the start of the push-in
- * (0.03 at 0.1, 0.18 at 0.2), and stays below a third from 0 to 0.25 and from 0.75 to 1.
+ * so those cards' glow, stays below a third from 0 to 0.25 and from 0.75 to 1. It is 0.03 at
+ * 0.1 and 0.9, 0.18 at 0.2 and 0.8, and 0.49 at 0.3 (the end of the pull-out) and at 0.7
+ * (the start of the push-in).
  */
 export const VANTAGE_SHARE = 0.3;
 /**
@@ -113,7 +116,8 @@ const STEP_DESCEND_PULL_BACK = 0.25;
 /**
  * Share of a grand tour's leg over which the camera pulls out to the overview's distance:
  * ahead of the turn and the shift to the overview's axis, so it leaves the cards near the
- * card it leaves while the energy is still low.
+ * card it leaves. The leg's energy is 0.67 at the end of the pull-out (u = 0.6), and 0.04
+ * at u = 0.3.
  */
 const GRAND_TOUR_PULL_SHARE = 0.6;
 
