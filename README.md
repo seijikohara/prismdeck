@@ -171,6 +171,9 @@ The URL hash names the position: `#/<slide>` for the first step of a slide and `
 
 The presenter screen at `/presenter/` shows the current view, the next view, the notes of the current slide, the elapsed time and the slide list:
 
+- The slide list nests the steps of each slide of two or more steps under it, each named by its first heading, or else by the text of its first block. A pick from the list moves to that slide or step.
+- A strip under the current view shows every step of the current slide; a pick from the strip moves to that step.
+- The label of the current view names its step, such as `Current · Step 2 / 3`. The label of the next view says what the next key shows: `Next · Step 3 / 3` for a step of the same slide, `Next slide · 14 Slide keys` for the next slide. A next view of another slide is framed in that slide's accent.
 - `prismdeck dev` and `prismdeck preview` serve the presenter screen. `prismdeck build` writes `presenter/index.html` and the notes only with `presenter: true` in `deck.config.ts`; without it, no file of the built site contains a note.
 - The **Open audience window** button opens the deck in a window of its own. The presenter and every window of the deck follow each other's moves over a `BroadcastChannel`, so a key in either window moves both.
 - The **Fixed 1920×1080 stage** checkbox opens the audience window with the stage laid out at 1920×1080 CSS px and scaled to the window.

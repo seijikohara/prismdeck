@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { NotesData } from '../../../src/deck-data.ts';
+import type { DeckData, NotesData } from '../../../src/deck-data.ts';
 import { VARIANT_STORAGE_KEY } from '../../../src/runtime/deck/settings.ts';
 import {
   mountPresenter,
@@ -23,18 +23,23 @@ let root: HTMLElement;
 let handle: PresenterHandle | null = null;
 
 /**
- * Mounts the presenter at `hash` on the presenter page in `view`, `window` by default. With
- * `defaultChannel`, the presenter opens its channel without the factory of `bus`.
+ * Mounts the presenter of `options.deck`, `deck` by default, at `hash` on the presenter page in
+ * `view`, `window` by default. With `defaultChannel`, the presenter opens its channel without
+ * the factory of `bus`.
  */
 function mount(
   hash = '',
-  options: { readonly view?: Window; readonly defaultChannel?: boolean } = {},
+  options: {
+    readonly view?: Window;
+    readonly defaultChannel?: boolean;
+    readonly deck?: DeckData;
+  } = {},
 ): HTMLElement {
   history.replaceState(null, '', `/presenter/${hash}`);
   root = document.createElement('div');
   document.body.replaceChildren(root);
   const presenterOptions: MountPresenterOptions = {
-    deck,
+    deck: options.deck ?? deck,
     notes,
     root,
     view: options.view ?? window,
@@ -62,11 +67,39 @@ function press(key: string): void {
 }
 
 function shownPage(view: 'current' | 'next'): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`.presenter-${view} .page`);
+  return root.querySelector<HTMLElement>(`.presenter-${view} > .presenter-view .page`);
 }
 
+/** The view box of the current or the next view. */
+function viewOf(view: 'current' | 'next'): HTMLElement | null {
+  return root.querySelector<HTMLElement>(`.presenter-${view} > .presenter-view`);
+}
+
+/** The label above the current or the next view. */
+function labelOf(view: 'current' | 'next'): string | null | undefined {
+  return root.querySelector(`.presenter-${view} > .presenter-label`)?.textContent;
+}
+
+/** The slide rows of the slide list. */
 function listButtons(): HTMLButtonElement[] {
-  return [...root.querySelectorAll<HTMLButtonElement>('.presenter-list button')];
+  return [...root.querySelectorAll<HTMLButtonElement>('.presenter-list .presenter-item')];
+}
+
+/** The step rows nested in the slide list. */
+function stepRows(): HTMLButtonElement[] {
+  return [...root.querySelectorAll<HTMLButtonElement>('.presenter-list .presenter-subitem')];
+}
+
+/** The buttons of the strip under the current view. */
+function stripSteps(): HTMLButtonElement[] {
+  return [...root.querySelectorAll<HTMLButtonElement>('.presenter-strip .presenter-strip-step')];
+}
+
+/** The `Step <n>` labels of the strip. */
+function stripNumbers(): (string | null)[] {
+  return stripSteps().map(
+    (button) => button.querySelector('.presenter-strip-number')?.textContent ?? null,
+  );
 }
 
 /** The messages of `type` in `seen`, without their sender ids. */
@@ -138,6 +171,95 @@ test('a key moves the presenter and posts the position', async () => {
     { type: 'position', position: { slide: 1, step: 0 } },
     { type: 'position', position: { slide: 2, step: 0 } },
   ]);
+});
+
+test('nests the steps of a slide of two or more steps in the slide list', () => {
+  mount('#/2/2');
+  // Slides 1 and 3 have one step each, so only slide 2 nests rows.
+  expect(stepRows().map((row) => row.textContent)).toEqual(['2.1Step 1', '2.2Step 2']);
+  expect(stepRows()[0]?.hasAttribute('aria-current')).toBe(false);
+  expect(stepRows()[1]?.getAttribute('aria-current')).toBe('step');
+  expect(listButtons()[1]?.getAttribute('aria-current')).toBe('true');
+});
+
+test('names a step by its first heading, else its first element, and a recap step Recap', () => {
+  const base = makeDeck([{ steps: 2 }, { layout: 'end', recap: true }]);
+  const [first, ...rest] = base.slides;
+  if (first === undefined) {
+    throw new Error('the deck has no first slide');
+  }
+  const named: DeckData = {
+    ...base,
+    slides: [
+      {
+        ...first,
+        steps: ['<p>Lead</p><h1>Ship   small</h1>', '<ul><li>One\n  change</li></ul><p>Two</p>'],
+      },
+      ...rest,
+    ],
+  };
+  mount('', { deck: named });
+  expect(stepRows().map((row) => row.textContent)).toEqual([
+    '1.1Ship small',
+    '1.2One change',
+    '2.1Step 1',
+    '2.2Recap',
+  ]);
+});
+
+test('a step row moves the presenter to its step and posts the position', async () => {
+  mount();
+  const other = otherWindow();
+  stepRows()[1]?.click();
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '2', step: '2' } });
+  expect(location.hash).toBe('#/2/2');
+  await settle();
+  expect(received(other.seen, 'position')).toEqual([
+    { type: 'position', position: { slide: 1, step: 1 } },
+  ]);
+});
+
+test('the strip shows every step of the current slide and moves to a step', () => {
+  mount('#/2');
+  expect(stripNumbers()).toEqual(['Step 1', 'Step 2']);
+  expect(
+    [...root.querySelectorAll<HTMLElement>('.presenter-strip .page')].map((page) => [
+      page.dataset.slide,
+      page.dataset.step,
+    ]),
+  ).toEqual([
+    ['2', '1'],
+    ['2', '2'],
+  ]);
+  expect(stripSteps().map((button) => button.getAttribute('aria-current'))).toEqual(['step', null]);
+
+  stripSteps()[1]?.click();
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '2', step: '2' } });
+  expect(stripSteps().map((button) => button.getAttribute('aria-current'))).toEqual([null, 'step']);
+
+  // A new slide rebuilds the strip with its own steps.
+  press('ArrowRight');
+  expect(stripNumbers()).toEqual(['Step 1']);
+  expect(root.querySelector<HTMLElement>('.presenter-strip .page')?.dataset.slide).toBe('3');
+});
+
+test('labels the current step and what the next key shows, and frames a next slide', () => {
+  mount();
+  expect(labelOf('current')).toBe('Current · Step 1 / 1');
+  expect(labelOf('next')).toBe('Next slide · 2 Slide 2');
+  expect(viewOf('next')?.classList.contains('presenter-view-new-slide')).toBe(true);
+  expect(viewOf('next')?.style.getPropertyValue('--acc-a')).toBe('#ff2bd6');
+
+  press('ArrowRight');
+  expect(labelOf('current')).toBe('Current · Step 1 / 2');
+  expect(labelOf('next')).toBe('Next · Step 2 / 2');
+  expect(viewOf('next')?.classList.contains('presenter-view-new-slide')).toBe(false);
+  expect(viewOf('next')?.style.getPropertyValue('--acc-a')).toBe('');
+
+  press('End');
+  expect(labelOf('current')).toBe('Current · Step 1 / 1');
+  expect(labelOf('next')).toBe('Next · End of the deck');
+  expect(viewOf('next')?.classList.contains('presenter-view-new-slide')).toBe(false);
 });
 
 test('a variant key renders the previews in the other variant and posts it', async () => {

@@ -1,7 +1,9 @@
 /*
  * The presenter screen (runtime/presenter/presenter.ts): a bar with the deck title, the
- * position, the elapsed time and the audience window controls; the slide list on the left;
- * the current view in the middle; the next view and the notes on the right.
+ * position, the elapsed time and the audience window controls; the slide list on the left,
+ * with the steps of each slide of two or more steps nested under it; the current view in the
+ * middle, with the strip of the current slide's steps under it; the next view and the notes
+ * on the right.
  *
  * A view box keeps 16:9 and holds a stage of the fixed stage size with one slide's static
  * DOM. presenter.ts sets --preview-scale on the box to its width over the stage width, so the
@@ -133,6 +135,63 @@
   border-style: dashed;
 }
 
+/* The next view when the next key leaves the slide: framed in the next slide's accent. */
+.presenter-view.presenter-view-new-slide {
+  border-color: var(--acc-a);
+  box-shadow:
+    0 0 0 1px var(--acc-a),
+    0 0 28px -8px var(--acc-a);
+}
+
+/* ---------- Step strip: the steps of the current slide ---------- */
+
+.presenter-strip {
+  display: flex;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0 0 4px;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.presenter-strip-step {
+  display: grid;
+  gap: 6px;
+  width: 176px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.presenter-strip-step .presenter-view {
+  border-radius: 6px;
+  opacity: 0.55;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.presenter-strip-step:hover .presenter-view {
+  opacity: 0.85;
+}
+
+.presenter-strip-step[aria-current='step'] {
+  color: var(--text);
+}
+
+.presenter-strip-step[aria-current='step'] .presenter-view {
+  border-color: var(--acc-a);
+  box-shadow: 0 0 0 1px var(--acc-a);
+  opacity: 1;
+}
+
+.presenter-strip-number {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+}
+
 .presenter-stage {
   position: absolute;
   top: 0;
@@ -172,6 +231,8 @@
 
 .presenter-list ol {
   display: grid;
+  /* One column as wide as the list, so a long step name is cut, not the list widened. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -213,6 +274,54 @@
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+/* The steps of a slide, nested under it and indented past its number. */
+.presenter-list ol.presenter-substeps {
+  gap: 0;
+  margin: 2px 0 6px calc(12px + 1.6em + 4px);
+  padding-left: 8px;
+  border-left: 1px solid var(--chrome-line);
+}
+
+.presenter-subitem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.presenter-subitem:hover {
+  color: var(--text);
+}
+
+.presenter-subitem[aria-current='step'] {
+  background: var(--chrome-pressed);
+  box-shadow: inset 2px 0 0 var(--acc-a);
+  color: var(--text);
+}
+
+.presenter-subitem-number {
+  flex: none;
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+}
+
+.presenter-subitem-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Narrow windows: one column ---------- */
