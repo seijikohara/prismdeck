@@ -11,10 +11,10 @@
  *   every other card stands farther from the eye than a card at rest, so the flight neither
  *   magnifies a card it passes nor flies through one. The pull-out and the push-in take
  *   VANTAGE_SHARE of the move each. The energy stays below a third until t = 0.25 and from
- *   t = 0.75, and is 0.49 at the end of the pull-out and at the start of the push-in. The
- *   camera looks at a focus that moves from the one card to the other between VANTAGE_SHARE
- *   and FOCUS_SHIFT_END, so the card flown to is near the screen's center from the handover
- *   on.
+ *   t = 0.75, and is 0.49 at the end of the pull-out and at the start of the push-in.
+ *   The camera looks at a focus that moves from the one card to the other between
+ *   VANTAGE_SHARE and FOCUS_SHIFT_END, so the card flown to is near the screen's center
+ *   from the handover on.
  *   On the way across, the camera swings out to one side about the focus (the seed picks
  *   the side: right, down, left or up, or between) and banks into its turn.
  * - The other page moves are drawn in screen space: the camera holds on the card it leaves
