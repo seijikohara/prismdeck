@@ -13,8 +13,10 @@
  * slide list and the strip move the presenter at once and post the new position on the deck's
  * channel; the presenter follows the positions and variants that other windows post, including
  * the answers to its own `hello`, and answers `hello` with its position and variant. The
- * position also lives in the presenter page's URL hash, so a reload keeps it; a development
- * remount passes the position of the presenter it replaces, clamped to the new deck.
+ * position also lives in the presenter page's URL hash, so a reload keeps it, and a change of
+ * the hash, such as an edit in the address bar, moves the presenter and posts the position as
+ * a key does; a development remount passes the position of the presenter it replaces, clamped
+ * to the new deck.
  */
 import {
   stepCount,
@@ -528,6 +530,18 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     commands[command]?.();
   }
 
+  /**
+   * Moves to the position of the URL hash after a change of the hash, read as at the mount
+   * (a hash that names no slide of the deck is the first slide), and posts it. A hash of the
+   * position on show, such as the one that `render` writes, moves nothing and posts nothing.
+   */
+  function onHashChange(): void {
+    const destination = parseHash(view.location.hash, deck);
+    if (!samePosition(destination, position)) {
+      move(destination);
+    }
+  }
+
   function follow(message: SyncMessage): void {
     switch (message.type) {
       case 'position':
@@ -561,6 +575,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
 
   channel?.onMessage(follow);
   view.document.addEventListener('keydown', onKeyDown);
+  view.addEventListener('hashchange', onHashChange);
   const clock = setInterval(renderClock, ELAPSED_REFRESH_MS);
   render();
   renderClock();
@@ -578,6 +593,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
       clearInterval(clock);
       resizeObserver?.disconnect();
       view.document.removeEventListener('keydown', onKeyDown);
+      view.removeEventListener('hashchange', onHashChange);
       channel?.close();
       root.replaceChildren();
     },
