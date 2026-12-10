@@ -1,6 +1,6 @@
 import { parseDocument } from 'yaml';
 
-import { isRecord } from '../config/validate.ts';
+import { isRecord, LINE_FEED } from '../shared.ts';
 import { MarkdownScanner, splitLines, type SourceLine } from './scan.ts';
 
 /** One slide of `slides.md` before rendering. */
@@ -10,6 +10,13 @@ export interface RawSlide {
    * that slide is dropped when its body is blank, so deck keys come from `SplitSlides.headmatter`.
    */
   readonly frontmatter: Readonly<Record<string, unknown>>;
+  /**
+   * Whether {@link frontmatter} is the headmatter: true for the slide that follows the headmatter,
+   * or for the first slide of a source without a headmatter, whose frontmatter is then empty.
+   * False for every other slide, and for every slide when the slide after the headmatter is
+   * dropped.
+   */
+  readonly headmatter: boolean;
   /** The Markdown after the frontmatter, notes and step markers included. */
   readonly body: string;
   /**
@@ -43,9 +50,8 @@ export class SlidesSyntaxError extends Error {
   }
 }
 
-const BYTE_ORDER_MARK = '﻿';
+const BYTE_ORDER_MARK = '\uFEFF';
 const CRLF_PATTERN = /\r\n/g;
-const LINE_FEED = '\n';
 /** A line of three hyphens separates slides and encloses frontmatter. */
 const SEPARATOR_PATTERN = /^---\s*$/;
 /** A line after a separator that matches this pattern opens the slide's YAML frontmatter. */
@@ -198,6 +204,7 @@ export function splitSlides(source: string, file: string): SplitSlides {
     if (hasOwnFrontmatter || body.trim() !== '') {
       slides.push({
         frontmatter: value,
+        headmatter: isFirst,
         body,
         line: lineNumber(sourceIndex),
         source: text.slice(lineAt(sourceIndex), lineAt(endIndex)),

@@ -5,6 +5,7 @@
 import { PRESETS } from '../../config/presets.ts';
 import type { AccentPair } from '../../deck-data.ts';
 import { type Vec3, hexToLinear, luminance } from './color.ts';
+import { clamp01, lerpVec3 } from './space/math.ts';
 
 /** The colors one frame of the background is drawn with. */
 export interface AccentUniforms {
@@ -19,16 +20,8 @@ export interface AccentUniforms {
   readonly spectrumMix: number;
 }
 
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1);
-}
-
 function lerp(from: number, to: number, t: number): number {
   return from + (to - from) * t;
-}
-
-function lerpVec3(from: Vec3, to: Vec3, t: number): Vec3 {
-  return [lerp(from[0], to[0], t), lerp(from[1], to[1], t), lerp(from[2], to[2], t)];
 }
 
 /** Linear RGB of `hex` scaled to relative luminance 1, keeping its hue. Throws RangeError for black. */

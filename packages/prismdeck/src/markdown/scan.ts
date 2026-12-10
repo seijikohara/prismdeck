@@ -1,3 +1,5 @@
+import { LINE_FEED } from '../shared.ts';
+
 /** One line of a text and its offsets in that text. */
 export interface SourceLine {
   /** The line without its line feed. */
@@ -19,7 +21,6 @@ interface Fence {
   readonly length: number;
 }
 
-const LINE_FEED = '\n';
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 /** A fence opens with three or more backticks or tildes, indented by three spaces or fewer. */

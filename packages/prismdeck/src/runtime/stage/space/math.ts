@@ -69,9 +69,16 @@ export function length(v: Vec3): number {
   return Math.hypot(v[0], v[1], v[2]);
 }
 
-/** The point a share `t` of the way from `a` to `b`. */
-export function lerpPoint(a: Vec3, b: Vec3, t: number): Vec3 {
+/** The vector a share `t` of the way from `a` to `b`, component by component; a point or a color. */
+export function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+// ---------- Scalars ----------
+
+/** `value` clamped to 0..1. NaN stays NaN. */
+export function clamp01(value: number): number {
+  return Math.min(Math.max(value, 0), 1);
 }
 
 // ---------- Matrices ----------
@@ -474,7 +481,7 @@ export function lerpPose(a: Pose, b: Pose, t: number): Pose {
     return b;
   }
   return {
-    position: lerpPoint(a.position, b.position, t),
+    position: lerpVec3(a.position, b.position, t),
     rotation: slerpRotation(a.rotation, b.rotation, t),
     scale: a.scale + (b.scale - a.scale) * t,
   };

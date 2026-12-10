@@ -10,16 +10,13 @@
  *   the frames are the still frames.
  */
 import { flightEnergy, smootherstep } from '../../stage/space/flights.ts';
+import { clamp01 } from '../../stage/space/math.ts';
 
 /**
  * Progress from which targetWeight pulls the particles home: the handover of the view from the
  * card left to the card flown to (`card-pass.ts` liveCardOpacities). Before it, they fly free.
  */
 const TARGET_PULL_START = 0.5;
-
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1);
-}
 
 /** The fixed steps of `total` that progress `t` has reached: 0 at 0, all at 1. */
 export function stepsAt(t: number, total: number): number {

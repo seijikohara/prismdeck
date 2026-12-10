@@ -23,6 +23,7 @@ import { CONFIG_FILE, ConfigError } from '../config/validate.ts';
 import { VERSION } from '../index.ts';
 import { MissingImageError } from '../markdown/assets.ts';
 import { SlidesSyntaxError } from '../markdown/split.ts';
+import { DEFAULT_BASE, DEFAULT_ENTRY } from '../vite/defaults.ts';
 import { prismdeck } from '../vite/index.ts';
 import { styleImports } from '../vite/modules.ts';
 import { loadDeckConfig, type LoadedConfig } from './load-config.ts';
@@ -47,11 +48,9 @@ export interface CliOptions {
 export type CommandRunner = (command: CliCommand, options: CliOptions) => Promise<void>;
 
 const CLI_NAME = 'prismdeck';
-const DEFAULT_ENTRY = 'slides.md';
 const DEFAULT_DEV_PORT = 3030;
 const DEFAULT_PREVIEW_PORT = 4173;
 const DEFAULT_OUT_DIR = 'dist';
-const DEFAULT_BASE = './';
 /** The largest TCP port number. */
 const MAX_PORT = 65_535;
 

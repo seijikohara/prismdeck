@@ -1,9 +1,11 @@
+import type { PrismdeckConfig, SlideKeys } from '../../../src/config/define.ts';
 import {
   checkHeadmatter,
   checkSlideKeys,
   ConfigError,
   validateConfig,
 } from '../../../src/config/index.ts';
+import type { CheckedKey, ConfigOnlyKey, KeyTable } from '../../../src/config/validate.ts';
 
 function catchError(run: () => unknown): ConfigError {
   try {
@@ -244,4 +246,12 @@ test('checks the types of layout, slab and recap', () => {
     ['recap', 'expected a boolean, received "yes"'],
   ]);
   expect(value).toEqual({ title: 'Batch size' });
+});
+
+test('types the key tables so that a key without an entry does not compile', () => {
+  expectTypeOf<CheckedKey>().toEqualTypeOf<keyof PrismdeckConfig | keyof SlideKeys>();
+  expectTypeOf<ConfigOnlyKey>().toEqualTypeOf<'preset' | 'stage' | 'presenter' | 'codeTheme'>();
+  // @ts-expect-error -- the table lacks an entry for `recap`, one of its keys
+  const missing: KeyTable<'layout' | 'recap', boolean> = { layout: true };
+  expect(missing).toEqual({ layout: true });
 });

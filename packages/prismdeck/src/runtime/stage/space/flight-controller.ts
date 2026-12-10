@@ -28,7 +28,7 @@ import type { CssSize } from '../backend.ts';
 import { TRANSITION_MAX_PIXEL_RATIO } from '../constants.ts';
 import type { TexelSize } from '../texels.ts';
 import { cameraAt, moveEnergy } from './flights.ts';
-import type { Pose } from './math.ts';
+import { clamp01, type Pose } from './math.ts';
 
 export type { TexelSize };
 
@@ -92,10 +92,6 @@ interface RunningMove {
   readonly overview: Pose;
   /** Time of the move's first frame; null until that frame. */
   startMs: number | null;
-}
-
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1);
 }
 
 function durationOf(move: MoveId): number {

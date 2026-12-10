@@ -222,6 +222,8 @@ const RESTORE_TIMEOUT_MESSAGE = `The WebGPU device of the stage was lost and not
 
 /** Longest wait for a new slide's first paint; afterwards it shows as far as it is uploaded. */
 const FIRST_PAINT_TIMEOUT_MS = 1500;
+/** Longest wait for the paint of a requested frame; afterwards the waiter goes on without it. */
+const NEXT_FRAME_TIMEOUT_MS = 1500;
 /** Longest wait for the web fonts and their repaints before the first slide shows. */
 const FIRST_REVEAL_FONTS_TIMEOUT_MS = 2500;
 /** Longest wait for web fonts still loading before a move starts. */
@@ -982,7 +984,7 @@ export class CanvasRenderer implements Renderer {
       }
       canvas.requestPaint();
       // oxlint-disable-next-line no-await-in-loop -- each round waits for the one before
-      await this.#waitFor(this.#nextPaint(), FIRST_PAINT_TIMEOUT_MS);
+      await this.#waitFor(this.#nextPaint(), NEXT_FRAME_TIMEOUT_MS);
       if (this.#lastPaintChanges === 0 && fonts.status !== 'loading') {
         return;
       }
@@ -1130,7 +1132,7 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * Resolves in a task after the next rendering update, whose `paint` this requests, or after
-   * FIRST_PAINT_TIMEOUT_MS without one. Returns at once when no paint can come: the renderer
+   * NEXT_FRAME_TIMEOUT_MS without one. Returns at once when no paint can come: the renderer
    * is disposed or the document is hidden.
    */
   async #afterNextFrame(): Promise<void> {
@@ -1139,7 +1141,7 @@ export class CanvasRenderer implements Renderer {
       return;
     }
     canvas.requestPaint();
-    await this.#waitFor(this.#nextPaint(), FIRST_PAINT_TIMEOUT_MS);
+    await this.#waitFor(this.#nextPaint(), NEXT_FRAME_TIMEOUT_MS);
     await new Promise((resolve) => {
       this.#view.setTimeout(resolve, 0);
     });

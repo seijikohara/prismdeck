@@ -15,6 +15,7 @@
 import type { Box, CssSize } from './backend.ts';
 import type { PointerPosition } from './background-motion.ts';
 import type { Vec3 } from './color.ts';
+import { clamp01 } from './space/math.ts';
 
 /** Radians per degree. */
 const DEGREE = Math.PI / 180;
@@ -57,10 +58,6 @@ export const SLAB_QUAD_MARGIN_GLOWS = 3.5;
 
 /** Floats of one column of a 4×4 matrix. */
 const COLUMN_FLOATS = 4;
-
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1);
-}
 
 /**
  * Writes at `at` the column of T(origin) · P that holds the rotated axis (x, y, z): the
