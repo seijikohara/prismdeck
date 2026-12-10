@@ -201,9 +201,10 @@ The `@fontsource` versions are the latest at implementation time, pinned exactly
 
 The syntax follows Slidev's conventions (<https://sli.dev/guide/syntax>; parser <https://raw.githubusercontent.com/slidevjs/slidev/main/packages/parser/src/core.ts>), so authors who know Slidev read it at once.
 
-- The frontmatter at the top of the file (the headmatter) holds the deck keys and the keys of the first slide.
+- The frontmatter at the top of the file (the headmatter) holds the deck keys and the keys of the first slide. Blank lines and a byte order mark may precede its opening `---`.
 - A line `---` separates slides. When the line right after a separator matches `/^[A-Za-z][\w-]*\s*:/`, the lines up to the next `---` are that slide's YAML frontmatter.
 - A `---` inside a fenced code block (three or more backticks or tildes) or inside an HTML comment does not separate slides.
+- An HTML comment that runs past its line opens only where `<!--` starts a line, after up to three spaces, as a CommonMark HTML block does. A `<!--` inside an inline code span opens no comment.
 - The last HTML comment of a slide, when only whitespace follows it, holds the speaker notes. Notes are Markdown.
 - `<!-- step -->` on a line of its own splits a slide into steps (D10). It is reserved: it never becomes a note.
 - A horizontal rule uses `***`, because `---` separates slides.
@@ -308,8 +309,8 @@ An unknown key is an error that suggests the nearest known key (edit distance 2 
 - Shiki 4.6.0 highlights code at build time through `@shikijs/markdown-it` and `@shikijs/transformers`. The runtime ships no highlighter. The fence meta `{1,3-4}` highlights lines (`transformerMetaHighlight`). `// [!code ++]`, `// [!code highlight]` and `// [!code focus]` work through `transformerNotationDiff`, `transformerNotationHighlight` and `transformerNotationFocus`. That the transformers run in the build-time path is unverified (<https://shiki.style/packages/transformers>); the compiler tests check it.
 - The compiler collects the fence languages of the deck first, then creates one highlighter with those languages and `codeTheme`. An unknown language renders as plain text with a warning.
 - Authors are trusted. markdown-it runs with `html: true`. The HTML is not sanitized.
-- An `<img>` with a relative `src` becomes a Vite asset import, so the image is served from the same origin. The compiler decodes the percent-encoding that markdown-it applies to link destinations (`decodeURI`; a path with an invalid escape stays as written), so file names with spaces or non-ASCII characters import the file they name. A relative `src` that names no file is a compile error with `slides.md:<line>` and the path.
-- An `<img>` with a root-relative `src`, such as `/logo.png`, that names a file in Vite's `publicDir` (`public/` by default) also becomes a Vite asset import. Vite turns the import of a public file into a URL relative to the importing chunk (`new URL('../logo.png', import.meta.url)` for `base: './'`), so the image resolves from `index.html` and `presenter/index.html` under any host path. A root-relative `src` that names no file in `publicDir` stays as written and produces a compile warning with `slides.md:<line>`.
+- An `<img>` with a relative `src` becomes a Vite asset import, so the image is served from the same origin. The same holds for each candidate URL of a `srcset` on an `<img>` or a `<source>`, which keeps its width or density descriptor, and for the images of the speaker notes, which the notes module imports. The compiler decodes the percent-encoding that markdown-it applies to link destinations (`decodeURI`; a path with an invalid escape stays as written), so file names with spaces or non-ASCII characters import the file they name. A relative `src` that names no file is a compile error with `slides.md:<line>` and the path.
+- An `<img>` with a root-relative `src` or `srcset` candidate, such as `/logo.png`, that names a file in Vite's `publicDir` (`public/` by default) also becomes a Vite asset import. Vite turns the import of a public file into a URL relative to the importing chunk (`new URL('../logo.png', import.meta.url)` for `base: './'`), so the image resolves from `index.html` and `presenter/index.html` under any host path. A root-relative `src` or `srcset` candidate that names no file in `publicDir` stays as written and produces a compile warning with `slides.md:<line>`.
 - The compiler warns about content that HTML in Canvas does not draw: an `<img>` or `<iframe>` with an absolute URL, a CSS `url()` in an inline style, and SVG `<use>` or `<pattern>`. Warnings print in the CLI and do not fail the build.
 
 ### 4. Configuration
@@ -329,8 +330,8 @@ An unknown key is an error that suggests the nearest known key (edit distance 2 
 1. `splitSlides` splits the source into the headmatter and the raw slides with their line numbers and their source text (frontmatter, body and notes as written, after the line-ending normalization). Each slide's `id` is the first 16 hexadecimal digits of the SHA-256 hash of its source text (D24).
 2. `extractNotes` removes each slide's trailing notes comment. `splitSteps` splits the rest at `<!-- step -->`.
 3. Validation checks the headmatter and each slide's frontmatter. `resolveDeck` applies the precedence and the accent assignment.
-4. markdown-it with Shiki renders each step, the `slab` string (inline) and each note.
-5. The result is `DeckData` (no notes), `NotesData` (notes by slide), asset references, and warnings.
+4. markdown-it with Shiki renders each step, the `slab` string (inline) and each note. The image URLs of the steps, the slab and the notes become asset placeholders (§3.6).
+5. The result is `DeckData` (no notes), `NotesData` (notes by slide), the asset references of the deck and of the notes, and warnings.
 
 #### 5.2 Vite plugin
 
@@ -339,7 +340,7 @@ The plugin `prismdeck()` from `prismdeck/vite` follows the Vite plugin API (<htt
 | Virtual id | Content |
 | --- | --- |
 | `virtual:prismdeck/deck` | `export default` the `DeckData`, with asset imports in place of image placeholders |
-| `virtual:prismdeck/notes` | `export default` the `NotesData`; imported by the presenter entry only |
+| `virtual:prismdeck/notes` | `export default` the `NotesData`, with asset imports in place of image placeholders; imported by the presenter entry only |
 | `virtual:prismdeck/theme.css` | The selected preset's colors and font families as `:root` custom properties (§4) |
 | `virtual:prismdeck/audience` | Imports the styles, the theme, the preset's fonts and the deck; calls `mountDeck` |
 | `virtual:prismdeck/presenter` | Imports the styles, the theme, the deck and the notes; calls `mountPresenter` |

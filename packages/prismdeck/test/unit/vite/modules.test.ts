@@ -96,6 +96,29 @@ test('exports the notes from the notes module', () => {
   expect(defaultExport(notesModule(compiled))).toEqual(compiled.notes);
 });
 
+test('imports the images of the notes in the notes module only', async () => {
+  const withImages = resolveAssets(
+    await compileDeck({
+      source: '# A\n\n![Slide](./slide.png)\n\n<!-- ![Note](./images/note.png) -->\n',
+      file: 'slides.md',
+      config: {},
+    }),
+    DECK_DIRECTORY,
+  );
+  expect(withImages.notesAssets.map((asset) => asset.specifier)).toEqual([
+    '/decks/talk/images/note.png',
+  ]);
+  const deckCode = deckModule(withImages);
+  expect(deckCode).toContain('import __prismdeck_asset_0 from "/decks/talk/slide.png";');
+  expect(deckCode).not.toContain('note.png');
+  const notesCode = notesModule(withImages);
+  expect(notesCode).toContain('import __prismdeck_asset_0 from "/decks/talk/images/note.png";');
+  expect(notesCode).not.toContain('__PRISMDECK_ASSET_');
+  expect(defaultExport(notesCode, { __prismdeck_asset_0: '/assets/note-x.png' })).toEqual({
+    notes: [expect.stringContaining('<img src="/assets/note-x.png" alt="Note">')],
+  });
+});
+
 test('serves the preset tokens as the theme stylesheet and imports its fonts', () => {
   expect(themeModule(PRESETS.neon)).toContain('--ink: #000000;');
   expect(

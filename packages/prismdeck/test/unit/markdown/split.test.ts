@@ -83,6 +83,23 @@ test('splits again after a comment closes on the line it opens', () => {
   expect(slides).toHaveLength(2);
 });
 
+test('opens no comment at <!-- inside an inline code span', () => {
+  const { slides } = splitSlides(
+    '# One\n\nType `<!--` to open a comment.\n---\n# Two\n',
+    'slides.md',
+  );
+  expect(slides.map((s) => s.body.trim())).toEqual([
+    '# One\n\nType `<!--` to open a comment.',
+    '# Two',
+  ]);
+});
+
+test('opens a multi-line comment only where <!-- starts a line', () => {
+  expect(splitSlides('# One\ntext <!-- a\n---\n# Two\n', 'f').slides).toHaveLength(2);
+  expect(splitSlides('# One\n   <!-- a\n---\n-->\n', 'f').slides).toHaveLength(1);
+  expect(splitSlides('# One\n    <!-- a\n---\n# Two\n', 'f').slides).toHaveLength(2);
+});
+
 test('records the 1-based line of each slide', () => {
   const { slides } = splitSlides('# One\n---\n# Two', 'slides.md');
   expect(slides.map((s) => s.line)).toEqual([1, 3]);
@@ -135,6 +152,21 @@ test('keeps the headmatter in the source text of the first slide', () => {
 test('splits CRLF and BOM sources like LF sources', () => {
   const lf = splitSlides('---\ntitle: A\n---\n# One\n---\n# Two\n', 'f');
   expect(splitSlides('﻿---\r\ntitle: A\r\n---\r\n# One\r\n---\r\n# Two\r\n', 'f')).toEqual(lf);
+});
+
+test('reads the headmatter after leading blank lines and a byte order mark', () => {
+  const { headmatter, slides } = splitSlides(
+    '\uFEFF\n  \n---\nlang: ja\n---\n# One\n---\n# Two\n',
+    'slides.md',
+  );
+  expect(headmatter).toEqual({ lang: 'ja' });
+  expect(slides.map((s) => s.body)).toEqual(['# One\n', '# Two\n']);
+  expect(slides.map((s) => s.line)).toEqual([4, 8]);
+});
+
+test('reports a headmatter YAML error after leading blank lines with its file line', () => {
+  const error = catchError(() => splitSlides('\n\n---\ntitle: A\nlang: [\n---\n# One\n', 'f'));
+  expect(error).toMatchObject({ file: 'f', line: 5 });
 });
 
 test('ignores a trailing separator', () => {

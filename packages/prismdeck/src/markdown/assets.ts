@@ -64,9 +64,27 @@ const PLACEHOLDER_SUFFIX = '__';
 const CURRENT_DIRECTORY = './';
 
 const IMG_TAG_PATTERN = /<img\b[^>]*>/gi;
+/** An `<img>` or `<source>` tag; the group holds the element name. */
+const IMAGE_TAG_PATTERN = /<(img|source)\b[^>]*>/gi;
+const IMG_ELEMENT = 'img';
 const IFRAME_TAG_PATTERN = /<iframe\b[^>]*>/gi;
 /** The `src` attribute of a tag, with a double-quoted, single-quoted or unquoted value. */
 const SRC_ATTRIBUTE_PATTERN = /(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+/** The `srcset` attribute of a tag, with a double-quoted, single-quoted or unquoted value. */
+const SRCSET_ATTRIBUTE_PATTERN = /(\ssrcset\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+/*
+ * The parts of a `srcset` value, after the HTML parsing algorithm
+ * (https://html.spec.whatwg.org/multipage/images.html#parsing-a-srcset-attribute): whitespace and
+ * commas before a candidate, the URL of the candidate, which runs up to whitespace, the commas
+ * that end a URL and end its candidate, and the descriptors, which run up to a comma outside
+ * parentheses.
+ */
+const SRCSET_GAP_PATTERN = /[\t\n\f\r ,]*/y;
+const SRCSET_URL_PATTERN = /[^\t\n\f\r ]+/y;
+const TRAILING_COMMAS_PATTERN = /,+$/;
+const SRCSET_DESCRIPTORS_PATTERN = /(?:[^,(]|\([^)]*\)?)*,?/y;
+const DOUBLE_QUOTE = '"';
+const QUOTE_REFERENCE = '&quot;';
 const STYLE_ATTRIBUTE_PATTERN = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
 const CSS_URL_PATTERN = /\burl\s*\(/i;
 const SVG_REFERENCE_PATTERN = /<(use|pattern)\b/gi;
@@ -78,20 +96,54 @@ const ABSOLUTE_URL_PATTERN = /^(?:[a-z][a-z\d+.-]*:)?\/\//i;
 const QUERY_OR_FRAGMENT_PATTERN = /[?#].*$/s;
 const ROOT = '/';
 
-interface SrcMatch {
+/** The value of an attribute, and the offsets of the value with its quotes in the tag. */
+interface AttributeMatch {
   readonly value: string;
   readonly start: number;
   readonly end: number;
 }
 
-function findSrc(tag: string): SrcMatch | null {
-  const match = SRC_ATTRIBUTE_PATTERN.exec(tag);
+function findAttribute(tag: string, pattern: RegExp): AttributeMatch | null {
+  const match = pattern.exec(tag);
   if (match === null) {
     return null;
   }
   const [whole, prefix = ''] = match;
   const value = match[2] ?? match[3] ?? match[4] ?? '';
   return { value, start: match.index + prefix.length, end: match.index + whole.length };
+}
+
+/** `tag` with the attribute value at `attribute` replaced by `value` in double quotes. */
+function replaceValue(tag: string, attribute: AttributeMatch, value: string): string {
+  return `${tag.slice(0, attribute.start)}"${value}"${tag.slice(attribute.end)}`;
+}
+
+/** The offsets of a URL in a `srcset` value. */
+interface UrlRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The end of the match of the sticky `pattern` at `index` in `value`, or `index`. */
+function matchEnd(pattern: RegExp, value: string, index: number): number {
+  pattern.lastIndex = index;
+  return pattern.test(value) ? pattern.lastIndex : index;
+}
+
+/** The URL of each candidate of the `srcset` value `value`, in order. */
+function srcsetUrls(value: string): readonly UrlRange[] {
+  const urls: UrlRange[] = [];
+  let index = matchEnd(SRCSET_GAP_PATTERN, value, 0);
+  while (index < value.length) {
+    const urlEnd = matchEnd(SRCSET_URL_PATTERN, value, index);
+    const url = value.slice(index, urlEnd).replace(TRAILING_COMMAS_PATTERN, '');
+    urls.push({ start: index, end: index + url.length });
+    // Commas at the end of a URL end its candidate, which then has no descriptors.
+    const candidateEnd =
+      index + url.length === urlEnd ? matchEnd(SRCSET_DESCRIPTORS_PATTERN, value, urlEnd) : urlEnd;
+    index = matchEnd(SRCSET_GAP_PATTERN, value, candidateEnd);
+  }
+  return urls;
 }
 
 /** Whether `src` is a path relative to the document, which Vite resolves as a module. */
@@ -161,14 +213,52 @@ function importSpecifier(
   return null;
 }
 
+/** Returns the placeholder that stands for an image URL, or null when the URL stays as written. */
+type PlaceholderOf = (url: string) => string | null;
+
+function replaceSrc(tag: string, placeholderOf: PlaceholderOf): string {
+  const src = findAttribute(tag, SRC_ATTRIBUTE_PATTERN);
+  const placeholder = src === null ? null : placeholderOf(src.value);
+  return src === null || placeholder === null ? tag : replaceValue(tag, src, placeholder);
+}
+
 /**
- * Replaces the image source of each `<img>` that names a local file with a placeholder
- * `__PRISMDECK_ASSET_<n>__`, numbered from `start`, so the Vite plugin can import the image:
- * every relative path, and each root-relative path that `files` finds in the public
- * directory. Vite turns the import of a public file into a URL relative to the importing
- * chunk, which resolves from every page under any base path. The specifiers are decoded.
- * Other root-relative paths and URLs with a scheme stay as written. Without `files`, the
- * function checks no file and leaves every root-relative path as written.
+ * Replaces each candidate URL of the `srcset` of `tag` that `placeholderOf` imports, and keeps
+ * the descriptors and the other candidates as written. The value moves into double quotes.
+ */
+function replaceSrcset(tag: string, placeholderOf: PlaceholderOf): string {
+  const srcset = findAttribute(tag, SRCSET_ATTRIBUTE_PATTERN);
+  if (srcset === null) {
+    return tag;
+  }
+  const { value } = srcset;
+  let replaced = '';
+  let copied = 0;
+  let changed = false;
+  for (const url of srcsetUrls(value)) {
+    const placeholder = placeholderOf(value.slice(url.start, url.end));
+    if (placeholder !== null) {
+      replaced += `${value.slice(copied, url.start)}${placeholder}`;
+      copied = url.end;
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return tag;
+  }
+  replaced += value.slice(copied);
+  return replaceValue(tag, srcset, replaced.replaceAll(DOUBLE_QUOTE, QUOTE_REFERENCE));
+}
+
+/**
+ * Replaces each image URL that names a local file with a placeholder `__PRISMDECK_ASSET_<n>__`,
+ * numbered from `start`, so the Vite plugin can import the image: the `src` of each `<img>` and
+ * each candidate URL of the `srcset` of each `<img>` and `<source>`, in that order. A local file
+ * is named by every relative path, and by each root-relative path that `files` finds in the
+ * public directory. Vite turns the import of a public file into a URL relative to the importing
+ * chunk, which resolves from every page under any base path. The specifiers are decoded. Other
+ * root-relative paths and URLs with a scheme stay as written. Without `files`, the function
+ * checks no file and leaves every root-relative path as written.
  */
 export function extractAssets(
   html: string,
@@ -177,22 +267,25 @@ export function extractAssets(
 ): ExtractedAssets {
   const assets: AssetRef[] = [];
   const problems: FileProblems = { missing: [], unresolved: [] };
-  const replaced = html.replace(IMG_TAG_PATTERN, (tag) => {
-    const src = findSrc(tag);
-    const specifier = src === null ? null : importSpecifier(src.value, files, problems);
-    if (src === null || specifier === null) {
-      return tag;
+  const placeholderOf: PlaceholderOf = (url) => {
+    const specifier = importSpecifier(url, files, problems);
+    if (specifier === null) {
+      return null;
     }
     const placeholder = `${PLACEHOLDER_PREFIX}${start + assets.length}${PLACEHOLDER_SUFFIX}`;
     assets.push({ placeholder, specifier });
-    return `${tag.slice(0, src.start)}"${placeholder}"${tag.slice(src.end)}`;
+    return placeholder;
+  };
+  const replaced = html.replace(IMAGE_TAG_PATTERN, (tag, element: string) => {
+    const withSrc = element.toLowerCase() === IMG_ELEMENT ? replaceSrc(tag, placeholderOf) : tag;
+    return replaceSrcset(withSrc, placeholderOf);
   });
   return { html: replaced, assets, ...problems };
 }
 
 function absoluteSources(html: string, pattern: RegExp, element: string): string[] {
   return [...html.matchAll(pattern)].flatMap(([tag]) => {
-    const src = findSrc(tag);
+    const src = findAttribute(tag, SRC_ATTRIBUTE_PATTERN);
     return src !== null && ABSOLUTE_URL_PATTERN.test(src.value)
       ? [`an <${element}> with the absolute URL "${src.value}"`]
       : [];

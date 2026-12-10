@@ -15,8 +15,8 @@ export interface RawSlide {
   /**
    * The 1-based line where the slide's own text starts in the source file: the line after its
    * separator, which is the first frontmatter line for a slide with frontmatter and the first body
-   * line otherwise. The first slide starts at line 2 when the file opens with `---` and at line 1
-   * otherwise. Lines count after CRLF and byte order mark normalization.
+   * line otherwise. The first slide starts at the line after the opening `---` of the headmatter,
+   * and at line 1 without a headmatter. Lines count after CRLF and byte order mark normalization.
    */
   readonly line: number;
   /** The slide's text as written, frontmatter, body and notes included, with LF line endings. */
@@ -65,6 +65,15 @@ function normalizeSource(source: string): string {
 
 function isSeparator(line: SourceLine | undefined): boolean {
   return line !== undefined && SEPARATOR_PATTERN.test(line.text);
+}
+
+/**
+ * The index of the opening `---` of the headmatter: the first line that is not blank, when it is a
+ * separator; otherwise `null`.
+ */
+function headmatterOpening(lines: readonly SourceLine[]): number | null {
+  const index = lines.findIndex((line) => line.text.trim() !== '');
+  return isSeparator(lines[index]) ? index : null;
 }
 
 function lineNumber(index: number): number {
@@ -145,9 +154,10 @@ function readFrontmatter(
  *
  * - A leading UTF-8 byte order mark is removed and CRLF line endings become LF.
  * - A `---` line separates slides, except inside fenced code or an HTML comment.
- * - When the file opens with `---`, the lines up to the next `---` are the headmatter, whatever its
- *   first line holds: blank lines and YAML comments are allowed. Without a closing `---`, the lines
- *   are body text.
+ * - When the first line that is not blank is `---`, the lines up to the next `---` are the
+ *   headmatter, whatever its first line holds: blank lines and YAML comments are allowed. Without a
+ *   closing `---`, the lines are body text. The blank lines before the opening `---` belong to no
+ *   slide.
  * - When the line after any later separator is a YAML key, the lines up to the next `---` are the
  *   slide's frontmatter.
  * - A slide without frontmatter of its own and with a whitespace-only body is dropped; the
@@ -158,13 +168,13 @@ function readFrontmatter(
 export function splitSlides(source: string, file: string): SplitSlides {
   const text = normalizeSource(source);
   const lines = splitLines(text);
-  const opensWithSeparator = isSeparator(lines[0]);
+  const opening = headmatterOpening(lines);
   const lineAt = (index: number): number => lines[index]?.start ?? text.length;
 
   let headmatter: Readonly<Record<string, unknown>> = {};
   const slides: RawSlide[] = [];
-  let sourceIndex = opensWithSeparator ? 1 : 0;
-  let afterSeparator = opensWithSeparator;
+  let sourceIndex = opening === null ? 0 : opening + 1;
+  let afterSeparator = opening !== null;
   let isFirst = true;
   while (sourceIndex <= lines.length) {
     const readYaml = isFirst ? readEnclosedYaml : readFrontmatter;

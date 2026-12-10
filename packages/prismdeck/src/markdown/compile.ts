@@ -72,10 +72,17 @@ export interface CompileDeckOptions {
 
 /** The result of {@link compileDeck}. */
 export interface CompiledDeck {
-  /** The deck without notes; image sources hold the placeholders of `assets`. */
+  /** The deck without notes; image URLs hold the placeholders of `assets`. */
   readonly deck: DeckData;
+  /** The speaker notes; image URLs hold the placeholders of `notesAssets`. */
   readonly notes: NotesData;
+  /** The images of the deck, which the deck module imports. */
   readonly assets: readonly AssetRef[];
+  /**
+   * The images of the notes, which the notes module imports; their placeholders are numbered
+   * after those of `assets`.
+   */
+  readonly notesAssets: readonly AssetRef[];
   readonly warnings: readonly CompileWarning[];
 }
 
@@ -92,7 +99,10 @@ export function slideId(source: string): string {
 /** A raw slide after notes and steps are split off, with its checked keys. */
 interface ParsedSlide {
   readonly raw: RawSlide;
+  /** The keys that apply to the slide: its own keys and, for the first slide, the headmatter's. */
   readonly keys: SlideKeys;
+  /** The keys that the slide's own frontmatter sets. */
+  readonly ownKeys: SlideKeys;
   readonly layout: SlideLayout;
   /** The slide body without the notes. */
   readonly body: string;
@@ -147,7 +157,7 @@ function parseSlides(
       index === 0 ? { ...headmatterSlideKeys, ...checked.value } : checked.value;
     const { body, notes } = extractNotes(raw.body);
     const layout = keys.layout ?? defaultLayout(index);
-    return { raw, keys, layout, body, steps: splitSteps(body), notes };
+    return { raw, keys, ownKeys: checked.value, layout, body, steps: splitSteps(body), notes };
   });
 }
 
@@ -203,8 +213,8 @@ interface AssetCollector {
 }
 
 /**
- * Moves the local image sources of `html`, rendered for the slide at `line`, into the assets
- * of `collector`, and records the images that name no file.
+ * Moves the local image URLs of `html`, rendered for the slide at `line`, into the assets of
+ * `collector`, and records the images that name no file.
  */
 function renderWithAssets(html: string, line: number, collector: AssetCollector): string {
   const { file, assets } = collector;
@@ -248,15 +258,15 @@ async function createRenderer(
 }
 
 /**
- * Compiles a `slides.md` source into the deck, the notes, the image assets and the warnings
- * (spec §5.1). Values follow the precedence slide frontmatter > headmatter > `deck.config.ts` >
- * preset. The deck title falls back to the title of slide 1.
+ * Compiles a `slides.md` source into the deck, the notes, the image assets of each and the
+ * warnings (spec §5.1). Values follow the precedence slide frontmatter > headmatter >
+ * `deck.config.ts` > preset. The deck title falls back to the title of slide 1.
  *
  * @throws {ConfigError} with the issues of the headmatter, of every slide, and of a `codeTheme`
  * that Shiki does not bundle.
  * @throws {SlidesSyntaxError} for a source that cannot be split into slides.
- * @throws {MissingImageError} with every relative image path that names no file, when
- * `imageDirectories` is given.
+ * @throws {MissingImageError} with every relative image path of the slides and the notes that
+ * names no file, when `imageDirectories` is given.
  */
 export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDeck> {
   const { source, file, config } = input;
@@ -296,7 +306,9 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
     if (assigned === undefined) {
       throw new Error(`no accent was assigned to slide ${index + FIRST_SLIDE_NUMBER}`);
     }
-    if (layout === 'end' && slide.keys.effect !== undefined) {
+    // A deck-wide `effect` in the headmatter also reaches slide 1; only an `effect` of the
+    // slide's own frontmatter is a mistake on an end slide.
+    if (layout === 'end' && slide.ownKeys.effect !== undefined) {
       warnings.push({ file, line, message: END_EFFECT_WARNING });
     }
     const effect = layout === 'end' ? options.effect : (slide.keys.effect ?? options.effect);
@@ -323,8 +335,22 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
     };
   });
 
+  // The notes are rendered after every slide, so the images of the notes follow those of the
+  // deck in `collector.assets`.
+  const deckAssetCount = collector.assets.length;
+  const notes: NotesData = {
+    notes: slides.map((slide) =>
+      slide.notes === null
+        ? null
+        : renderWithAssets(renderer.renderBlock(slide.notes), slide.raw.line, collector),
+    ),
+  };
+
   if (collector.missing.length > 0) {
-    throw new MissingImageError(collector.missing);
+    // A stable sort keeps the images of each slide in the order they were found.
+    throw new MissingImageError(
+      collector.missing.toSorted((left, right) => left.line - right.line),
+    );
   }
 
   const deck: DeckData = {
@@ -341,12 +367,15 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
     },
     slides: slideData,
   };
-  const notes: NotesData = {
-    notes: slides.map((slide) => (slide.notes === null ? null : renderer.renderBlock(slide.notes))),
-  };
   // A stable sort keeps the warnings of each slide in the order they were found.
   const sortedWarnings = [...unknownLanguageWarnings(slides, file), ...warnings].toSorted(
     (left, right) => left.line - right.line,
   );
-  return { deck, notes, assets: collector.assets, warnings: sortedWarnings };
+  return {
+    deck,
+    notes,
+    assets: collector.assets.slice(0, deckAssetCount),
+    notesAssets: collector.assets.slice(deckAssetCount),
+    warnings: sortedWarnings,
+  };
 }
