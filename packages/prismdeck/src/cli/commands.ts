@@ -2,6 +2,7 @@
  * The commands of the `prismdeck` CLI (spec §6): `dev` serves the deck, `build` writes the
  * static site, and `preview` builds a copy with the presenter and serves it.
  */
+import { existsSync, realpathSync } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -151,13 +152,39 @@ function allowedDirectories(root: string, config: PrismdeckConfig): string[] {
 }
 
 /**
+ * The real path of `path`, with every symbolic link resolved and each name in the letter case
+ * that the file system stores, or `null` when nothing exists at `path`.
+ */
+function existingRealPath(path: string): string | null {
+  return existsSync(path) ? normalizePath(realpathSync.native(path)) : null;
+}
+
+/**
+ * Whether `directory` is the deck root `root` or contains it. The resolved paths are compared
+ * first, then the real paths, so a path through a symbolic link or in another letter case on a
+ * case-insensitive file system counts as the same directory. A `directory` that does not exist
+ * holds no deck.
+ */
+function holdsDeck(directory: string, root: string): boolean {
+  if (directory === root || isInside(directory, root)) {
+    return true;
+  }
+  const realDirectory = existingRealPath(directory);
+  const realRoot = existingRealPath(root);
+  if (realDirectory === null || realRoot === null) {
+    return false;
+  }
+  return realDirectory === realRoot || isInside(realDirectory, realRoot);
+}
+
+/**
  * The output directory of `build`. The build empties it, also when it lies outside the deck
  * root, where Vite keeps the files of an earlier build by default. An output directory that is
  * the deck root or contains it is refused, because emptying it would delete the deck.
  */
 function buildOutDir(root: string, outDir: string): string {
   const directory = normalizePath(resolve(outDir));
-  if (directory === root || isInside(directory, root)) {
+  if (holdsDeck(directory, root)) {
     throw new CliError(
       `--out-dir ${directory} holds the deck in ${root}; the build empties the output directory`,
     );

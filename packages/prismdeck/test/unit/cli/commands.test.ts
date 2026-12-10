@@ -183,6 +183,61 @@ test('build empties the output directory, and refuses one that holds the deck', 
   }
 });
 
+/** The error that `build` throws for an output directory that holds the deck in `root`. */
+function holdsDeckError(outDir: string, root: string): string {
+  return `--out-dir ${normalizePath(outDir)} holds the deck in ${normalizePath(root)}; the build empties the output directory`;
+}
+
+test('build refuses an output directory that reaches the deck through a symbolic link', async () => {
+  const directory = await tempDirectory();
+  try {
+    const real = join(directory, 'real');
+    const link = join(directory, 'link');
+    await mkdir(join(real, 'talk'), { recursive: true });
+    await symlink(real, link, 'junction');
+    const build = (entry: string, outDir: string): InlineConfig =>
+      viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG);
+
+    const cases = [
+      { entry: join(link, 'talk', 'slides.md'), outDir: real },
+      { entry: join(link, 'talk', 'slides.md'), outDir: join(real, 'talk') },
+      { entry: join(real, 'talk', 'slides.md'), outDir: link },
+    ];
+    for (const { entry, outDir } of cases) {
+      expect(() => build(entry, outDir)).toThrow(holdsDeckError(outDir, dirname(entry)));
+    }
+    expect(build(join(link, 'talk', 'slides.md'), join(real, 'site')).build?.emptyOutDir).toBe(
+      true,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('build refuses an output directory that names the deck in another letter case', async (context) => {
+  const directory = await tempDirectory();
+  try {
+    const decks = join(directory, 'decks');
+    await mkdir(join(decks, 'talk'), { recursive: true });
+    const upperDecks = join(directory, 'DECKS');
+    const caseInsensitive = await access(upperDecks).then(
+      () => true,
+      () => false,
+    );
+    if (!caseInsensitive) {
+      context.skip('the file system of the temporary directory is case-sensitive');
+    }
+    const entry = join(decks, 'talk', 'slides.md');
+    for (const outDir of [upperDecks, join(upperDecks, 'TALK')]) {
+      expect(() => viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG)).toThrow(
+        holdsDeckError(outDir, dirname(entry)),
+      );
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('preview builds into the preview directory with the presenter on', async () => {
   const root = await tempDirectory();
   const config = viteConfigFor(
