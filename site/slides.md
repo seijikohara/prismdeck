@@ -752,7 +752,7 @@ title: URL hash
 - An unknown or malformed hash opens the first slide.
 
 <!--
-The hash follows each completed change of view. The presenter screen keeps its own position in its own hash, so a reload keeps it.
+The hash follows each completed change of view. The presenter screen keeps its own position in its own hash, so a reload keeps it, and an edit of that hash in the address bar moves the presenter and the audience.
 -->
 
 ---

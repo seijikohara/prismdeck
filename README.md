@@ -178,6 +178,7 @@ The presenter screen at `/presenter/` shows the current view, the next view, the
 - `prismdeck dev` and `prismdeck preview` serve the presenter screen. `prismdeck build` writes `presenter/index.html` and the notes only with `presenter: true` in `deck.config.ts`; without it, no file of the built site contains a note.
 - The **Open audience window** button opens the deck in a window of its own. The presenter and every window of the deck follow each other's moves over a `BroadcastChannel`, so a key in either window moves both.
 - The **Fixed 1920×1080 stage** checkbox opens the audience window with the stage laid out at 1920×1080 CSS px and scaled to the window.
+- The presenter screen keeps its position in its own URL hash, so a reload keeps it. An edit of that hash, such as `#/13/2` typed in the address bar, moves the presenter and the audience as a key does; a hash that names no slide of the deck shows the first slide.
 
 ## Browser support
 

@@ -262,6 +262,35 @@ test('labels the current step and what the next key shows, and frames a next sli
   expect(viewOf('next')?.classList.contains('presenter-view-new-slide')).toBe(false);
 });
 
+test('a change of the URL hash moves the presenter and posts the position', async () => {
+  mount();
+  const other = otherWindow();
+  history.replaceState(null, '', '/presenter/#/2/2');
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '2', step: '2' } });
+
+  // A hash that names no slide of the deck shows the first slide, as at the mount.
+  history.replaceState(null, '', '/presenter/#/9');
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '1', step: '1' } });
+  expect(location.hash).toBe('#/1');
+  await settle();
+  expect(received(other.seen, 'position')).toEqual([
+    { type: 'position', position: { slide: 1, step: 1 } },
+    { type: 'position', position: { slide: 0, step: 0 } },
+  ]);
+});
+
+test('dispose removes the hashchange listener that the mount added', () => {
+  const add = vi.spyOn(window, 'addEventListener');
+  const remove = vi.spyOn(window, 'removeEventListener');
+  mount();
+  const listener = add.mock.calls.find(([type]) => type === 'hashchange')?.[1];
+  expect(listener).toBeTypeOf('function');
+  handle?.dispose();
+  expect(remove).toHaveBeenCalledWith('hashchange', listener);
+});
+
 test('a variant key renders the previews in the other variant and posts it', async () => {
   mount();
   const other = otherWindow();
