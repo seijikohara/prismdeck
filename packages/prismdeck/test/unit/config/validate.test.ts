@@ -180,6 +180,20 @@ test('rejects duplicate moves, seeds outside 0..2^32-1 and multi-grapheme glyphs
   expect(checkSlideKeys({ glyph: '👩‍💻' }, 's').issues).toEqual([]);
 });
 
+test('tells to quote a number or a boolean given to a text key', () => {
+  const hint = '; quote the value to make it text';
+  const { issues } = checkSlideKeys({ glyph: 7, title: 2024, slab: true }, 's');
+  expect(issues).toEqual([
+    { source: 's', path: 'glyph', message: `expected one grapheme, received 7${hint}` },
+    { source: 's', path: 'title', message: `expected a non-empty string, received 2024${hint}` },
+    { source: 's', path: 'slab', message: `expected a non-empty string, received true${hint}` },
+  ]);
+  expect(checkSlideKeys({ glyph: '7', title: '2024', slab: 'true' }, 's').issues).toEqual([]);
+  expect(checkSlideKeys({ title: '' }, 's').issues[0]?.message).toBe(
+    'expected a non-empty string, received ""',
+  );
+});
+
 test('rejects unknown moves in effects and effect', () => {
   const error = catchError(() =>
     validateConfig({ effect: 'fade', effects: ['particles', 'fade'] }, 'deck.config.ts'),
