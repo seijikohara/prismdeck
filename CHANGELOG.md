@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-10
+
+### Fixes
+
+- runtime: let the monolith glyph bleed 3u past the bottom edge (#16) (3f53959)
+- config: tell to quote a number or boolean given where text is expected (#17) (fb1d546)
+
+### Other
+
+- docs(site): let the documentation deck pick its moves and background per load (9fe180d)
+
 ## [0.3.1] - 2026-12-09
 
 ### Fixes
