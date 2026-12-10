@@ -1,6 +1,6 @@
 {
   "name": "prismdeck",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas",
   "keywords": [
     "deck",

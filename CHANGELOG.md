@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+### Features
+
+- presenter: show the steps of each slide in the list, the current view and the next label (#18) (ae79013)
+
 ## [0.3.2] - 2026-12-10
 
 ### Fixes
