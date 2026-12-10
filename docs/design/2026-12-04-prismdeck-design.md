@@ -509,7 +509,7 @@ The `neon` preset (§4) sets the color tokens and the faces below. The contrast 
 - Fonts are self-hosted through `@fontsource` and included in the build output. No font comes from another origin.
 - Sizes follow the frame unit `--u`: 1 % of the width of the largest 16:9 box that fits the step.
 - Headings use `word-break: auto-phrase` and `text-wrap: balance`.
-- The keynote variant centers the hero text and places the slab below it in perspective. The monolith variant aligns the hero text top-left and places the glyph bottom-right, larger than the card. Body cards place the heading column left and the content right; list items and blockquotes carry a gradient rule line on the left.
+- The keynote variant centers the hero text and places the slab below it in perspective. The monolith variant aligns the hero text top-left and places the glyph bottom-right: 44u wide, right of the 44u text column, bleeding 2u past the right edge and 3u past the bottom edge of the card. Body cards place the heading column left and the content right; list items and blockquotes carry a gradient rule line on the left.
 
 ### 10. Scaffold
 
