@@ -697,6 +697,7 @@ title: Presenter screen
 ## The presenter screen
 
 - It shows the current view, the next view, the notes of the current slide, the elapsed time and the slide list.
+- The slide list nests each slide's steps, a strip under the current view shows the steps of the current slide, and the label of the next view says whether the next key shows a step of the same slide or the next slide.
 - `prismdeck dev` and `prismdeck preview` serve it at `/presenter/`. `prismdeck build` writes it only with `presenter: true`.
 
 [Open the presenter screen of this deck](./presenter/#/37).

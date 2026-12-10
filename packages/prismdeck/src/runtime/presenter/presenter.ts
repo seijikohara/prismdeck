@@ -2,15 +2,27 @@
  * The presenter screen (spec §8): the current view, the next view, the notes of the current
  * slide, the elapsed time and the slide list, with the controls that open the audience window.
  *
+ * The slide list nests the steps of each slide of two or more steps under it, and a strip
+ * under the current view shows every step of the current slide. The label of the current view
+ * names its step; the label of the next view says whether the next key shows a step of the
+ * same slide, the next slide, or nothing, and a next view of another slide takes that slide's
+ * accent as its frame.
+ *
  * The views are the slides' static DOM, laid out at the fixed stage size and scaled with a CSS
  * transform to the width of their box; the presenter uses no WebGPU. Keys and picks from the
- * slide list move the presenter at once and post the new position on the deck's channel; the
- * presenter follows the positions and variants that other windows post, including the answers
- * to its own `hello`, and answers `hello` with its position and variant. The position also
- * lives in the presenter page's URL hash, so a reload keeps it; a development remount passes
- * the position of the presenter it replaces, clamped to the new deck.
+ * slide list and the strip move the presenter at once and post the new position on the deck's
+ * channel; the presenter follows the positions and variants that other windows post, including
+ * the answers to its own `hello`, and answers `hello` with its position and variant. The
+ * position also lives in the presenter page's URL hash, so a reload keeps it; a development
+ * remount passes the position of the presenter it replaces, clamped to the new deck.
  */
-import { stepCount, type DeckData, type NotesData, type Variant } from '../../deck-data.ts';
+import {
+  stepCount,
+  type DeckData,
+  type NotesData,
+  type SlideData,
+  type Variant,
+} from '../../deck-data.ts';
 import { commandForKey, leavesKeyToTarget, type Command } from '../deck/keys.ts';
 import { STAGE_PARAM } from '../deck/params.ts';
 import {
@@ -75,6 +87,25 @@ const ELAPSED_LABEL = 'Elapsed time';
 const NO_NOTES = 'No notes for this slide.';
 const POPUP_BLOCKED_MESSAGE =
   'The browser blocked the audience window. Allow pop-ups for this page and try again.';
+const NEXT_SLIDE_LABEL = 'Next slide';
+const END_OF_DECK_LABEL = 'End of the deck';
+const STRIP_LABEL = 'Steps of the current slide';
+/** The name of a recap step in the slide list; the step has no Markdown of its own. */
+const RECAP_STEP_LABEL = 'Recap';
+/** Joins the parts of a label, such as `Current · Step 2 / 3`. */
+const LABEL_SEPARATOR = ' · ';
+/** The headings whose text names a step in the slide list. */
+const STEP_HEADINGS = 'h1, h2, h3, h4';
+
+/** `aria-current` of the slide of the current view in the slide list. */
+const CURRENT_SLIDE = 'true';
+/** `aria-current` of the step of the current view in the slide list and the strip. */
+const CURRENT_STEP = 'step';
+/** The class of the next view when the next key leaves the current slide. */
+const NEW_SLIDE_CLASS = 'presenter-view-new-slide';
+/** The custom properties of a slide's two accent colors. */
+const ACCENT_A_PROPERTY = '--acc-a';
+const ACCENT_B_PROPERTY = '--acc-b';
 
 /** How often the elapsed time is rewritten. */
 const ELAPSED_REFRESH_MS = 1000;
@@ -105,11 +136,73 @@ function h<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
-/** `Slide <n> / <slides> · Step <n> / <steps>`, one-based. */
-function positionText(position: Position, deck: DeckData): string {
+/** `Step <n> / <steps>` of `position`, one-based. */
+function stepText(position: Position, deck: DeckData): string {
   const slide = deck.slides[position.slide];
   const steps = slide === undefined ? 0 : stepCount(slide);
-  return `Slide ${position.slide + 1} / ${deck.slides.length} · Step ${position.step + 1} / ${steps}`;
+  return `Step ${position.step + 1} / ${steps}`;
+}
+
+/** `Slide <n> / <slides> · Step <n> / <steps>`, one-based. */
+function positionText(position: Position, deck: DeckData): string {
+  return `Slide ${position.slide + 1} / ${deck.slides.length}${LABEL_SEPARATOR}${stepText(position, deck)}`;
+}
+
+/** The label of the current view: `Current · Step <n> / <steps>`. */
+function currentLabel(position: Position, deck: DeckData): string {
+  return `${CURRENT_LABEL}${LABEL_SEPARATOR}${stepText(position, deck)}`;
+}
+
+/**
+ * The label of the next view: `Next · Step <n> / <steps>` for a step of the same slide,
+ * `Next slide · <n> <title>` for the next slide, `Next · End of the deck` after the last step.
+ */
+function nextLabel(position: Position, deck: DeckData): string {
+  const destination = next(position, deck);
+  if (destination === null) {
+    return `${NEXT_LABEL}${LABEL_SEPARATOR}${END_OF_DECK_LABEL}`;
+  }
+  if (destination.slide === position.slide) {
+    return `${NEXT_LABEL}${LABEL_SEPARATOR}${stepText(destination, deck)}`;
+  }
+  const title = deck.slides[destination.slide]?.title ?? '';
+  return `${NEXT_SLIDE_LABEL}${LABEL_SEPARATOR}${destination.slide + 1} ${title}`;
+}
+
+/**
+ * The name of step `step` of `slide` in the slide list: the text of its first heading, else
+ * of its first element, with each run of white space as one space. A recap step, which has
+ * no Markdown, is `Recap`.
+ */
+function stepLabel(document: Document, slide: SlideData, step: number): string {
+  const html = slide.steps[step];
+  if (html === undefined) {
+    return RECAP_STEP_LABEL;
+  }
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const { content } = template;
+  const named = content.querySelector(STEP_HEADINGS) ?? content.firstElementChild ?? content;
+  return (named.textContent ?? '').replaceAll(/\s+/g, ' ').trim();
+}
+
+/** Sets `aria-current` of `element` to `value` when `current`, else removes it. */
+function markCurrent(element: Element, current: boolean, value: string): void {
+  if (current) {
+    element.setAttribute('aria-current', value);
+  } else {
+    element.removeAttribute('aria-current');
+  }
+}
+
+/**
+ * Scrolls `list` so that `item` sits in its middle, with the rows around it in view. Only the
+ * list scrolls: in a narrow window, where the list does not scroll, the page keeps its place.
+ */
+function centerInList(list: HTMLElement, item: HTMLElement): void {
+  const listBox = list.getBoundingClientRect();
+  const itemBox = item.getBoundingClientRect();
+  list.scrollTop += itemBox.top - listBox.top - (listBox.height - itemBox.height) / 2;
 }
 
 /** A labelled section of the presenter screen around `body`. */
@@ -199,51 +292,127 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     popupBlocked,
   ]);
 
-  const listButtons = deck.slides.map((slide, index) => {
-    const button = h(document, 'button', 'presenter-item', [
-      h(document, 'span', 'presenter-item-number', [String(index + 1)]),
-      h(document, 'span', 'presenter-item-title', [slide.title]),
-    ]);
+  /** A button that moves to `destination`, and leaves no focus behind after a pointer click. */
+  function moveButton(
+    className: string,
+    children: readonly Child[],
+    destination: Position,
+  ): HTMLButtonElement {
+    const button = h(document, 'button', className, children);
     button.type = 'button';
-    button.style.setProperty('--acc-a', slide.accent.a);
-    button.style.setProperty('--acc-b', slide.accent.b);
     button.addEventListener('click', (event) => {
-      move({ slide: index, step: 0 });
+      move(destination);
       // A pointer click would leave focus here and give Space and Enter to the button.
       if (event.detail > 0) {
         button.blur();
       }
     });
     return button;
+  }
+
+  const listButtons: HTMLButtonElement[] = [];
+  /** The step buttons of each slide in the list; empty for a slide of one step. */
+  const stepButtons: HTMLButtonElement[][] = [];
+  const listItems = deck.slides.map((slide, index) => {
+    const button = moveButton(
+      'presenter-item',
+      [
+        h(document, 'span', 'presenter-item-number', [String(index + 1)]),
+        h(document, 'span', 'presenter-item-title', [slide.title]),
+      ],
+      { slide: index, step: 0 },
+    );
+    listButtons.push(button);
+    const item = h(document, 'li', '', [button]);
+    // The slide's row and its step rows take its accent.
+    item.style.setProperty(ACCENT_A_PROPERTY, slide.accent.a);
+    item.style.setProperty(ACCENT_B_PROPERTY, slide.accent.b);
+    const steps = stepCount(slide);
+    const buttons =
+      steps > 1
+        ? Array.from({ length: steps }, (_, step) =>
+            moveButton(
+              'presenter-subitem',
+              [
+                h(document, 'span', 'presenter-subitem-number', [`${index + 1}.${step + 1}`]),
+                h(document, 'span', 'presenter-subitem-title', [stepLabel(document, slide, step)]),
+              ],
+              { slide: index, step },
+            ),
+          )
+        : [];
+    stepButtons.push(buttons);
+    if (buttons.length > 0) {
+      item.append(
+        h(
+          document,
+          'ol',
+          'presenter-substeps',
+          buttons.map((stepButton) => h(document, 'li', '', [stepButton])),
+        ),
+      );
+    }
+    return item;
   });
-  const list = h(document, 'nav', 'presenter-list', [
-    h(
-      document,
-      'ol',
-      '',
-      listButtons.map((button) => h(document, 'li', '', [button])),
-    ),
-  ]);
+  const list = h(document, 'nav', 'presenter-list', [h(document, 'ol', '', listItems)]);
   list.setAttribute('aria-label', LIST_LABEL);
 
   const currentBox = viewBox(document);
   const nextBox = viewBox(document);
+  const currentHeading = h(document, 'h2', 'presenter-label', [CURRENT_LABEL]);
+  const nextHeading = h(document, 'h2', 'presenter-label', [NEXT_LABEL]);
+  /** The steps of the current slide, each a small view that moves to it. */
+  const strip = h(document, 'ol', 'presenter-strip');
+  strip.setAttribute('aria-label', STRIP_LABEL);
+  /** The slide and the variant that the strip shows; the strip is rebuilt when either changes. */
+  let stripSlide: number | null = null;
+  let stripVariant: Variant | null = null;
+  let stripButtons: HTMLButtonElement[] = [];
+  let stripBoxes: HTMLElement[] = [];
   const notesBody = h(document, 'div', 'presenter-notes-body');
   const screen = h(document, 'div', 'presenter', [
     bar,
     list,
-    panel(document, 'presenter-current', CURRENT_LABEL, currentBox),
-    panel(document, 'presenter-next', NEXT_LABEL, nextBox),
+    h(document, 'section', 'presenter-current', [currentHeading, currentBox, strip]),
+    h(document, 'section', 'presenter-next', [nextHeading, nextBox]),
     panel(document, 'presenter-notes', NOTES_LABEL, notesBody),
   ]);
   root.replaceChildren(screen);
 
-  const boxes = [currentBox, nextBox];
+  const boxes = (): HTMLElement[] => [currentBox, nextBox, ...stripBoxes];
   // The DOM types declare `ResizeObserver` as always present; some test environments lack it.
   const Observer: typeof ResizeObserver | undefined = globalThis.ResizeObserver;
-  const resizeObserver = Observer === undefined ? null : new Observer(() => fitViews(boxes));
-  for (const box of boxes) {
+  const resizeObserver = Observer === undefined ? null : new Observer(() => fitViews(boxes()));
+  for (const box of [currentBox, nextBox]) {
     resizeObserver?.observe(box);
+  }
+
+  /** Rebuilds the step strip when the slide or the variant changed, and marks the step. */
+  function renderStrip(): void {
+    const slide = deck.slides[position.slide];
+    if (slide === undefined) {
+      return;
+    }
+    if (stripSlide !== position.slide || stripVariant !== variant) {
+      stripSlide = position.slide;
+      stripVariant = variant;
+      strip.style.setProperty(ACCENT_A_PROPERTY, slide.accent.a);
+      stripBoxes = [];
+      stripButtons = Array.from({ length: stepCount(slide) }, (_, step) => {
+        const box = viewBox(document);
+        showView(box, { slide: position.slide, step }, deck, variant);
+        stripBoxes.push(box);
+        return moveButton(
+          'presenter-strip-step',
+          [box, h(document, 'span', 'presenter-strip-number', [`Step ${step + 1}`])],
+          { slide: position.slide, step },
+        );
+      });
+      strip.replaceChildren(...stripButtons.map((button) => h(document, 'li', '', [button])));
+    }
+    stripButtons.forEach((button, step) => {
+      markCurrent(button, step === position.step, CURRENT_STEP);
+    });
   }
 
   // Without `BroadcastChannel` the presenter works alone, without sync.
@@ -263,7 +432,21 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
 
   function render(): void {
     showView(currentBox, position, deck, variant);
-    showView(nextBox, next(position, deck), deck, variant);
+    const destination = next(position, deck);
+    showView(nextBox, destination, deck, variant);
+    currentHeading.textContent = currentLabel(position, deck);
+    nextHeading.textContent = nextLabel(position, deck);
+    const nextSlide =
+      destination === null || destination.slide === position.slide
+        ? undefined
+        : deck.slides[destination.slide];
+    nextBox.classList.toggle(NEW_SLIDE_CLASS, nextSlide !== undefined);
+    if (nextSlide === undefined) {
+      nextBox.style.removeProperty(ACCENT_A_PROPERTY);
+    } else {
+      nextBox.style.setProperty(ACCENT_A_PROPERTY, nextSlide.accent.a);
+    }
+    renderStrip();
     const html = notes.notes[position.slide] ?? null;
     if (html === null) {
       notesBody.textContent = NO_NOTES;
@@ -272,18 +455,24 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     }
     notesBody.classList.toggle('presenter-notes-empty', html === null);
     listButtons.forEach((button, index) => {
-      if (index === position.slide) {
-        button.setAttribute('aria-current', 'true');
-      } else {
-        button.removeAttribute('aria-current');
-      }
+      markCurrent(button, index === position.slide, CURRENT_SLIDE);
     });
+    stepButtons.forEach((buttons, index) => {
+      buttons.forEach((button, step) => {
+        markCurrent(button, index === position.slide && step === position.step, CURRENT_STEP);
+      });
+    });
+    // The row of the current step, or of the current slide when it has one step.
+    const currentRow = stepButtons[position.slide]?.[position.step] ?? listButtons[position.slide];
+    if (currentRow !== undefined) {
+      centerInList(list, currentRow);
+    }
     status.textContent = positionText(position, deck);
     const hash = toHash(position);
     if (view.location.hash !== hash) {
       view.history.replaceState(null, '', hash);
     }
-    fitViews(boxes);
+    fitViews(boxes());
   }
 
   /** Shows `destination`; the clock starts at the first slide after the first, at the latest. */
