@@ -361,10 +361,11 @@
   /*
    * The glyph starts right of the 44u text column and bleeds off the right and bottom
    * edges of the card by a little, so most of the character shows and its shape reads.
+   * With the 3u bottom bleed, a kanji loses at most 1u of its strokes past the bottom edge.
    */
   --glyph-size: calc(var(--u) * 44);
   --glyph-bleed-right: calc(var(--u) * 2);
-  --glyph-bleed-bottom: calc(var(--u) * 6);
+  --glyph-bleed-bottom: calc(var(--u) * 3);
 
   position: absolute;
   right: calc(var(--frame-x) - var(--glyph-bleed-right));
