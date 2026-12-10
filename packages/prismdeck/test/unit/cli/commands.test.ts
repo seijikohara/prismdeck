@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,12 +26,19 @@ import {
 import type { LoadedConfig } from '../../../src/cli/load-config.ts';
 import { PRESETS } from '../../../src/config/index.ts';
 import { styleImports } from '../../../src/vite/modules.ts';
+import { listFiles } from '../vite/fixture.ts';
 
 const PACKAGE_ROOT = join(import.meta.dirname, '../../..');
 const BUILT_CLI = join(PACKAGE_ROOT, 'dist/cli/index.js');
 
 /** Starting the built CLI loads Vite and rolldown, which takes up to a few seconds. */
 const CLI_TIMEOUT_MS = 30_000;
+
+/** A build copies the preset's font files, which takes a few seconds per build. */
+const BUILD_TIMEOUT_MS = 120_000;
+
+/** The entry chunk of the audience page in a build output; its hash changes with the slides. */
+const ENTRY_CHUNK = /^assets[\\/]index-[\w-]+\.js$/;
 
 const EMPTY_CONFIG: LoadedConfig = { config: {}, file: null, dependencies: [] };
 
@@ -149,6 +165,77 @@ test('builds the configured content into the output directory', async () => {
     config: { presenter: true },
   });
   expect(await buildInputNames(withPresenter)).toEqual(['index', 'presenter']);
+});
+
+test('build empties the output directory, and refuses one that holds the deck', async () => {
+  const root = await tempDirectory();
+  try {
+    const build = (outDir: string): InlineConfig =>
+      viteConfigFor('build', { entry: join(root, 'slides.md'), outDir }, EMPTY_CONFIG);
+    expect(build(join(dirname(root), 'site')).build?.emptyOutDir).toBe(true);
+    for (const outDir of [root, dirname(root)]) {
+      expect(() => build(outDir)).toThrow(
+        `--out-dir ${normalizePath(outDir)} holds the deck in ${normalizePath(root)}; the build empties the output directory`,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** The error that `build` throws for an output directory that holds the deck in `root`. */
+function holdsDeckError(outDir: string, root: string): string {
+  return `--out-dir ${normalizePath(outDir)} holds the deck in ${normalizePath(root)}; the build empties the output directory`;
+}
+
+test('build refuses an output directory that reaches the deck through a symbolic link', async () => {
+  const directory = await tempDirectory();
+  try {
+    const real = join(directory, 'real');
+    const link = join(directory, 'link');
+    await mkdir(join(real, 'talk'), { recursive: true });
+    await symlink(real, link, 'junction');
+    const build = (entry: string, outDir: string): InlineConfig =>
+      viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG);
+
+    const cases = [
+      { entry: join(link, 'talk', 'slides.md'), outDir: real },
+      { entry: join(link, 'talk', 'slides.md'), outDir: join(real, 'talk') },
+      { entry: join(real, 'talk', 'slides.md'), outDir: link },
+    ];
+    for (const { entry, outDir } of cases) {
+      expect(() => build(entry, outDir)).toThrow(holdsDeckError(outDir, dirname(entry)));
+    }
+    expect(build(join(link, 'talk', 'slides.md'), join(real, 'site')).build?.emptyOutDir).toBe(
+      true,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('build refuses an output directory that names the deck in another letter case', async (context) => {
+  const directory = await tempDirectory();
+  try {
+    const decks = join(directory, 'decks');
+    await mkdir(join(decks, 'talk'), { recursive: true });
+    const upperDecks = join(directory, 'DECKS');
+    const caseInsensitive = await access(upperDecks).then(
+      () => true,
+      () => false,
+    );
+    if (!caseInsensitive) {
+      context.skip('the file system of the temporary directory is case-sensitive');
+    }
+    const entry = join(decks, 'talk', 'slides.md');
+    for (const outDir of [upperDecks, join(upperDecks, 'TALK')]) {
+      expect(() => viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG)).toThrow(
+        holdsDeckError(outDir, dirname(entry)),
+      );
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('preview builds into the preview directory with the presenter on', async () => {
@@ -315,4 +402,34 @@ test(
     expect(run.stdout).toContain(String(Reflect.get(Object(manifest), 'version')));
   },
   CLI_TIMEOUT_MS,
+);
+
+test(
+  'build empties an output directory outside the deck root before it writes',
+  async () => {
+    const cwd = await tempDirectory();
+    try {
+      // The link lets the built CLI resolve prismdeck/runtime for a deck outside the workspace.
+      await mkdir(join(cwd, 'node_modules'));
+      await symlink(PACKAGE_ROOT, join(cwd, 'node_modules', 'prismdeck'), 'junction');
+      await mkdir(join(cwd, 'deck'));
+      const slides = join(cwd, 'deck', 'slides.md');
+      const outDir = join(cwd, 'out');
+      const args = ['build', join('deck', 'slides.md'), '--out-dir', 'out'];
+
+      await writeFile(slides, '# First\n');
+      expect((await runBuiltCli(args, cwd)).code).toBe(0);
+      const firstChunks = (await listFiles(outDir)).filter((file) => ENTRY_CHUNK.test(file));
+      expect(firstChunks).not.toEqual([]);
+
+      await writeFile(slides, '# Second\n');
+      expect((await runBuiltCli(args, cwd)).code).toBe(0);
+      const files = await listFiles(outDir);
+      expect(files.some((file) => ENTRY_CHUNK.test(file))).toBe(true);
+      expect(files.filter((file) => firstChunks.includes(file))).toEqual([]);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  BUILD_TIMEOUT_MS,
 );

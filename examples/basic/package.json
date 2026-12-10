@@ -8,7 +8,8 @@
   "scripts": {
     "dev": "prismdeck dev",
     "build": "prismdeck build",
-    "preview": "prismdeck preview"
+    "preview": "prismdeck preview",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "prismdeck": "workspace:*",

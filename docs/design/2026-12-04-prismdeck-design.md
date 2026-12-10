@@ -369,6 +369,7 @@ cac 7.1.1.
 | `prismdeck preview [entry]` | `--port <n>` (default 4173), `--host [host]`, `--open` | Builds with the presenter (§5.3) and serves the result |
 
 - `entry` defaults to `slides.md` in the current directory.
+- `build` empties the output directory before it writes, also when it lies outside the deck's folder (Vite's `emptyOutDir: true`), and refuses an output directory that is or contains the deck's folder.
 - A missing entry, an invalid configuration, or a compile error prints the message without a stack trace and exits with code 1.
 - `--version` and `--help` come from cac.
 

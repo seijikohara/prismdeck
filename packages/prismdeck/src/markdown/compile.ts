@@ -176,7 +176,7 @@ function isFile(path: string): boolean {
 const PARENT_DIRECTORY = '..';
 
 /** Whether `path` lies inside `directory`. */
-function isInside(directory: string, path: string): boolean {
+export function isInside(directory: string, path: string): boolean {
   const fromDirectory = relative(directory, path);
   return (
     fromDirectory !== '' &&

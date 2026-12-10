@@ -66,21 +66,27 @@ const WINDOWS_PLATFORM: NodeJS.Platform = 'win32';
 const SINGLE_QUOTE = "'";
 /** Ends a single-quoted POSIX string, adds an escaped `'`, and starts a new single-quoted one. */
 const ESCAPED_SINGLE_QUOTE = "'\\''";
+/**
+ * The characters that end a single-quoted PowerShell string: `'` and the typographic single
+ * quotes U+2018 to U+201B. Inside the string, two of them in a row stand for the second one.
+ */
+const POWERSHELL_SINGLE_QUOTES = /['\u2018-\u201B]/g;
 
 /**
  * A path in a shell command of the next steps. A path of letters, digits, `_`, `.`, `/` and `-`
- * stays as written. On Windows the path goes in double quotes, which cannot occur in a Windows
- * path. On POSIX the path goes in single quotes, inside which a shell expands neither `$` nor
- * backticks, and each `'` in the path becomes `'\''`.
+ * stays as written. Any other path goes in single quotes, inside which neither a POSIX shell nor
+ * PowerShell expands `$` or backticks. On POSIX each `'` in the path becomes `'\''`; on Windows
+ * PowerShell reads the command, and each single quote character in the path is doubled.
  */
 export function shellPath(path: string, platform: NodeJS.Platform): string {
   if (PLAIN_PATH_PATTERN.test(path)) {
     return path;
   }
-  if (platform === WINDOWS_PLATFORM) {
-    return `"${path}"`;
-  }
-  return `${SINGLE_QUOTE}${path.replaceAll(SINGLE_QUOTE, ESCAPED_SINGLE_QUOTE)}${SINGLE_QUOTE}`;
+  const escaped =
+    platform === WINDOWS_PLATFORM
+      ? path.replaceAll(POWERSHELL_SINGLE_QUOTES, (quote) => `${quote}${quote}`)
+      : path.replaceAll(SINGLE_QUOTE, ESCAPED_SINGLE_QUOTE);
+  return `${SINGLE_QUOTE}${escaped}${SINGLE_QUOTE}`;
 }
 
 interface ParsedArgs {

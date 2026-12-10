@@ -23,7 +23,7 @@ Guide for coding agents that write or edit this prismdeck deck. prismdeck turns 
 
 - Use the package manager of the project, for example `pnpm dev` instead of `npm run dev`.
 - `prismdeck dev [entry]`, `prismdeck build [entry]` and `prismdeck preview [entry]` take the deck source as `entry`; the default is `slides.md`.
-- `dev` and `preview` take `--port <n>`, `--host [host]` and `--open`. `build` takes `--out-dir <dir>` (default `dist`) and `--base <path>` (default `./`).
+- `dev` and `preview` take `--port <n>`, `--host [host]` and `--open`. `build` takes `--out-dir <dir>` (default `dist`) and `--base <path>` (default `./`). `build` empties the output directory before it writes, and refuses an output directory that is or contains the deck's folder.
 - A missing entry, an invalid configuration or a compile error prints a message and exits with code 1. Warnings print and do not fail the build.
 - The presenter screen is at `/presenter/` in `dev` and `preview`. `build` writes it, with the notes, only when `presenter: true`.
 
