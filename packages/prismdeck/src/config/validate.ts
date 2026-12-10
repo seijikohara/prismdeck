@@ -7,6 +7,7 @@ import {
   STAGE_MODES,
   VARIANTS,
 } from '../deck-data.ts';
+import { isRecord } from '../shared.ts';
 import type { DeckKeys, PrismdeckConfig, SlideKeys } from './define.ts';
 import { PRESET_IDS } from './presets.ts';
 import { suggestKey } from './suggest.ts';
@@ -52,27 +53,44 @@ const COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 const SPECTRUM_ACCENT = 'spectrum';
 const ACCENT_PAIR_LENGTH = 2;
 
+/**
+ * An object with one entry for each key of `Key`. The compiler reports an object literal of this
+ * type that lacks a key or holds a key outside `Key`.
+ */
+export type KeyTable<Key extends string, Value> = { readonly [Entry in Key]: Value };
+
+/** The keys that `deck.config.ts`, the `slides.md` headmatter or a slide's frontmatter accepts. */
+export type CheckedKey = keyof PrismdeckConfig | keyof DeckKeys | keyof SlideKeys;
+
+/** The keys that `deck.config.ts` accepts and the `slides.md` headmatter does not. */
+export type ConfigOnlyKey = Exclude<keyof PrismdeckConfig, keyof DeckKeys>;
+
 /** Keys valid in `deck.config.ts` only, because the CLI needs them before it compiles `slides.md`. */
-const CONFIG_ONLY_KEYS: readonly string[] = ['preset', 'stage', 'presenter', 'codeTheme'];
-const DECK_KEYS: readonly string[] = [
-  'title',
-  'lang',
-  'background',
-  'effect',
-  'effects',
-  'seed',
-  'space',
-  'variant',
-] satisfies readonly (keyof DeckKeys)[];
-const SLIDE_KEYS: readonly string[] = [
-  'layout',
-  'title',
-  'effect',
-  'accent',
-  'glyph',
-  'slab',
-  'recap',
-] satisfies readonly (keyof SlideKeys)[];
+const CONFIG_ONLY_KEYS: readonly string[] = Object.keys({
+  preset: true,
+  stage: true,
+  presenter: true,
+  codeTheme: true,
+} satisfies KeyTable<ConfigOnlyKey, true>);
+const DECK_KEYS: readonly string[] = Object.keys({
+  title: true,
+  lang: true,
+  background: true,
+  effect: true,
+  effects: true,
+  seed: true,
+  space: true,
+  variant: true,
+} satisfies KeyTable<keyof DeckKeys, true>);
+const SLIDE_KEYS: readonly string[] = Object.keys({
+  layout: true,
+  title: true,
+  effect: true,
+  accent: true,
+  glyph: true,
+  slab: true,
+  recap: true,
+} satisfies KeyTable<keyof SlideKeys, true>);
 const CONFIG_KEYS: readonly string[] = [...CONFIG_ONLY_KEYS, ...DECK_KEYS];
 const HEADMATTER_KEYS: readonly string[] = [...new Set([...DECK_KEYS, ...SLIDE_KEYS])];
 
@@ -118,10 +136,6 @@ const QUOTE_HINT = '; quote the value to make it text';
  */
 function quoteHint(value: unknown): string {
   return typeof value === 'number' || typeof value === 'boolean' ? QUOTE_HINT : '';
-}
-
-export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function oneOf(choices: readonly string[]): Check {
@@ -225,7 +239,7 @@ const checkGlyph: Check = (value, path, report) => {
 };
 
 /** The check of every key, whichever source the key is valid in. */
-const CHECKS: Readonly<Record<string, Check>> = {
+const CHECKS: KeyTable<CheckedKey, Check> = {
   preset: oneOf(PRESET_IDS),
   title: checkText,
   lang: checkLang,
@@ -244,6 +258,8 @@ const CHECKS: Readonly<Record<string, Check>> = {
   slab: checkText,
   recap: checkBoolean,
 };
+/** {@link CHECKS} looked up by a key that the source holds, which can be any string. */
+const CHECK_OF_KEY: Readonly<Record<string, Check>> = CHECKS;
 
 interface Scope {
   /** The keys valid in the source. */
@@ -291,7 +307,7 @@ function checkKeys(
     if (entry === undefined) {
       continue;
     }
-    const check = scope.known.includes(key) ? CHECKS[key] : undefined;
+    const check = scope.known.includes(key) ? CHECK_OF_KEY[key] : undefined;
     if (check !== undefined) {
       if (check(entry, key, report)) {
         valid[key] = Array.isArray(entry) ? [...entry] : entry;

@@ -145,8 +145,9 @@ Root files:
 
 ```text
 packages/prismdeck/src/
-  index.ts            "."        defineConfig and the public types; no DOM, no Node-only imports at module scope
+  index.ts            "."        defineConfig, ConfigError and the public types; no DOM, no Node-only imports at module scope
   deck-data.ts                   types shared by the build and the runtime (DeckData, SlideData, NotesData)
+  shared.ts                      helpers shared by config/ and markdown/ (isRecord, LINE_FEED)
   config/                        defineConfig, hand-written validation, presets, settings resolution
   markdown/                      split, frontmatter, notes, steps, markdown-it, Shiki, deck compilation (Node)
   vite/               "./vite"   the plugin: virtual modules, HTML entries, HMR, styles and fonts

@@ -26,6 +26,18 @@ test('gives the first slide the headmatter as its frontmatter', () => {
   expect(slides[0]?.frontmatter).toEqual(headmatter);
 });
 
+test('flags the first slide, and only that slide, as the one that carries the headmatter', () => {
+  const withHeadmatter = splitSlides('---\ntitle: A\n---\n# One\n---\n# Two\n', 'slides.md');
+  expect(withHeadmatter.slides.map((s) => s.headmatter)).toEqual([true, false]);
+  const withoutHeadmatter = splitSlides('# One\n---\nlayout: end\n---\n# Two\n', 'slides.md');
+  expect(withoutHeadmatter.slides.map((s) => s.headmatter)).toEqual([true, false]);
+});
+
+test('flags no slide when the slide after the headmatter is dropped', () => {
+  const { slides } = splitSlides('---\ntitle: A\n---\n\n---\n# Two\n', 'slides.md');
+  expect(slides.map((s) => [s.body, s.headmatter])).toEqual([['# Two\n', false]]);
+});
+
 test('reads a headmatter that starts with a blank line', () => {
   const { headmatter, slides } = splitSlides('---\n\ntitle: A\n---\n# One\n', 'slides.md');
   expect(headmatter).toEqual({ title: 'A' });
@@ -151,7 +163,7 @@ test('keeps the headmatter in the source text of the first slide', () => {
 
 test('splits CRLF and BOM sources like LF sources', () => {
   const lf = splitSlides('---\ntitle: A\n---\n# One\n---\n# Two\n', 'f');
-  expect(splitSlides('﻿---\r\ntitle: A\r\n---\r\n# One\r\n---\r\n# Two\r\n', 'f')).toEqual(lf);
+  expect(splitSlides('\uFEFF---\r\ntitle: A\r\n---\r\n# One\r\n---\r\n# Two\r\n', 'f')).toEqual(lf);
 });
 
 test('reads the headmatter after leading blank lines and a byte order mark', () => {

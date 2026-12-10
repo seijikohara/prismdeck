@@ -138,15 +138,14 @@ function defaultLayout(index: number): SlideLayout {
 
 function parseSlides(
   slides: readonly RawSlide[],
-  headmatter: Readonly<Record<string, unknown>>,
   headmatterSlideKeys: SlideKeys,
   file: string,
   issues: ConfigIssue[],
 ): ParsedSlide[] {
   return slides.map((raw, index) => {
-    // The slide that follows the headmatter carries the headmatter object itself, whose keys
-    // `checkHeadmatter` has checked; any other slide has frontmatter of its own.
-    const ownFrontmatter = raw.frontmatter === headmatter ? {} : raw.frontmatter;
+    // The slide that follows the headmatter carries the headmatter, whose keys `checkHeadmatter`
+    // has checked; any other slide has frontmatter of its own.
+    const ownFrontmatter = raw.headmatter ? {} : raw.frontmatter;
     const checked = checkSlideKeys(
       ownFrontmatter,
       slideSource(file, index + FIRST_SLIDE_NUMBER, raw.line),
@@ -275,7 +274,7 @@ export async function compileDeck(input: CompileDeckOptions): Promise<CompiledDe
   const issues: ConfigIssue[] = checkCodeTheme(config.codeTheme);
   const checkedHeadmatter = checkHeadmatter(headmatter, `${file} headmatter`);
   issues.push(...checkedHeadmatter.issues);
-  const slides = parseSlides(rawSlides, headmatter, checkedHeadmatter.value.slide, file, issues);
+  const slides = parseSlides(rawSlides, checkedHeadmatter.value.slide, file, issues);
   if (issues.length > 0) {
     throw new ConfigError(issues);
   }

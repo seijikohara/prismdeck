@@ -2,11 +2,10 @@ import pkg from '../package.json' with { type: 'json' };
 
 export const VERSION: string = pkg.version;
 
-export { defineConfig } from './config/index.ts';
+export { ConfigError, defineConfig } from './config/index.ts';
 export type {
   AccentKey,
   Checked,
-  ConfigError,
   ConfigIssue,
   DeckKeys,
   Preset,

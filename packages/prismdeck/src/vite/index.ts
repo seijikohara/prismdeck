@@ -12,6 +12,7 @@ import { normalizePath, type Logger, type ModuleNode, type Plugin, type ViteDevS
 import type { PrismdeckConfig } from '../config/define.ts';
 import { DEFAULT_PRESET, PRESETS } from '../config/presets.ts';
 import { compileDeck, type CompiledDeck, type CompileWarning } from '../markdown/compile.ts';
+import { DEFAULT_BASE, DEFAULT_ENTRY } from './defaults.ts';
 import { audienceHtml, presenterHtml, PUBLIC_ICON, type PageOptions } from './html.ts';
 import {
   audienceModule,
@@ -50,10 +51,7 @@ export interface PrismdeckPluginOptions {
 }
 
 const PLUGIN_NAME = 'prismdeck';
-const DEFAULT_ENTRY = 'slides.md';
 const DEFAULT_RUNTIME = 'prismdeck/runtime';
-/** The base that lets the built site run from any path. */
-const DEFAULT_BASE = './';
 
 const AUDIENCE_PAGE = 'index.html';
 const PRESENTER_DIRECTORY = 'presenter';

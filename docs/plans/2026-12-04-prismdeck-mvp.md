@@ -299,7 +299,7 @@ test('keeps the source text of each slide with its frontmatter and notes', () =>
 });
 test('splits CRLF and BOM sources like LF sources', () => {
   const lf = splitSlides('---\ntitle: A\n---\n# One\n---\n# Two\n', 'f');
-  expect(splitSlides('﻿---\r\ntitle: A\r\n---\r\n# One\r\n---\r\n# Two\r\n', 'f')).toEqual(lf);
+  expect(splitSlides('\uFEFF---\r\ntitle: A\r\n---\r\n# One\r\n---\r\n# Two\r\n', 'f')).toEqual(lf);
 });
 test('ignores a trailing separator', () => { expect(splitSlides('# One\n---\n', 'f').slides).toHaveLength(1); });
 test('rejects a deck without slides', () => { expect(() => splitSlides('---\ntitle: A\n---\n', 'slides.md')).toThrow('slides.md contains no slides'); });

@@ -49,12 +49,13 @@ import {
   type Pose,
   type Vec3,
   add,
+  clamp01,
   composePose,
   composeRotation,
   dot,
   length,
-  lerpPoint,
   lerpPose,
+  lerpVec3,
   rotateVector,
   scaled,
   slerpRotation,
@@ -135,10 +136,6 @@ const CARD_FLIP_RECEDE = 1.1;
  */
 export function smootherstep(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
-}
-
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1);
 }
 
 /** Smootherstep of t over the window from `start` to `end`: 0 before it, 1 after it. */
@@ -263,7 +260,7 @@ function vantageAt(from: Pose, to: Pose, t: number, overview: Pose): Vantage {
   const shift = easedOver(t, VANTAGE_SHARE, FOCUS_SHIFT_END);
   const reach =
     t < VANTAGE_SHARE ? easedOver(t, 0, VANTAGE_SHARE) : 1 - easedOver(t, 1 - VANTAGE_SHARE, 1);
-  const focus = lerpPoint(from.position, to.position, shift);
+  const focus = lerpVec3(from.position, to.position, shift);
   const rotation = slerpRotation(
     slerpRotation(from.rotation, to.rotation, shift),
     overview.rotation,
@@ -324,7 +321,7 @@ function outToOverview(card: Pose, overview: Pose, u: number): Pose {
   const depth = dot(subtract(overview.position, card.position), back);
   const onAxis = subtract(overview.position, scaled(back, depth));
   return looking(
-    lerpPoint(card.position, onAxis, eased),
+    lerpVec3(card.position, onAxis, eased),
     depth * easedOver(u, 0, GRAND_TOUR_PULL_SHARE),
     slerpRotation(card.rotation, overview.rotation, eased),
     card.scale + (overview.scale - card.scale) * eased,

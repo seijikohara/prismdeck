@@ -9,7 +9,7 @@ This package holds:
 | Entry               | Content                                                          |
 | ------------------- | ---------------------------------------------------------------- |
 | `prismdeck` (bin)   | The CLI: `prismdeck dev`, `prismdeck build`, `prismdeck preview` |
-| `prismdeck`         | `defineConfig` and the types of `deck.config.ts`                 |
+| `prismdeck`         | `defineConfig`, `ConfigError` and the types of `deck.config.ts`  |
 | `prismdeck/vite`    | The Vite plugin that the CLI runs                                |
 | `prismdeck/runtime` | The browser runtime that the built deck loads                    |
 
