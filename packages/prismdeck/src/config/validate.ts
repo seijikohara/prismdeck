@@ -109,6 +109,17 @@ function describe(value: unknown): string {
   return typeof value === 'symbol' ? 'a symbol' : 'an object';
 }
 
+/** Ends the issue message of a text key that received a number or a boolean. */
+const QUOTE_HINT = '; quote the value to make it text';
+
+/**
+ * `QUOTE_HINT` when `value` is a number or a boolean, else empty. YAML reads an unquoted
+ * `7` or `true` as a number or a boolean, so a text key such as `glyph: 7` needs quotes.
+ */
+function quoteHint(value: unknown): string {
+  return typeof value === 'number' || typeof value === 'boolean' ? QUOTE_HINT : '';
+}
+
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -136,7 +147,7 @@ const checkText: Check = (value, path, report) => {
   if (typeof value === 'string' && value.trim() !== '') {
     return true;
   }
-  report(path, `expected a non-empty string, received ${describe(value)}`);
+  report(path, `expected a non-empty string, received ${describe(value)}${quoteHint(value)}`);
   return false;
 };
 
@@ -209,7 +220,7 @@ const checkGlyph: Check = (value, path, report) => {
   ) {
     return true;
   }
-  report(path, `expected one grapheme, received ${describe(value)}`);
+  report(path, `expected one grapheme, received ${describe(value)}${quoteHint(value)}`);
   return false;
 };
 
