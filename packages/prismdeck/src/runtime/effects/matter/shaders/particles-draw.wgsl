@@ -11,11 +11,13 @@
 // the plane of the card flown to, and shows that cell's texels, which the card shows from then
 // on.
 //
-// Two fragment entry points read the same quads: fs draws their colors and writes no depth, so
-// light adds up whatever the order; place, drawn after it into the layer's depth alone, writes
-// the depth of every fragment whose color shows (PLACED_LEVEL), so the layer's depth holds the
-// nearest particle that shows at each texel, which the cards drawn among the layer sort
-// against (stage/webgpu/shaders/card-layer.wgsl).
+// Two fragment entry points read the same quads: fs draws their colors and writes no depth. A
+// sprite at full glow has alpha 0 and adds its light whatever the order; a rising or landing
+// sprite has alpha above 0 and blends with 'over', so its result depends on the instance
+// order. place, drawn after fs into the layer's depth alone, writes the depth of every
+// fragment whose color shows (PLACED_LEVEL), so the layer's depth holds the nearest particle
+// that shows at each texel, which the cards drawn among the layer sort against
+// (stage/webgpu/shaders/card-layer.wgsl).
 
 @group(0) @binding(1) var cardSampler: sampler;
 @group(0) @binding(2) var fromTexture: texture_2d<f32>;

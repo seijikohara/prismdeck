@@ -21,12 +21,17 @@ export interface Renderer {
   readonly mode: 'canvas' | 'static';
   /** Builds the renderer's DOM and resolves once `view` shows. */
   mount(view: ViewState): Promise<void>;
-  /** Moves to `view` with the move that `kind` calls for; resolves once `view` shows at rest. */
+  /**
+   * Moves to `view` with the move that `kind` calls for; resolves once `view` shows at rest. A
+   * rejection is reported by the navigator, which treats `view` as reached all the same.
+   */
   show(view: ViewState, kind: TransitionKind): Promise<void>;
   /**
    * Enters the overview over the view shown (`on`), or leaves it. Leaving returns to the view
    * the overview was entered from, or moves straight to `leaveTo` when it is given. Resolves
-   * once the move ends. A renderer without an overview resolves at once.
+   * once the move ends. A renderer without an overview resolves at once. A rejection is
+   * reported by the navigator, which treats the requested overview state as reached all the
+   * same.
    */
   setOverview(on: boolean, leaveTo?: ViewState): Promise<void>;
   /** Replaces the deck after a source update and shows `view` of the new deck. */
