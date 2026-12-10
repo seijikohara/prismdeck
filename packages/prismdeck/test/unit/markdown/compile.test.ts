@@ -248,6 +248,73 @@ test('reports every relative image that names no file with its slide line', asyn
   );
 });
 
+test('imports the images of the notes for the notes module only', async () => {
+  const { deck, notes, assets, notesAssets, warnings } = await compileDeck({
+    source:
+      '# A\n\n![Chart](./images/chart.png)\n\n<!--\n![Note](./images/chart.png)\n\n![Logo](/logo.svg) ![Gone](/gone.png)\n-->\n',
+    file: 'slides.md',
+    config: {},
+    imageDirectories: await imageDirectories(),
+  });
+  expect(assets).toEqual([
+    { placeholder: '__PRISMDECK_ASSET_0__', specifier: './images/chart.png' },
+  ]);
+  expect(notesAssets).toEqual([
+    { placeholder: '__PRISMDECK_ASSET_1__', specifier: './images/chart.png' },
+    { placeholder: '__PRISMDECK_ASSET_2__', specifier: '/logo.svg' },
+  ]);
+  expect(deck.slides[0]?.steps[0]).toContain('src="__PRISMDECK_ASSET_0__"');
+  expect(notes.notes[0]).toContain('src="__PRISMDECK_ASSET_1__"');
+  expect(notes.notes[0]).toContain('src="__PRISMDECK_ASSET_2__"');
+  expect(notes.notes[0]).toContain('src="/gone.png"');
+  expect(warnings.map((warning) => [warning.line, warning.message])).toEqual([
+    [
+      1,
+      'the image "/gone.png" names no file in the public directory; its root-relative URL stays as written',
+    ],
+  ]);
+});
+
+test('reports a relative image of the notes that names no file', async () => {
+  const error = await compileDeck({
+    source: '# A\n---\n# B\n\n<!-- ![Gone](./gone.png) -->\n',
+    file: 'slides.md',
+    config: {},
+    imageDirectories: await imageDirectories(),
+  }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(MissingImageError);
+  expect(error instanceof Error ? error.message : error).toBe(
+    'slides.md:3: image not found: ./gone.png',
+  );
+});
+
+test('imports each local candidate of a srcset on slides and in notes', async () => {
+  const image =
+    '<img src="./images/chart.png" srcset="./images/chart.png 1x, /logo.svg 2x, https://x.test/c.png 3x">';
+  const { deck, notes, assets, notesAssets } = await compileDeck({
+    source: `# A\n\n${image}\n\n<!--\n${image}\n-->\n`,
+    file: 'slides.md',
+    config: {},
+    imageDirectories: await imageDirectories(),
+  });
+  expect(assets.map((asset) => asset.specifier)).toEqual([
+    './images/chart.png',
+    './images/chart.png',
+    '/logo.svg',
+  ]);
+  expect(notesAssets.map((asset) => asset.placeholder)).toEqual([
+    '__PRISMDECK_ASSET_3__',
+    '__PRISMDECK_ASSET_4__',
+    '__PRISMDECK_ASSET_5__',
+  ]);
+  expect(deck.slides[0]?.steps[0]).toContain(
+    '<img src="__PRISMDECK_ASSET_0__" srcset="__PRISMDECK_ASSET_1__ 1x, __PRISMDECK_ASSET_2__ 2x, https://x.test/c.png 3x">',
+  );
+  expect(notes.notes[0]).toContain(
+    '<img src="__PRISMDECK_ASSET_3__" srcset="__PRISMDECK_ASSET_4__ 1x, __PRISMDECK_ASSET_5__ 2x, https://x.test/c.png 3x">',
+  );
+});
+
 test('assigns accents from the spectrum of the preset', async () => {
   const { deck } = await compile(
     '# A\n---\n# B\n---\naccent: "#123456"\n---\n# C\n---\nlayout: end\n---\n# D\n',
@@ -280,6 +347,36 @@ test('warns about and ignores effect on an end slide', async () => {
     },
   ]);
   expect(deck.slides[1]?.effect).toBe('random');
+});
+
+test('warns about effect on an end slide only when its own frontmatter sets it', async () => {
+  const headmatterOnly = await compile('---\nlayout: end\neffect: particles\n---\nbye\n');
+  expect(headmatterOnly.warnings).toEqual([]);
+  expect(headmatterOnly.deck.settings.effect).toBe('particles');
+  const dropped = await compile('---\neffect: particles\n---\n\n---\nlayout: end\n---\nbye\n');
+  expect(dropped.warnings).toEqual([]);
+  const own = await compile(
+    '---\neffect: particles\n---\n\n---\nlayout: end\neffect: neon-burn\n---\nbye\n',
+  );
+  expect(own.warnings.map((warning) => [warning.line, warning.message])).toEqual([
+    [6, 'effect is ignored on an end slide; every move into an end slide flies grand-tour'],
+  ]);
+});
+
+test('separates slides and reads notes after <!-- inside an inline code span', async () => {
+  const { deck, notes } = await compile(
+    '# One\n\nType `<!--` to open a comment.\n---\n# Two\n\n<!-- say this -->\n',
+  );
+  expect(deck.slides.map((slide) => slide.title)).toEqual(['One', 'Two']);
+  expect(deck.slides[0]?.steps[0]).toContain('<code>&lt;!--</code>');
+  expect(notes.notes).toEqual([null, '<p>say this</p>\n']);
+});
+
+test('reads the deck keys of a headmatter after leading blank lines', async () => {
+  const { deck } = await compile('\n\n---\nlang: ja\nseed: 3\n---\n# One\n');
+  expect(deck.lang).toBe('ja');
+  expect(deck.settings.seed).toBe(3);
+  expect(deck.slides.map((slide) => slide.title)).toEqual(['One']);
 });
 
 test('passes a syntax error of the source through', async () => {

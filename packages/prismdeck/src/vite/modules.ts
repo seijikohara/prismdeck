@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { normalizePath } from 'vite';
 
 import { presetCss, type Preset } from '../config/presets.ts';
+import type { AssetRef } from '../markdown/assets.ts';
 import type { CompiledDeck } from '../markdown/compile.ts';
 import { MOUNT_ROOT_ID } from './html.ts';
 import { VIRTUAL_IDS } from './virtual.ts';
@@ -53,8 +54,8 @@ const ASSET_BINDING_PREFIX = '__prismdeck_asset_';
 const ATTRIBUTE_ESCAPE_FUNCTION = '__prismdeck_attribute';
 
 /**
- * Escapes an imported URL for the double-quoted `src` attribute that the compiler wrote
- * around each asset placeholder.
+ * Escapes an imported URL for the double-quoted `src` or `srcset` attribute that the compiler
+ * wrote around each asset placeholder.
  */
 const ATTRIBUTE_ESCAPE_SOURCE = `const ${ATTRIBUTE_ESCAPE_FUNCTION} = (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;");`;
 
@@ -77,41 +78,55 @@ function importStatement(specifier: string): string {
  * stays as it is, for Vite to resolve as a public file.
  */
 export function resolveAssets(compiled: CompiledDeck, directory: string): CompiledDeck {
-  return {
-    ...compiled,
-    assets: compiled.assets.map((asset) => ({
+  const resolveAll = (assets: readonly AssetRef[]): AssetRef[] =>
+    assets.map((asset) => ({
       ...asset,
       specifier: isAbsolute(asset.specifier)
         ? asset.specifier
         : normalizePath(resolve(directory, asset.specifier)),
-    })),
+    }));
+  return {
+    ...compiled,
+    assets: resolveAll(compiled.assets),
+    notesAssets: resolveAll(compiled.notesAssets),
   };
 }
 
 /**
- * The module `virtual:prismdeck/deck`: the deck without notes, with an import of each asset in
- * place of its placeholder.
+ * A module that default-exports `data`, with an import of each of `assets` in place of its
+ * placeholder.
  */
-export function deckModule(compiled: CompiledDeck): string {
+function moduleWithAssets(data: unknown, assets: readonly AssetRef[]): string {
   // A placeholder occurs only inside JSON string values, so splitting the string literal
   // around it and concatenating the imported URL keeps the code valid.
-  const body = compiled.assets.reduce(
+  const body = assets.reduce(
     (json, asset, index) =>
       json
         .split(asset.placeholder)
         .join(`" + ${ATTRIBUTE_ESCAPE_FUNCTION}(${ASSET_BINDING_PREFIX}${index}) + "`),
-    JSON.stringify(compiled.deck),
+    JSON.stringify(data),
   );
-  const imports = compiled.assets.map(
+  const imports = assets.map(
     (asset, index) =>
       `import ${ASSET_BINDING_PREFIX}${index} from ${JSON.stringify(asset.specifier)};`,
   );
   return [...imports, ATTRIBUTE_ESCAPE_SOURCE, `export default ${body};`, ''].join('\n');
 }
 
-/** The module `virtual:prismdeck/notes`: the speaker notes. */
+/**
+ * The module `virtual:prismdeck/deck`: the deck without notes, with an import of each asset of
+ * the deck in place of its placeholder.
+ */
+export function deckModule(compiled: CompiledDeck): string {
+  return moduleWithAssets(compiled.deck, compiled.assets);
+}
+
+/**
+ * The module `virtual:prismdeck/notes`: the speaker notes, with an import of each asset of the
+ * notes in place of its placeholder, so the presenter page resolves the images of the notes.
+ */
 export function notesModule(compiled: CompiledDeck): string {
-  return `export default ${JSON.stringify(compiled.notes)};\n`;
+  return moduleWithAssets(compiled.notes, compiled.notesAssets);
 }
 
 /** The style sheet `virtual:prismdeck/theme.css`: the color and font tokens of `preset`. */

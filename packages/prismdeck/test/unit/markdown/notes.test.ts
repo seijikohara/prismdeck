@@ -18,6 +18,17 @@ test('takes a comment that ends the last line of text as notes', () => {
   expect(extractNotes('# A <!-- say -->\n')).toEqual({ body: '# A ', notes: 'say' });
 });
 
+test('ignores <!-- inside an inline code span', () => {
+  expect(extractNotes('# A\n\nType `<!--` to start.\n\n<!-- the note -->\n')).toEqual({
+    body: '# A\n\nType `<!--` to start.\n\n',
+    notes: 'the note',
+  });
+});
+
+test('opens no multi-line comment where <!-- does not start a line', () => {
+  expect(extractNotes('# A\ntext <!-- a\n-->\n').notes).toBeNull();
+});
+
 test('never treats the step marker as notes', () => {
   expect(extractNotes('# A\n<!-- step -->\n').notes).toBeNull();
   expect(extractNotes('# A\n<!-- step -->\n').body).toBe('# A\n<!-- step -->\n');
@@ -36,6 +47,10 @@ test('splits steps at marker lines only', () => {
     'a\n',
     'b\n`<!-- step -->`\n',
   ]);
+});
+
+test('splits steps after a line with <!-- inside an inline code span', () => {
+  expect(splitSteps('a `<!--`\n<!-- step -->\nb\n')).toEqual(['a `<!--`\n', 'b\n']);
 });
 
 test('returns the whole body as one step without markers', () => {

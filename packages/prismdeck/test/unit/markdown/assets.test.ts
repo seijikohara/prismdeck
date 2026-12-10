@@ -80,6 +80,63 @@ test('keeps data, protocol-relative and fragment sources', () => {
   });
 });
 
+test('replaces each local srcset candidate and keeps its descriptor', () => {
+  const { html, assets } = extractAssets(
+    '<img srcset="./a.png 1x,./b.png   2x, https://x.test/c.png 3x , data:image/png;base64,AA== 4x" src="./a.png">',
+    0,
+  );
+  expect(assets).toEqual([
+    { placeholder: '__PRISMDECK_ASSET_0__', specifier: './a.png' },
+    { placeholder: '__PRISMDECK_ASSET_1__', specifier: './a.png' },
+    { placeholder: '__PRISMDECK_ASSET_2__', specifier: './b.png' },
+  ]);
+  expect(html).toBe(
+    '<img srcset="__PRISMDECK_ASSET_1__ 1x,__PRISMDECK_ASSET_2__   2x, https://x.test/c.png 3x , data:image/png;base64,AA== 4x" src="__PRISMDECK_ASSET_0__">',
+  );
+});
+
+test('reads srcset candidates in every quote style, with width descriptors and without any', () => {
+  const { html, assets } = extractAssets(
+    `<img srcset='./a.png 480w, ./b"c.png 800w, https://x.test/"d.png 960w'><img srcset=./d.png><img srcset="./e.png, ./f.png 2x">`,
+    0,
+  );
+  expect(assets.map((asset) => asset.specifier)).toEqual([
+    './a.png',
+    './b"c.png',
+    './d.png',
+    './e.png',
+    './f.png',
+  ]);
+  expect(html).toBe(
+    '<img srcset="__PRISMDECK_ASSET_0__ 480w, __PRISMDECK_ASSET_1__ 800w, https://x.test/&quot;d.png 960w"><img srcset="__PRISMDECK_ASSET_2__"><img srcset="__PRISMDECK_ASSET_3__, __PRISMDECK_ASSET_4__ 2x">',
+  );
+});
+
+test('replaces the srcset candidates of a <source> and keeps its src', () => {
+  const { html, assets } = extractAssets(
+    '<picture><source srcset="./a.webp" type="image/webp"><img src="./a.png"></picture><video><source src="./v.mp4"></video>',
+    0,
+  );
+  expect(assets.map((asset) => asset.specifier)).toEqual(['./a.webp', './a.png']);
+  expect(html).toBe(
+    '<picture><source srcset="__PRISMDECK_ASSET_0__" type="image/webp"><img src="__PRISMDECK_ASSET_1__"></picture><video><source src="./v.mp4"></video>',
+  );
+});
+
+test('checks srcset candidates like image sources', () => {
+  const { html, assets, missing, unresolved } = extractAssets(
+    '<img srcset="/logo.svg 1x, /none.png 2x, ./gone.png 3x">',
+    0,
+    { relative: () => false, public: (path) => path === '/logo.svg' },
+  );
+  expect(assets.map((asset) => asset.specifier)).toEqual(['/logo.svg', './gone.png']);
+  expect(html).toBe(
+    '<img srcset="__PRISMDECK_ASSET_0__ 1x, /none.png 2x, __PRISMDECK_ASSET_1__ 3x">',
+  );
+  expect(missing).toEqual(['./gone.png']);
+  expect(unresolved).toEqual(['/none.png']);
+});
+
 test('flags content that HTML in Canvas does not draw', () => {
   expect(
     findUndrawable(
