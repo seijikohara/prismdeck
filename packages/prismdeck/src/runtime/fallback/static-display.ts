@@ -6,11 +6,10 @@
  * The mount jumps to the card of its view at once, so a deep link does not animate from the
  * top under the page's `scroll-behavior: smooth`. Afterwards, an `IntersectionObserver` whose
  * root is the middle line of the deck document's viewport tells which step card crosses that
- * line; a card
- * that the page reaches by other means than this display, such as the reader's wheel, is
- * reported through `onScroll`. The cards that a scroll of this display passes on its way do
- * not count. That scroll ends when its card crosses the middle line or, when the reader took
- * it over, when the page comes to rest (`scrollend`).
+ * line; a card that the page reaches by other means than this display, such as the reader's
+ * wheel, is reported through `onScroll`. The cards that a scroll of this display passes on its
+ * way do not count. That scroll ends when its card crosses the middle line or, when the reader
+ * took it over, when the page comes to rest (`scrollend`).
  *
  * Every card shows, so the display removes `inert` from the step cards; the theme hides
  * inert steps outside the stage canvas. `static.css` stacks the cards of a slide.
@@ -29,7 +28,10 @@ export interface StaticDisplayOptions {
 /** Class of the column that holds the slides. */
 const COLUMN_CLASS = 'static-display';
 
-/** The observer's root margin: the middle line of the viewport, which one card crosses at a time. */
+/**
+ * The observer's root margin: the middle line of the viewport, which one card crosses at a
+ * time.
+ */
 const MIDDLE_LINE = '-50% 0px -50% 0px';
 
 /** Puts the top of a card at the top of the viewport. */
