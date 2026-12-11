@@ -2,16 +2,20 @@
  * The cards of the spatial deck (`space/card-pass.ts`) on WebGPU: a face from its card target,
  * read through the target's mip chain, and a back as the plate (`shaders/card.wgsl`), both on
  * the stage quad and blended 'over' in the order given (no depth buffer: the caller sorts them
- * back to front), each over its edge glow in its slide gradient (`CardDraw.glow`); and the fade of a card target across its bleed (`shaders/card-bleed.wgsl`),
- * blended 'multiply'. Each draw pushes its uniform block to the frame's ring (`uniforms.ts`)
- * and draws nothing while its pipeline is not built: the backend builds the cards' pipelines
- * with the still frame's, so the first move waits for none.
+ * back to front), each over its edge glow in its slide gradient (`CardDraw.glow`); and the fade
+ * of a card target across its bleed (`shaders/card-bleed.wgsl`), blended 'multiply'. Each draw
+ * pushes its uniform block to the frame's ring (`uniforms.ts`) and draws nothing while its
+ * pipeline is not built. The backend builds the cards' pipelines (cardKeys) after the still
+ * frame's, as it builds the transitions', so the first slide waits for none of them; a move or
+ * the overview asked for meanwhile waits for them, and no thumbnail is captured before them
+ * (`StageBackend.cardsReady`).
  *
  * A draw allocates nothing once each texture it reads has its bind group: the uniform blocks
  * are preallocated, the plate and the rim are written into them once at construction, a draw
- * writes only the members that change, and the dynamic offset goes through a preallocated
- * array. The stage makes a face's group before a frame draws it (prepareFaces): the live
- * cards' as a move starts, a thumbnail's as it is captured.
+ * writes only the members that change, the dynamic offset goes through a preallocated array,
+ * and each pipeline is looked up with the key kept for its format (`keyPerFormat`). The stage
+ * makes a face's group before a frame draws it (prepareFaces): a live card's as its card target
+ * is made (`CardTargets`), a thumbnail's as it is captured.
  *
  * In a move that draws an effect layer, every card is drawn among the layer: twice, before the
  * layer's composite and after it, each time only its fragments on that side of the layer's
@@ -37,7 +41,12 @@ import {
 } from '../space/card-pass.ts';
 import { FULLSCREEN_VERTICES, QUAD_VERTICES } from './common.ts';
 import type { Gpu } from './device.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from './pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from './pipelines.ts';
 import CARD_BLEED from './shaders/card-bleed.wgsl?raw';
 import CARD_LAYER from './shaders/card-layer.wgsl?raw';
 import CARD_MASK from './shaders/card-mask.wgsl?raw';
@@ -232,45 +241,63 @@ const CARD_BLEED_PROGRAM: StageProgram = {
   ],
 };
 
-/** The pipeline that draws a card's face 'over' a target of `format`. */
-export function cardFaceKey(format: GPUTextureFormat): PipelineKey {
-  return { program: CARD_FACE_PROGRAM, blend: 'over', format, depth: null };
-}
+/** The pipeline that draws a card's face 'over' a target of `format`: one key per format. */
+export const cardFaceKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: CARD_FACE_PROGRAM,
+  blend: 'over',
+  format,
+  depth: null,
+}));
 
-/** The pipeline that draws a card's back 'over' a target of `format`. */
-export function cardBackKey(format: GPUTextureFormat): PipelineKey {
-  return { program: CARD_BACK_PROGRAM, blend: 'over', format, depth: null };
-}
+/** The pipeline that draws a card's back 'over' a target of `format`: one key per format. */
+export const cardBackKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: CARD_BACK_PROGRAM,
+  blend: 'over',
+  format,
+  depth: null,
+}));
 
 /** The pipeline that draws a live card's masked face 'over' a target of `format`. */
-export function cardMaskedFaceKey(format: GPUTextureFormat): PipelineKey {
-  return { program: CARD_MASKED_FACE_PROGRAM, blend: 'over', format, depth: null };
-}
+export const cardMaskedFaceKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat(
+  (format) => ({ program: CARD_MASKED_FACE_PROGRAM, blend: 'over', format, depth: null }),
+);
 
 /** The pipeline that draws any other face among an effect layer 'over' a target of `format`. */
-export function cardSplitFaceKey(format: GPUTextureFormat): PipelineKey {
-  return { program: CARD_SPLIT_FACE_PROGRAM, blend: 'over', format, depth: null };
-}
+export const cardSplitFaceKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat(
+  (format) => ({ program: CARD_SPLIT_FACE_PROGRAM, blend: 'over', format, depth: null }),
+);
 
 /** The pipeline that draws a back among an effect layer 'over' a target of `format`. */
-export function cardSplitBackKey(format: GPUTextureFormat): PipelineKey {
-  return { program: CARD_SPLIT_BACK_PROGRAM, blend: 'over', format, depth: null };
-}
+export const cardSplitBackKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat(
+  (format) => ({ program: CARD_SPLIT_BACK_PROGRAM, blend: 'over', format, depth: null }),
+);
 
 /**
  * The pipeline that fades a card target across its bleed: the target scaled by the fade,
- * channel by channel ('multiply').
+ * channel by channel ('multiply'). One key per format.
  */
-export function cardBleedKey(format: GPUTextureFormat): PipelineKey {
-  return { program: CARD_BLEED_PROGRAM, blend: 'multiply', format, depth: null };
-}
+export const cardBleedKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: CARD_BLEED_PROGRAM,
+  blend: 'multiply',
+  format,
+  depth: null,
+}));
+
+/** cardKeys of each canvas format, kept so that a check of them allocates nothing. */
+const CARD_KEYS = new Map<GPUTextureFormat, readonly PipelineKey[]>();
 
 /**
  * The pipelines the cards draw with: faces and backs onto the canvas (of `canvasFormat`),
- * where the stage draws its moves, and the bleed's fade in the card targets ('ldr').
+ * where the stage draws its moves, and the bleed's fade in the card targets ('ldr'). The same
+ * array for a format each time.
  */
 export function cardKeys(canvasFormat: GPUTextureFormat): readonly PipelineKey[] {
-  return [cardFaceKey(canvasFormat), cardBackKey(canvasFormat), cardBleedKey(LDR_FORMAT)];
+  let keys = CARD_KEYS.get(canvasFormat);
+  if (keys === undefined) {
+    keys = [cardFaceKey(canvasFormat), cardBackKey(canvasFormat), cardBleedKey(LDR_FORMAT)];
+    CARD_KEYS.set(canvasFormat, keys);
+  }
+  return keys;
 }
 
 /**
@@ -615,12 +642,16 @@ export class CardsPass {
     );
   }
 
-  /** The bind group `index` of `program` that reads `texture` alone, labeled `label`. */
+  /**
+   * The bind group `index` of `program` that reads `texture` alone, labeled `label`, else after
+   * the program. The label is built only as the group is made, so a draw that finds its group
+   * allocates nothing.
+   */
   #textureGroupOf(
     program: StageProgram,
     index: number,
     texture: GPUTexture,
-    label = `${program.label} texture`,
+    label?: string,
   ): GPUBindGroup {
     const layout = this.#pipelines.bindGroupLayout(program, index);
     const kept = this.#keptGroup(layout, texture);
@@ -631,7 +662,7 @@ export class CardsPass {
       layout,
       texture,
       this.#device.createBindGroup({
-        label,
+        label: label ?? `${program.label} texture`,
         layout,
         entries: [{ binding: 0, resource: texture.createView() }],
       }),

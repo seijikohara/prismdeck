@@ -9,6 +9,7 @@ import {
 import type { BackgroundId } from '../../../src/deck-data.ts';
 import {
   type FrameRecorder,
+  type PassRecorder,
   SelfCompositeError,
   type StageBackend,
   type Target,
@@ -112,7 +113,14 @@ function drawLines(calls: FakeCalls, from: number): string[] {
   return calls.log.slice(from);
 }
 
-test('builds the still-frame pipelines before ready resolves', async () => {
+/** The cards' pipelines, which build after the still frame's. */
+const CARD_PIPELINES = [
+  `card face (over|${FAKE_CANVAS_FORMAT}|none)`,
+  `card back (over|${FAKE_CANVAS_FORMAT}|none)`,
+  'card bleed (multiply|rgba8unorm|none)',
+];
+
+test('builds the still-frame pipelines before ready resolves, and the cards’ after it', async () => {
   const { gpu, calls } = fakeGpu({ holdBuilds: true });
   const { backend } = await backendOn(gpu);
   let ready = false;
@@ -121,7 +129,9 @@ test('builds the still-frame pipelines before ready resolves', async () => {
   });
   await Promise.resolve();
   expect(ready).toBe(false);
-  expect(calls.builds.map(({ descriptor }) => descriptor.label)).toEqual([
+  const labels = (): (string | undefined)[] =>
+    calls.builds.map(({ descriptor }) => descriptor.label);
+  expect(labels()).toEqual([
     'composite (over|bgra8unorm|none)',
     'composite (over|rgba8unorm|none)',
     'mips (replace|rgba8unorm|none)',
@@ -131,13 +141,27 @@ test('builds the still-frame pipelines before ready resolves', async () => {
     'hero slab (over|rgba8unorm|none)',
     'hero glyph (additive|rgba8unorm|none)',
     'glyph field (replace|rgba8unorm|none)',
-    'card face (over|bgra8unorm|none)',
-    'card back (over|bgra8unorm|none)',
-    'card bleed (multiply|rgba8unorm|none)',
   ]);
   calls.finishBuilds();
   await backend.ready;
   expect(ready).toBe(true);
+  // The first slide waits for none of the cards' pipelines: they build after `ready`.
+  await vi.waitFor(() => {
+    expect(labels().slice(STILL_FRAME_PIPELINES, STILL_FRAME_PIPELINES + 3)).toEqual(
+      CARD_PIPELINES,
+    );
+  });
+  expect(backend.cardsReady()).toBe(false);
+  let built = false;
+  void backend.cardsBuilt().then(() => {
+    built = true;
+  });
+  await Promise.resolve();
+  expect(built).toBe(false);
+  calls.finishBuilds();
+  await backend.cardsBuilt();
+  expect(built).toBe(true);
+  expect(backend.cardsReady()).toBe(true);
 });
 
 test('resolves null without an adapter', async () => {
@@ -361,8 +385,19 @@ test('builds the transitions after the still frame and draws one from the prepar
   const { backend } = await backendOn(gpu);
   calls.finishBuilds();
   await backend.ready;
-  const later = calls.builds.slice(STILL_FRAME_PIPELINES).map(({ descriptor }) => descriptor.label);
-  // The transitions, then the effects' render pipelines, all after the still frame's.
+  await vi.waitFor(() => {
+    expect(calls.builds.length).toBeGreaterThan(STILL_FRAME_PIPELINES);
+  });
+  const later = calls.builds
+    .slice(STILL_FRAME_PIPELINES + CARD_PIPELINES.length)
+    .map(({ descriptor }) => descriptor.label);
+  // The cards', the transitions', then the effects' render pipelines, all after the still
+  // frame's.
+  expect(
+    calls.builds
+      .slice(STILL_FRAME_PIPELINES, STILL_FRAME_PIPELINES + CARD_PIPELINES.length)
+      .map(({ descriptor }) => descriptor.label),
+  ).toEqual(CARD_PIPELINES);
   expect(later.slice(0, SCREEN_TRANSITION_IDS.length)).toEqual(
     SCREEN_TRANSITION_IDS.map((id) => `transition ${id} (replace|${FAKE_CANVAS_FORMAT}|none)`),
   );
@@ -1454,6 +1489,78 @@ test('a screen-space move makes no GPU object in its frames', async () => {
     }),
   );
   expect(made).toEqual(NOTHING_IN_SWOOP);
+});
+
+test('a frame at rest that draws the slab and the glyph makes no GPU object, its first included', async () => {
+  const stage = await stageAtRest();
+  const { backend, watch } = stage;
+  const slab = drawable('slab');
+  const glyph = drawable('glyph');
+  // Copied as a paint copies them: their groups are made then, outside the frames.
+  uploaded(backend, slab);
+  uploaded(backend, glyph);
+  const colors = { a: [1, 0, 0], b: [0, 0, 1] } as const;
+  const frameAt = (timeMs: number): string[] =>
+    watch.during(() => {
+      backend.frame((frame) => {
+        frame.pass('canvas', { clear: BLACK }, (pass) => {
+          pass.slab({
+            element: slab,
+            box: BOX,
+            unitPx: 1,
+            pose: { x: 0, y: 0 },
+            light: { x: 0, y: 0 },
+            colors,
+            timeMs,
+            canvas: CSS,
+          });
+        });
+      });
+    });
+  expect([0, 16, 32].map(frameAt)).toEqual([[], [], []]);
+  // The glyph builds its distance field once per upload, in a command buffer of its own.
+  const glyphAt = (): string[] =>
+    watch.during(() => {
+      backend.frame((frame) => {
+        frame.pass('canvas', { clear: BLACK }, (pass) => {
+          pass.glyph({ element: glyph, box: BOX, unitPx: 1, colors, level: 1, canvas: CSS });
+        });
+      });
+    });
+  glyphAt();
+  expect([glyphAt(), glyphAt()]).toEqual([[], []]);
+});
+
+test('hands the same recorder to every frame and the same recorder to every pass', async () => {
+  const { gpu } = fakeGpu();
+  const { backend } = await backendOn(gpu);
+  await backend.ready;
+  const target = backend.createTarget({ width: 4, height: 4 });
+  const frames = new Set<FrameRecorder>();
+  const passes = new Set<PassRecorder>();
+  let kept: PassRecorder | null = null;
+  for (let index = 0; index < 3; index += 1) {
+    backend.frame((frame) => {
+      frames.add(frame);
+      frame.pass(target, { clear: BLACK }, (pass) => {
+        passes.add(pass);
+        kept = pass;
+      });
+      frame.pass('canvas', 'keep', (pass) => {
+        passes.add(pass);
+      });
+    });
+  }
+  expect(frames.size).toBe(1);
+  expect(passes.size).toBe(1);
+  // It records only while it is handed out.
+  expect(() => {
+    kept?.composite(texture(gpu), BOX, WHOLE, CSS);
+  }).toThrow(/outside the pass/);
+  const [frame] = frames;
+  expect(() => {
+    frame?.generateMips(target);
+  }).toThrow(/outside the frame/);
 });
 
 test('prepareCards throws inside a pass and for a target the backend did not make', async () => {

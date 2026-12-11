@@ -1,12 +1,20 @@
 /**
  * CompositePass: draws a texture into a box of a pass's target (`shaders/composite.wgsl`),
  * blending over it. Each draw pushes its uniform block to the frame's ring (`uniforms.ts`) and
- * binds it at its dynamic offset; a texture's bind group is made on its first draw and kept as
- * long as the texture lives.
+ * binds it at its dynamic offset; a texture's bind group is made as the texture is prepared
+ * (on its first draw otherwise) and kept as long as the texture lives. A draw allocates nothing
+ * once its texture has its group: it writes the preallocated block member by member, binds
+ * through a preallocated offset array, and looks its pipeline up with the key kept for its
+ * format.
  */
 import type { Box, CompositeOptions, CssSize, UvMax } from '../backend.ts';
 import { IDENTITY_MATRIX, QUAD_VERTICES, linearClampSampler } from './common.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from './pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from './pipelines.ts';
 import COMPOSITE from './shaders/composite.wgsl?raw';
 import QUAD from './shaders/quad.wgsl?raw';
 import type { UniformRing } from './uniforms.ts';
@@ -44,10 +52,16 @@ export const COMPOSITE_PROGRAM: StageProgram = {
   ],
 };
 
-/** The pipeline that composites over a target of `format`. */
-export function compositeKey(format: GPUTextureFormat): PipelineKey {
-  return { program: COMPOSITE_PROGRAM, blend: 'over', format, depth: null };
-}
+/** The pipeline that composites over a target of `format`: one key object per format. */
+export const compositeKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: COMPOSITE_PROGRAM,
+  blend: 'over',
+  format,
+  depth: null,
+}));
+
+/** The options of a draw that names none: shared, so such a draw allocates none. */
+const NO_OPTIONS: CompositeOptions = {};
 
 /** Draws a texture into a box of a pass's target, blending over it. */
 export class CompositePass {
@@ -60,6 +74,8 @@ export class CompositePass {
   readonly #textureGroups = new WeakMap<GPUTexture, GPUBindGroup>();
   /** The block of the draw being recorded; `writeBuffer` copies it at once. */
   readonly #block = new Float32Array(BLOCK_FLOATS);
+  /** The dynamic offset of the draw being recorded. */
+  readonly #offsets = new Uint32Array(1);
 
   constructor(device: GPUDevice, pipelines: PipelineCache, uniforms: UniformRing) {
     this.#device = device;
@@ -100,7 +116,7 @@ export class CompositePass {
     box: Box,
     uv: UvMax,
     css: CssSize,
-    options: CompositeOptions = {},
+    options: CompositeOptions = NO_OPTIONS,
   ): boolean {
     const pipeline = this.#pipelines.get(compositeKey(format));
     if (pipeline === null) {
@@ -108,13 +124,18 @@ export class CompositePass {
     }
     const block = this.#block;
     block.set(options.transform ?? IDENTITY_MATRIX, TRANSFORM_AT);
-    block.set([box.x, box.y, box.width, box.height], BOX_AT);
-    block.set([css.width, css.height], CANVAS_AT);
-    block.set([uv.u, uv.v], UV_MAX_AT);
+    block[BOX_AT] = box.x;
+    block[BOX_AT + 1] = box.y;
+    block[BOX_AT + 2] = box.width;
+    block[BOX_AT + 3] = box.height;
+    block[CANVAS_AT] = css.width;
+    block[CANVAS_AT + 1] = css.height;
+    block[UV_MAX_AT] = uv.u;
+    block[UV_MAX_AT + 1] = uv.v;
     block[OPACITY_AT] = options.opacity ?? 1;
-    const offset = this.#uniforms.push(block);
+    this.#offsets[0] = this.#uniforms.push(block);
     pass.setPipeline(pipeline);
-    pass.setBindGroup(0, this.#frameGroup, [offset]);
+    pass.setBindGroup(0, this.#frameGroup, this.#offsets, 0, this.#offsets.length);
     pass.setBindGroup(1, this.#textureGroupOf(texture));
     pass.draw(QUAD_VERTICES);
     return true;

@@ -99,6 +99,22 @@ test('the slab turns at most 6 and 9 degrees toward the pointer', () => {
   expect(slabPose({ x: 3, y: -2 })).toEqual(slabPose({ x: 1, y: 0 }));
 });
 
+test('the slab pose is written into the object a frame keeps', () => {
+  const kept = { x: 0, y: 0 };
+  expect(slabPose({ x: 1, y: 0 }, kept)).toBe(kept);
+  expect(kept).toEqual({ x: 6, y: 9 });
+  expect(slabPose({ x: 0.5, y: 0.5 }, kept)).toBe(kept);
+  expect(kept).toEqual({ x: 0, y: 0 });
+});
+
+test('the glyph flicker runs linearly between its keys', () => {
+  expect(neonFlicker(50)).toBe(0);
+  expect(neonFlicker(95)).toBeCloseTo(0.45, 12);
+  expect(neonFlicker(100)).toBeCloseTo(0.9, 12);
+  expect(neonFlicker(155)).toBeCloseTo(0.51, 12);
+  expect(neonFlicker(495)).toBeCloseTo(0.75, 12);
+});
+
 test('the glyph flicker settles to 1', () => {
   expect(neonFlicker(10_000)).toBe(1);
   expect(neonFlicker(NEON_ENTRY_MS)).toBe(1);

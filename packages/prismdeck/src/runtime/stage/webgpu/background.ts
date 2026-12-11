@@ -16,7 +16,12 @@ import { luminanceUnderDither } from '../color.ts';
 import { BACKGROUND_MAX_LUMINANCE } from '../constants.ts';
 import type { TexelSize } from '../texels.ts';
 import { FULLSCREEN_VERTICES } from './common.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from './pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from './pipelines.ts';
 import AURORA from './shaders/bg-aurora.wgsl?raw';
 import BOKEH from './shaders/bg-bokeh.wgsl?raw';
 import COMMON from './shaders/bg-common.wgsl?raw';
@@ -122,10 +127,26 @@ const BACKGROUND_PROGRAMS: Readonly<Record<BackgroundId, StageProgram>> = {
   bokeh: backgroundProgram('bokeh'),
 };
 
-/** The pipeline that draws background `id` into a target of `format`. */
-export function backgroundKey(id: BackgroundId, format: GPUTextureFormat): PipelineKey {
+/** The keys of background `id`, one per format. */
+function backgroundKeys(id: BackgroundId): (format: GPUTextureFormat) => PipelineKey {
   // Every pixel is written opaque: there is nothing to blend with.
-  return { program: BACKGROUND_PROGRAMS[id], blend: 'replace', format, depth: null };
+  return keyPerFormat((format) => ({
+    program: BACKGROUND_PROGRAMS[id],
+    blend: 'replace',
+    format,
+    depth: null,
+  }));
+}
+
+const BACKGROUND_KEYS: Readonly<Record<BackgroundId, (format: GPUTextureFormat) => PipelineKey>> = {
+  aurora: backgroundKeys('aurora'),
+  nebula: backgroundKeys('nebula'),
+  bokeh: backgroundKeys('bokeh'),
+};
+
+/** The pipeline that draws background `id` into a target of `format`: one key per pair. */
+export function backgroundKey(id: BackgroundId, format: GPUTextureFormat): PipelineKey {
+  return BACKGROUND_KEYS[id](format);
 }
 
 /** The BackgroundSteady block: the spectrum at unit luminance, then the cap. */

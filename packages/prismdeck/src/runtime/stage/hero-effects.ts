@@ -138,12 +138,24 @@ export function slabTransform(
   out[last + 3] = 1 - half * (out[offset + 3] ?? 0);
 }
 
-/** The tilt toward `pointer`: the face turns to the pointer, up to SLAB_MAX_TILT_DEG. */
-export function slabPose(pointer: PointerPosition): SlabPose {
-  return {
-    x: (0.5 - clamp01(pointer.y)) * 2 * SLAB_MAX_TILT_DEG.x,
-    y: (clamp01(pointer.x) - 0.5) * 2 * SLAB_MAX_TILT_DEG.y,
-  };
+/** A slab pose that slabPose writes into. */
+export interface MutableSlabPose {
+  x: number;
+  y: number;
+}
+
+/**
+ * The tilt toward `pointer`: the face turns to the pointer, up to SLAB_MAX_TILT_DEG. Written
+ * into `out` and returned, so a frame that keeps `out` allocates nothing; a new object without
+ * it.
+ */
+export function slabPose(
+  pointer: PointerPosition,
+  out: MutableSlabPose = { x: 0, y: 0 },
+): SlabPose {
+  out.x = (0.5 - clamp01(pointer.y)) * 2 * SLAB_MAX_TILT_DEG.x;
+  out.y = (clamp01(pointer.x) - 0.5) * 2 * SLAB_MAX_TILT_DEG.y;
+  return out;
 }
 
 /** One frame of the keynote slab. */
@@ -211,9 +223,17 @@ export function neonFlicker(msSinceEntry: number): number {
   if (msSinceEntry >= NEON_ENTRY_MS) {
     return 1;
   }
-  const next = NEON_ENTRY_KEYS.findIndex(([ms]) => ms > msSinceEntry);
-  const [fromMs, from] = NEON_ENTRY_KEYS[next - 1] ?? [0, 0];
-  const [toMs, to] = NEON_ENTRY_KEYS[next] ?? [NEON_ENTRY_MS, 1];
+  // A plain search, not findIndex with a closure: a frame of the flicker allocates nothing.
+  let next = 0;
+  while (next < NEON_ENTRY_KEYS.length && (NEON_ENTRY_KEYS[next]?.[0] ?? 0) <= msSinceEntry) {
+    next += 1;
+  }
+  const fromKey = NEON_ENTRY_KEYS[next - 1];
+  const toKey = NEON_ENTRY_KEYS[next];
+  const fromMs = fromKey?.[0] ?? 0;
+  const from = fromKey?.[1] ?? 0;
+  const toMs = toKey?.[0] ?? NEON_ENTRY_MS;
+  const to = toKey?.[1] ?? 1;
   return from + ((to - from) * (msSinceEntry - fromMs)) / (toMs - fromMs);
 }
 

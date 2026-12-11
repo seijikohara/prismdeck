@@ -88,12 +88,20 @@ function readsBack(frame: TimedFrame): boolean {
   return frame.passes > 0 && frame.reachesCanvas;
 }
 
-/** Timestamp queries around the passes of a frame, read back without blocking. */
+/**
+ * Timestamp queries around the passes of a frame, read back without blocking. The frames and
+ * the timestamp writes of their passes are made once per slot, so a frame being recorded
+ * allocates none of them.
+ */
 export class GpuTimer {
   readonly #querySet: GPUQuerySet;
   readonly #resolve: GPUBuffer;
   readonly #read: readonly GPUBuffer[];
   readonly #busy: boolean[];
+  /** The frame of each slot, handed out again each time the slot is free. */
+  readonly #frames: readonly TimedFrame[];
+  /** The timestamp writes of each timed pass of each slot, by slot, then by pass. */
+  readonly #writes: readonly (readonly GPURenderPassTimestampWrites[])[];
 
   constructor(device: GPUDevice) {
     this.#querySet = device.createQuerySet({
@@ -114,16 +122,34 @@ export class GpuTimer {
       }),
     );
     this.#busy = Array.from({ length: SLOTS }, () => false);
+    this.#frames = Array.from({ length: SLOTS }, (_, slot) => ({
+      slot,
+      passes: 0,
+      reachesCanvas: false,
+    }));
+    const querySet = this.#querySet;
+    this.#writes = Array.from({ length: SLOTS }, (_, slot) =>
+      Array.from({ length: TIMED_PASSES_PER_FRAME }, (__, pass) => {
+        const base = QUERIES_PER_SLOT * slot + QUERIES_PER_PASS * pass;
+        return { querySet, beginningOfPassWriteIndex: base, endOfPassWriteIndex: base + 1 };
+      }),
+    );
   }
 
-  /** A frame to time, or null while every slot waits for its readback. */
+  /**
+   * A frame to time, or null while every slot waits for its readback. The frame is its slot's,
+   * void once the slot is freed (`read`, `cancel`).
+   */
   begin(): TimedFrame | null {
     const slot = this.#busy.indexOf(false);
-    if (slot < 0) {
+    const frame = this.#frames[slot];
+    if (frame === undefined) {
       return null;
     }
     this.#busy[slot] = true;
-    return { slot, passes: 0, reachesCanvas: false };
+    frame.passes = 0;
+    frame.reachesCanvas = false;
+    return frame;
   }
 
   /**
@@ -134,16 +160,12 @@ export class GpuTimer {
     if (into === 'canvas') {
       frame.reachesCanvas = true;
     }
-    if (frame.passes >= TIMED_PASSES_PER_FRAME) {
+    const writes = this.#writes[frame.slot]?.[frame.passes];
+    if (writes === undefined) {
       return undefined;
     }
-    const base = QUERIES_PER_SLOT * frame.slot + QUERIES_PER_PASS * frame.passes;
     frame.passes += 1;
-    return {
-      querySet: this.#querySet,
-      beginningOfPassWriteIndex: base,
-      endOfPassWriteIndex: base + 1,
-    };
+    return writes;
   }
 
   /** Copies `frame`'s timestamps to its readback buffer, before the encoder finishes. */

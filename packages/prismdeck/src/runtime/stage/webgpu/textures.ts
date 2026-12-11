@@ -59,6 +59,11 @@ interface ElementTexture {
   version: number;
   /** Whether the latest upload copied a snapshot. */
   hasSnapshot: boolean;
+  /**
+   * What `snapshot()` returns for the latest upload that copied a snapshot: made once per
+   * upload, so a frame that reads it allocates nothing.
+   */
+  snapshot: ElementSnapshot | null;
 }
 
 const NO_STORAGE: ElementTexture['storage'] = { width: 0, height: 0, mipmaps: false };
@@ -94,6 +99,7 @@ export function gpuElementTextures(
         extent: NO_EXTENT,
         version: 0,
         hasSnapshot: false,
+        snapshot: null,
       };
       entries.set(element, entry);
     }
@@ -182,6 +188,7 @@ export function gpuElementTextures(
       entry.extent = extent;
       entry.version = uploads;
       entry.hasSnapshot = true;
+      entry.snapshot = { texture, extent, version: uploads };
       return true;
     },
 
@@ -190,7 +197,7 @@ export function gpuElementTextures(
       if (entry === undefined || entry.texture === null || !entry.hasSnapshot) {
         return null;
       }
-      return { texture: entry.texture, extent: entry.extent, version: entry.version };
+      return entry.snapshot;
     },
 
     release(element) {

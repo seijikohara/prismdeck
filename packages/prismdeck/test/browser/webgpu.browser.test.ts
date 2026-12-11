@@ -4,10 +4,16 @@
  * a device destroyed inside a `paint` handler, and the stage backend's shaders compiled and
  * drawn on the device: compositing, the backgrounds under their luminance cap, the hero
  * effects, the cards of the spatial deck with a particles frame of a large deck, and the
- * screen-space transitions.
+ * screen-space transitions. The canvas mode then runs on Chrome's device, at rest, through a
+ * particles move and in the overview: tier 1's fake device cannot tell which calls Chrome's
+ * WebGPU makes objects with during the frames of the whole stage, nor run its pipelines.
  */
 import { type TestContext, onTestFinished } from 'vitest';
-import { BACKGROUND_IDS, type BackgroundId } from '../../src/deck-data.ts';
+import { page } from 'vitest/browser';
+import { makeDeck } from '../unit/deck/decks.ts';
+import { BACKGROUND_IDS, type BackgroundId, type DeckData } from '../../src/deck-data.ts';
+import { parseDevParams } from '../../src/runtime/deck/params.ts';
+import { GpuEffectHost } from '../../src/runtime/effects/matter/host.ts';
 import {
   SCREEN_TRANSITION_IDS,
   type SideColors,
@@ -29,9 +35,12 @@ import {
 } from '../../src/runtime/stage/space/card-pass.ts';
 import type { Pose } from '../../src/runtime/stage/space/math.ts';
 import { BackgroundPass, backgroundKey } from '../../src/runtime/stage/webgpu/background.ts';
+import { createCanvasRenderer } from '../../src/runtime/stage/canvas-renderer.ts';
+import type { ViewState } from '../../src/runtime/stage/types.ts';
 import { createWebgpuBackend } from '../../src/runtime/stage/webgpu/backend.ts';
-import { effectCardKeys } from '../../src/runtime/stage/webgpu/cards.ts';
-import { PipelineCache } from '../../src/runtime/stage/webgpu/pipelines.ts';
+import { CardsPass, effectCardKeys } from '../../src/runtime/stage/webgpu/cards.ts';
+import { TRANSPARENT as TRANSPARENT_COLOR } from '../../src/runtime/stage/webgpu/common.ts';
+import { PipelineCache, type PipelineKey } from '../../src/runtime/stage/webgpu/pipelines.ts';
 import { LDR_FORMAT } from '../../src/runtime/stage/webgpu/textures.ts';
 import { UniformRing } from '../../src/runtime/stage/webgpu/uniforms.ts';
 import {
@@ -413,6 +422,134 @@ const LARGE_DECK_CARDS = 600;
 /** Longest wait for the effects' pipelines, which build after the still frame's. */
 const EFFECT_BUILD_TIMEOUT_MS = 10_000;
 
+/** A viewport the canvas mode runs in: at least CANVAS_MODE_MIN_WIDTH × CANVAS_MODE_MIN_HEIGHT. */
+const CANVAS_MODE_VIEWPORT = { width: 1280, height: 800 };
+/** The stage canvas of the canvas-mode part of the cards test, in CSS px. */
+const CANVAS_MODE_STAGE = { width: 480, height: 270 };
+/** Frames of each state of the canvas mode that are checked at rest. */
+const FRAMES_AT_REST = 30;
+/** Longest wait for the thumbnails of the canvas-mode deck. */
+const THUMBNAILS_TIMEOUT_MS = 20_000;
+/** The device's calls that make a GPU object; a frame makes only its encoders and views. */
+const GPU_MAKERS = [
+  'createBindGroup',
+  'createBuffer',
+  'createTexture',
+  'createRenderPipeline',
+  'createRenderPipelineAsync',
+  'createComputePipeline',
+  'createComputePipelineAsync',
+  'createSampler',
+  'createShaderModule',
+  'createQuerySet',
+] as const;
+
+/** What an animation frame of the canvas mode did: what it made, and the state it drew. */
+interface FrameRecord {
+  /** GPU objects made by the frame's callback (GPU_MAKERS). */
+  readonly made: number;
+  /** Whether a move ran as the frame began (`data-transition`). */
+  readonly moving: boolean;
+  /** The draws arrays the frame handed CardsPass.draw, and the keys it looked pipelines up by. */
+  readonly draws: readonly unknown[];
+  readonly keys: readonly PipelineKey[];
+  /** The descriptors of the frame's render passes, whose clear colors the checks read too. */
+  readonly passes: readonly GPURenderPassDescriptor[];
+}
+
+/**
+ * Notes, frame by frame, what each animation frame of this window does (FrameRecord), until the
+ * test finishes: `canvas()` is the stage canvas, read as each frame begins.
+ */
+function recordFrames(canvas: () => HTMLCanvasElement | null): FrameRecord[] {
+  const records: FrameRecord[] = [];
+  const makers = GPU_MAKERS.map((name) => vi.spyOn(GPUDevice.prototype, name));
+  const made = (): number => makers.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+  const draws = vi.spyOn(CardsPass.prototype, 'draw');
+  const keys = vi.spyOn(PipelineCache.prototype, 'get');
+  const passes = vi.spyOn(GPUCommandEncoder.prototype, 'beginRenderPass');
+  const request = window.requestAnimationFrame.bind(window);
+  const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
+    request((time) => {
+      const moving = canvas()?.hasAttribute('data-transition') ?? false;
+      const before = [made(), draws.mock.calls.length, keys.mock.calls.length];
+      const passesBefore = passes.mock.calls.length;
+      callback(time);
+      records.push({
+        made: made() - (before[0] ?? 0),
+        moving,
+        draws: draws.mock.calls.slice(before[1]).map((call) => call[2]),
+        keys: keys.mock.calls.slice(before[2]).map(([key]) => key),
+        passes: passes.mock.calls.slice(passesBefore).map(([descriptor]) => descriptor),
+      });
+    }),
+  );
+  onTestFinished(() => {
+    frames.mockRestore();
+    for (const spy of [...makers, draws, keys, passes]) {
+      spy.mockRestore();
+    }
+  });
+  return records;
+}
+
+/** Waits until `records` holds `count` more frames than it holds now. */
+async function framesPass(records: readonly FrameRecord[], count: number): Promise<void> {
+  const target = records.length + count;
+  await vi.waitFor(() => {
+    expect(records.length).toBeGreaterThanOrEqual(target);
+  });
+}
+
+/** The first step of slide `slide` in the keynote variant. */
+function keynoteView(slide: number): ViewState {
+  return { slide, step: 0, variant: 'keynote' };
+}
+
+/** The clear color of `pass`, the first color attachment's. */
+function clearOf(pass: GPURenderPassDescriptor): unknown {
+  return [...pass.colorAttachments][0]?.clearValue;
+}
+
+/** The objects of `items` by `name`, each name with the distinct objects of that name. */
+function byName<T>(items: readonly T[], name: (item: T) => unknown): Map<unknown, Set<T>> {
+  const groups = new Map<unknown, Set<T>>();
+  for (const item of items) {
+    const group = groups.get(name(item)) ?? new Set<T>();
+    group.add(item);
+    groups.set(name(item), group);
+  }
+  return groups;
+}
+
+/**
+ * Checks that the frames of `records` made no GPU object and drew with objects kept from frame
+ * to frame: one draws array, one key object per pipeline, and the backend's two pass
+ * descriptors (untimed and timed) with one clear color, besides the descriptors kept per view
+ * of the mip chains and the effect layer, which clear to TRANSPARENT. A frame that made its own
+ * would add as many as it used.
+ */
+function expectNothingMade(records: readonly FrameRecord[]): void {
+  expect(records.length).toBeGreaterThan(1);
+  expect(records.map(({ made }) => made)).toEqual(records.map(() => 0));
+  expect(new Set(records.flatMap(({ draws }) => draws)).size).toBeLessThanOrEqual(1);
+  const keys = byName(
+    records.flatMap(({ keys: looked }) => looked),
+    (key) =>
+      `${key.program.label}|${key.blend}|${key.format}|${key.depth}|${key.depthWrite}|${key.colorWrite}`,
+  );
+  expect([...keys.values()].every((group) => group.size === 1)).toBe(true);
+  const passes = records.flatMap(({ passes: begun }) => begun);
+  const backendPasses = passes.filter((pass) => clearOf(pass) !== TRANSPARENT_COLOR);
+  expect(new Set(backendPasses).size).toBeLessThanOrEqual(2);
+  expect(new Set(backendPasses.map(clearOf)).size).toBeLessThanOrEqual(1);
+  const kept = byName(
+    passes.filter((pass) => clearOf(pass) === TRANSPARENT_COLOR),
+    (pass) => [...pass.colorAttachments][0]?.view,
+  );
+  expect([...kept.values()].every((group) => group.size <= 2)).toBe(true);
+}
+
 /** `card` as the cards test's camera sees it, drawn over `box`. */
 function cardInView(card: Pose, box: Box): CardView {
   const view = viewCard(deckCamera(CARDS_CAMERA, CARDS_STAGE), card, box);
@@ -422,7 +559,7 @@ function cardInView(card: Pose, box: Box): CardView {
   return view;
 }
 
-test('the stage backend fades a card target across its bleed, draws faces and backs, and a particles frame of a 600-card deck', async (context) => {
+test('the stage backend fades a card target across its bleed, draws faces and backs, and a particles frame of a 600-card deck; the canvas mode makes no GPU object in a frame at rest, in a move or in the overview', async (context) => {
   const canvas = mountCanvas(CARDS_STAGE);
   const { backend, device, errors } = await stageBackend(
     context,
@@ -528,7 +665,95 @@ test('the stage backend fades a card target across its bleed, draws faces and ba
   backend.effects.release();
   await device.queue.onSubmittedWorkDone();
   expect(errors).toEqual([]);
+  backend.dispose();
+
+  // The canvas mode of a deck whose first slide carries the keynote slab, frame by frame: at
+  // rest, through a particles move, into the overview and at rest there, no animation frame
+  // makes a GPU object, and each state's frames draw with the draws arrays, the pipeline keys
+  // and the pass descriptors of its first frame.
+  await canvasModeFrames();
 });
+
+/**
+ * Runs the canvas mode in this window at CANVAS_MODE_VIEWPORT and checks its frames
+ * (expectNothingMade) at rest, through a particles move, through the move into the overview and
+ * at rest there, once the thumbnails are captured and the effect's pipelines are built.
+ */
+async function canvasModeFrames(): Promise<void> {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(CANVAS_MODE_VIEWPORT.width, CANVAS_MODE_VIEWPORT.height);
+  onTestFinished(async () => {
+    await page.viewport(viewport.width, viewport.height);
+  });
+  const style = document.createElement('style');
+  style.textContent = `canvas.stage-canvas { display: block; width: ${CANVAS_MODE_STAGE.width}px; height: ${CANVAS_MODE_STAGE.height}px; }`;
+  document.head.append(style);
+  const root = document.createElement('div');
+  document.body.append(root);
+  onTestFinished(() => {
+    root.remove();
+    style.remove();
+  });
+  const base = makeDeck([{}, {}, {}]);
+  const [first] = base.slides;
+  if (first === undefined) {
+    throw new Error('the deck has a first slide');
+  }
+  const deck: DeckData = {
+    ...base,
+    slides: base.slides.with(0, { ...first, slabHtml: '<p>Slab</p>' }),
+  };
+  const failures: unknown[] = [];
+  const effectsBuilt = vi.spyOn(GpuEffectHost.prototype, 'build');
+  const records = recordFrames(() => root.querySelector('canvas'));
+  const renderer = createCanvasRenderer({
+    deck,
+    root,
+    view: window,
+    params: parseDevParams(new URLSearchParams('transition=particles&seed=1')),
+    fail: (error) => {
+      failures.push(error);
+    },
+  });
+  onTestFinished(() => {
+    renderer.dispose();
+    effectsBuilt.mockRestore();
+  });
+  await renderer.mount(keynoteView(0));
+  const canvas = root.querySelector('canvas');
+  if (canvas === null) {
+    throw new Error('the canvas mode has no stage canvas');
+  }
+  await vi.waitFor(
+    () => {
+      expect(canvas.getAttribute('data-thumbnails')).toBe('3/3');
+    },
+    { timeout: THUMBNAILS_TIMEOUT_MS },
+  );
+  await Promise.all(effectsBuilt.mock.results.map(({ value }) => value));
+
+  let start = records.length;
+  await framesPass(records, FRAMES_AT_REST);
+  expectNothingMade(records.slice(start));
+
+  start = records.length;
+  await renderer.show(keynoteView(1), 'page');
+  expect(canvas.getAttribute('data-last-transition')).toBe('particles');
+  const move = records.slice(start).filter(({ moving }) => moving);
+  expect(move.some(({ draws }) => draws.length > 0)).toBe(true);
+  expectNothingMade(move);
+
+  start = records.length;
+  await renderer.setOverview(true);
+  expectNothingMade(records.slice(start).filter(({ moving }) => moving));
+
+  start = records.length;
+  await framesPass(records, FRAMES_AT_REST);
+  const overview = records.slice(start);
+  expect(overview.every(({ draws }) => draws.length > 0)).toBe(true);
+  expectNothingMade(overview);
+  expect(failures).toEqual([]);
+}
 
 /** The canvas of the transition test, and its views, in CSS px and texels alike. */
 const TRANSITION_STAGE = { width: 64, height: 36 };

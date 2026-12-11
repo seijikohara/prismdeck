@@ -14,15 +14,29 @@ export class PassGuard {
 
   /** Records `draw` as a pass; throws when another pass records already. */
   pass(draw: () => void): void {
+    this.enter();
+    try {
+      draw();
+    } finally {
+      this.leave();
+    }
+  }
+
+  /**
+   * Starts a pass; throws when another pass records already. Each enter that returns is paired
+   * with a `leave`, in a `finally`, as `pass` pairs them; a caller that records pass after pass
+   * passes no closure.
+   */
+  enter(): void {
     if (this.#inPass) {
       throw new Error('A pass was started while another pass records');
     }
     this.#inPass = true;
-    try {
-      draw();
-    } finally {
-      this.#inPass = false;
-    }
+  }
+
+  /** Ends the pass `enter` started. */
+  leave(): void {
+    this.#inPass = false;
   }
 
   /** Throws when a pass records: `name` may only be called outside a pass. */

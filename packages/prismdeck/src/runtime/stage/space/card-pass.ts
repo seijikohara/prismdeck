@@ -333,11 +333,20 @@ export interface FlightState {
  * camera leaves until the middle of the move and to the card it flies to after it; the other
  * card shows with the move's energy, which is 0 at both ends, so neither card pops in or out.
  */
-export function liveCardOpacities({ travel, energy }: FlightState): {
+export function liveCardOpacities(state: FlightState): {
   readonly from: number;
   readonly to: number;
 } {
-  return travel < HANDOVER_TRAVEL ? { from: 1, to: energy } : { from: energy, to: 1 };
+  return { from: liveCardOpacity('from', state), to: liveCardOpacity('to', state) };
+}
+
+/** The opacity of the live card on `side` of a move (liveCardOpacities), allocating nothing. */
+function liveCardOpacity(side: CardMaskSide, { travel, energy }: FlightState): number {
+  const leaving = travel < HANDOVER_TRAVEL;
+  if (side === 'from') {
+    return leaving ? 1 : energy;
+  }
+  return leaving ? energy : 1;
 }
 
 /**
@@ -432,7 +441,8 @@ export interface LivePoses {
  * each at the energy times its opacity, and the edge of each glowing with its gradient in
  * `gradients` at the energy. A card out of view or at no opacity is left out. In a
  * move that draws an effect layer (`masked`), the card left hides the cells that have
- * departed and the card flown to those that have not arrived yet.
+ * departed and the card flown to those that have not arrived yet. The cards are appended to
+ * `into`, a new array when it is not given, which is returned.
  */
 export function liveCards(
   camera: DeckCamera,
@@ -442,35 +452,70 @@ export function liveCards(
   state: FlightState,
   gradients: LiveGradients,
   masked = false,
+  into: DrawnCard[] = [],
 ): DrawnCard[] {
-  const opacities = liveCardOpacities(state);
-  const cards: DrawnCard[] = [];
-  const sides = [
-    [poses.from, faces.from, opacities.from, gradients.from, 'from'],
-    [poses.to, faces.to, opacities.to, gradients.to, 'to'],
-  ] as const;
-  for (const [pose, face, opacity, gradient, mask] of sides) {
-    const view = viewCard(camera, pose, frame.box);
-    if (view !== null && opacity > 0) {
-      const card = {
-        view,
-        face,
-        box: frame.box,
-        opacity,
-        back: state.energy * opacity,
-        glow: { strength: state.energy, gradient },
-      };
-      cards.push(masked ? { ...card, mask } : card);
-    }
+  appendLiveCard(
+    into,
+    camera,
+    poses.from,
+    frame,
+    faces.from,
+    liveCardOpacity('from', state),
+    state.energy,
+    gradients.from,
+    masked ? 'from' : undefined,
+  );
+  appendLiveCard(
+    into,
+    camera,
+    poses.to,
+    frame,
+    faces.to,
+    liveCardOpacity('to', state),
+    state.energy,
+    gradients.to,
+    masked ? 'to' : undefined,
+  );
+  return into;
+}
+
+/**
+ * Appends to `into` the live card at `pose` with `face` at `opacity` (liveCardOpacities), its
+ * back at `energy` times its opacity and its edge glowing with `gradient` at `energy`, hiding
+ * the cells of side `mask` when given; nothing when it is out of view or at no opacity.
+ */
+function appendLiveCard(
+  into: DrawnCard[],
+  camera: DeckCamera,
+  pose: Pose,
+  frame: Pick<CardFrame, 'box'>,
+  face: GPUTexture,
+  opacity: number,
+  energy: number,
+  gradient: EffectColors,
+  mask: CardMaskSide | undefined,
+): void {
+  const view = viewCard(camera, pose, frame.box);
+  if (view === null || !(opacity > 0)) {
+    return;
   }
-  return cards;
+  const card = {
+    view,
+    face,
+    box: frame.box,
+    opacity,
+    back: energy * opacity,
+    glow: { strength: energy, gradient },
+  };
+  into.push(mask === undefined ? card : { ...card, mask });
 }
 
 /**
  * The one live card of a move into or out of the overview as `camera` sees it: the card the
  * camera leaves for the overview, or the card it flies to from there, in full the whole way,
  * as the overview shows it, its back at `energy` and its edge glowing with `gradient` at
- * `energy`. Empty while it is out of view.
+ * `energy`. Nothing while it is out of view. Appended to `into`, a new array when it is not
+ * given, which is returned.
  */
 export function overviewLiveCard(
   camera: DeckCamera,
@@ -479,27 +524,28 @@ export function overviewLiveCard(
   face: GPUTexture,
   energy: number,
   gradient: EffectColors,
+  into: DrawnCard[] = [],
 ): DrawnCard[] {
   const view = viewCard(camera, pose, frame.box);
-  return view === null
-    ? []
-    : [
-        {
-          view,
-          face,
-          box: frame.box,
-          opacity: 1,
-          back: energy,
-          glow: { strength: energy, gradient },
-        },
-      ];
+  if (view !== null) {
+    into.push({
+      view,
+      face,
+      box: frame.box,
+      opacity: 1,
+      back: energy,
+      glow: { strength: energy, gradient },
+    });
+  }
+  return into;
 }
 
 /**
  * The card of a card flip as `camera` sees it: one card with the page it leaves at
  * `poses.from` and the other variant's page on its back at `poses.to` (cardFlipFaces), each
  * in full on the side that faces the eye, over its plate at `energy`, its edge glowing with
- * `gradient` (the slide's, in either variant) at `energy`. Empty while the card is out of view.
+ * `gradient` (the slide's, in either variant) at `energy`. Nothing while the card is out of
+ * view. Appended to `into`, a new array when it is not given, which is returned.
  */
 export function turnedCard(
   camera: DeckCamera,
@@ -508,14 +554,12 @@ export function turnedCard(
   faces: LiveFaces,
   energy: number,
   gradient: EffectColors,
+  into: DrawnCard[] = [],
 ): DrawnCard[] {
   const view = viewCard(camera, poses.from, frame.box);
   const reverse = viewCard(camera, poses.to, frame.box);
-  if (view === null || reverse === null) {
-    return [];
-  }
-  return [
-    {
+  if (view !== null && reverse !== null) {
+    into.push({
       view,
       face: faces.from,
       box: frame.box,
@@ -523,8 +567,9 @@ export function turnedCard(
       back: energy,
       glow: { strength: energy, gradient },
       reverse: { view: reverse, face: faces.to },
-    },
-  ];
+    });
+  }
+  return into;
 }
 
 /** Orders cards back to front: the farthest (largest depth) first. */
@@ -542,28 +587,35 @@ export function byDepth(a: { readonly view: CardView }, b: { readonly view: Card
  * faintly; the plate under a turned card's page draws none.
  */
 export function cardDraws(card: DrawnCard): CardDraw[] {
+  return appendCardDraws(card, []);
+}
+
+/** Appends the draws of `card` (cardDraws) to `into`, and returns it. */
+export function appendCardDraws(card: DrawnCard, into: CardDraw[]): CardDraw[] {
   const fade = nearFade(card.view.nearest);
   const { box } = card;
   const back = card.back * fade;
   const opacity = card.opacity * fade;
   const glow: CardGlow = { strength: card.glow.strength * opacity, gradient: card.glow.gradient };
-  const draws: CardDraw[] = [];
-  const shown = card.view.front ? { view: card.view, face: card.face } : card.reverse;
-  if (shown === undefined) {
+  const front = card.view.front;
+  const reverse = card.reverse;
+  if (!front && reverse === undefined) {
     if (back > 0) {
-      draws.push({ kind: 'back', view: card.view, box, strength: back, glow });
+      into.push({ kind: 'back', view: card.view, box, strength: back, glow });
     }
-    return draws;
+    return into;
   }
-  if (card.reverse !== undefined && back > 0) {
+  const shownView = front ? card.view : (reverse?.view ?? card.view);
+  const shownFace = front ? card.face : (reverse?.face ?? card.face);
+  if (reverse !== undefined && back > 0) {
     const under: CardGlow = { strength: 0, gradient: card.glow.gradient };
-    draws.push({ kind: 'back', view: shown.view, box, strength: back, glow: under });
+    into.push({ kind: 'back', view: shownView, box, strength: back, glow: under });
   }
   if (opacity > 0) {
-    const face = { kind: 'face', face: shown.face, view: shown.view, box, opacity, glow } as const;
-    draws.push(card.mask === undefined ? face : { ...face, mask: card.mask });
+    const face = { kind: 'face', face: shownFace, view: shownView, box, opacity, glow } as const;
+    into.push(card.mask === undefined ? face : { ...face, mask: card.mask });
   }
-  return draws;
+  return into;
 }
 
 /** The two targets a move composes its live cards into. */
@@ -574,23 +626,27 @@ export interface CardTargetPair {
   readonly to: Target;
 }
 
-/** What makes and frees the card targets: the stage backend. */
-export type TargetMaker = Pick<StageBackend, 'createTarget' | 'deleteTarget'>;
+/** What makes, readies and frees the card targets: the stage backend. */
+export type TargetMaker = Pick<StageBackend, 'createTarget' | 'deleteTarget' | 'prepareCards'>;
 
 /**
  * The live cards' targets, made at a given size and kept until another size is asked for.
  * They keep mip chains unless made with `mipmaps: false`, as views that a pass reads at one
- * texel per pixel need none.
+ * texel per pixel need none. Targets of card faces (unless made with `faces: false`) are
+ * readied as faces as they are made (`StageBackend.prepareCards`), so the first frame that
+ * draws them, a move's or the overview's after a change of size alike, makes no GPU object.
  */
 export class CardTargets {
   readonly #mipmaps: boolean;
+  readonly #faces: boolean;
   #pair: CardTargetPair | null = null;
 
-  constructor(options: { readonly mipmaps?: boolean } = {}) {
+  constructor(options: { readonly mipmaps?: boolean; readonly faces?: boolean } = {}) {
     this.#mipmaps = options.mipmaps ?? true;
+    this.#faces = options.faces ?? true;
   }
 
-  /** The targets at `size` (a CardFrame's target), made as needed. */
+  /** The targets at `size` (a CardFrame's target), made and readied as needed. */
   get(backend: TargetMaker, size: TexelSize): CardTargetPair {
     const pair = this.#pair;
     if (pair !== null && pair.from.width === size.width && pair.from.height === size.height) {
@@ -603,6 +659,9 @@ export class CardTargets {
       to: backend.createTarget(size, options),
     };
     this.#pair = made;
+    if (this.#faces) {
+      backend.prepareCards([made.from, made.to]);
+    }
     return made;
   }
 

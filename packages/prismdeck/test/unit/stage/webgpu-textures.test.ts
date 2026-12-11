@@ -65,6 +65,19 @@ test('uploads with premultiplied alpha into rgba8unorm storage of the size round
   expect(snapshot?.extent).toEqual({ width: 11, height: 4, u: 10.5 / 11, v: 1 });
 });
 
+test('hands out one snapshot object per upload, so a frame that reads it allocates nothing', () => {
+  const { store } = storeOf();
+  const element = sectionThat(true);
+  store.upload(element, plain);
+  const first = store.snapshot(element);
+  expect(store.snapshot(element)).toBe(first);
+  store.upload(element, plain);
+  const second = store.snapshot(element);
+  expect(second).not.toBe(first);
+  expect(second?.version).toBeGreaterThan(first?.version ?? 0);
+  expect(store.snapshot(element)).toBe(second);
+});
+
 test('shows nothing while a drawable element has no snapshot yet', () => {
   const { store, canvas } = storeOf();
   canvas.getElementImageDefaultSize = () => {

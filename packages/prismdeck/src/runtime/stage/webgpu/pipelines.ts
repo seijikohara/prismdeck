@@ -6,6 +6,9 @@
  * built draws nothing: the
  * backend builds the still frame's pipelines before the first slide shows (`ready`), so no
  * frame waits for a compile. A restored device builds its pipelines anew in a cache of its own.
+ *
+ * Each pass keeps one PipelineKey object per target format (keyPerFormat), and the cache names
+ * a key's variant once per key object, so a draw that looks its pipeline up allocates nothing.
  */
 
 /**
@@ -91,10 +94,42 @@ interface Entry<Pipeline> {
   pipeline: Pipeline | null;
 }
 
+/** The variant name of each key object asked about so far (variantKey). */
+const VARIANT_NAMES = new WeakMap<PipelineKey, string>();
+
+/**
+ * The name of the variant of `key`'s program that `key` asks for: its blend, format and depth.
+ * Built once per key object, so a lookup with a key that a pass keeps builds no string.
+ */
 function variantKey(key: PipelineKey): string {
+  const known = VARIANT_NAMES.get(key);
+  if (known !== undefined) {
+    return known;
+  }
   const depthWrite = key.depth !== null && key.depthWrite === false ? '|no-depth-write' : '';
   const colorWrite = key.colorWrite === false ? '|no-color-write' : '';
-  return `${key.blend}|${key.format}|${key.depth ?? 'none'}${depthWrite}${colorWrite}`;
+  const name = `${key.blend}|${key.format}|${key.depth ?? 'none'}${depthWrite}${colorWrite}`;
+  VARIANT_NAMES.set(key, name);
+  return name;
+}
+
+/**
+ * `key` kept per target format: the function returns the same PipelineKey object for a format
+ * each time, made on the first call for that format, so a draw that looks its pipeline up with
+ * it allocates no key.
+ */
+export function keyPerFormat(
+  key: (format: GPUTextureFormat) => PipelineKey,
+): (format: GPUTextureFormat) => PipelineKey {
+  const keys = new Map<GPUTextureFormat, PipelineKey>();
+  return (format) => {
+    let kept = keys.get(format);
+    if (kept === undefined) {
+      kept = key(format);
+      keys.set(format, kept);
+    }
+    return kept;
+  };
 }
 
 /** Starts `build` into an entry of `variants` named `name`, forgotten again when it fails. */
@@ -198,7 +233,10 @@ export class PipelineCache {
     return entryOf(variants, entryPoint, build).build;
   }
 
-  /** The pipeline of `key` once built; null while it builds, or when it was never asked for. */
+  /**
+   * The pipeline of `key` once built; null while it builds, or when it was never asked for.
+   * Builds no string for a key object it has named before (variantKey).
+   */
   get(key: PipelineKey): GPURenderPipeline | null {
     return this.#entries.get(key.program)?.get(variantKey(key))?.pipeline ?? null;
   }

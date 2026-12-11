@@ -18,7 +18,12 @@
 import type { TexelSize } from '../../stage/texels.ts';
 import type { CardFrame } from '../../stage/space/card-pass.ts';
 import { FULLSCREEN_VERTICES, TRANSPARENT, linearClampSampler } from '../../stage/webgpu/common.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from '../../stage/webgpu/pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from '../../stage/webgpu/pipelines.ts';
 import FULLSCREEN from '../../stage/webgpu/shaders/fullscreen.wgsl?raw';
 import type { UniformRing } from '../../stage/webgpu/uniforms.ts';
 import { LAYER_FAR_DEPTH } from './matter-gpu.ts';
@@ -83,10 +88,13 @@ const LAYER_COMPOSITE_PROGRAM: StageProgram = {
   ],
 };
 
-/** The pipeline that composites the layer 'over' a target of `format`: the canvas. */
-export function layerCompositeKey(format: GPUTextureFormat): PipelineKey {
-  return { program: LAYER_COMPOSITE_PROGRAM, blend: 'over', format, depth: null };
-}
+/**
+ * The pipeline that composites the layer 'over' a target of `format`: the canvas. One key per
+ * format.
+ */
+export const layerCompositeKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat(
+  (format) => ({ program: LAYER_COMPOSITE_PROGRAM, blend: 'over', format, depth: null }),
+);
 
 /**
  * The usage of the layer's color and of its depth: rendered into, then read, the color by the
@@ -103,8 +111,30 @@ interface LayerTextures {
   readonly depth: GPUTexture;
   readonly colorView: GPUTextureView;
   readonly depthView: GPUTextureView;
+  /** The descriptor of the layer's pass (begin), made with the textures for every frame. */
+  readonly pass: GPURenderPassDescriptor;
   /** Whether a pass used the color and the depth yet (begin, prime). */
   used: boolean;
+}
+
+/**
+ * The descriptor of the layer's pass into `colorView` and `depthView`: the color cleared to
+ * transparent and the depth to the far plane (LAYER_FAR_DEPTH), both kept for the frame's passes.
+ */
+function layerPass(colorView: GPUTextureView, depthView: GPUTextureView): GPURenderPassDescriptor {
+  return {
+    label: 'prismdeck effect layer',
+    colorAttachments: [
+      { view: colorView, loadOp: 'clear', clearValue: TRANSPARENT, storeOp: 'store' },
+    ],
+    // The depth sorts the particles within the frame, then the cards among them.
+    depthStencilAttachment: {
+      view: depthView,
+      depthClearValue: LAYER_FAR_DEPTH,
+      depthLoadOp: 'clear',
+      depthStoreOp: 'store',
+    },
+  };
 }
 
 /** The layer's color and depth, made at a size and made anew when it changes. */
@@ -174,12 +204,15 @@ export class EffectLayer {
         },
       );
     }
+    const colorView = color.createView();
+    const depthView = depth.createView();
     this.#textures = {
       size,
       color,
       depth,
-      colorView: color.createView(),
-      depthView: depth.createView(),
+      colorView,
+      depthView,
+      pass: layerPass(colorView, depthView),
       used: false,
     };
   }
@@ -201,19 +234,7 @@ export class EffectLayer {
   begin(encoder: GPUCommandEncoder): GPURenderPassEncoder {
     const made = this.#made();
     made.used = true;
-    return encoder.beginRenderPass({
-      label: 'prismdeck effect layer',
-      colorAttachments: [
-        { view: made.colorView, loadOp: 'clear', clearValue: TRANSPARENT, storeOp: 'store' },
-      ],
-      // The depth sorts the particles within the frame, then the cards among them.
-      depthStencilAttachment: {
-        view: made.depthView,
-        depthClearValue: LAYER_FAR_DEPTH,
-        depthLoadOp: 'clear',
-        depthStoreOp: 'store',
-      },
-    });
+    return encoder.beginRenderPass(made.pass);
   }
 
   /**

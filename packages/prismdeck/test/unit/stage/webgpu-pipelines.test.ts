@@ -3,6 +3,7 @@ import {
   PipelineCache,
   type PipelineKey,
   type StageProgram,
+  keyPerFormat,
 } from '../../../src/runtime/stage/webgpu/pipelines.ts';
 
 const PROGRAM: StageProgram = {
@@ -44,6 +45,19 @@ test('looks pipelines up by program, blend, format and depth', () => {
   void cache.build(key({ depth: 'depth24plus' }));
   void cache.build(key({ program: { ...PROGRAM, label: 'other' } }));
   expect(calls.builds).toHaveLength(5);
+});
+
+test('keeps one key per format, which looks up the pipeline built for an equal key', async () => {
+  const keyOf = keyPerFormat((format) => key({ format }));
+  expect(keyOf('rgba8unorm')).toBe(keyOf('rgba8unorm'));
+  expect(keyOf('bgra8unorm')).not.toBe(keyOf('rgba8unorm'));
+  expect(keyOf('bgra8unorm')).toEqual(key({ format: 'bgra8unorm' }));
+  const { gpu } = fakeGpu();
+  const cache = new PipelineCache(gpu.device);
+  const pipeline = await cache.build(key());
+  expect(cache.get(keyOf('rgba8unorm'))).toBe(pipeline);
+  expect(cache.get(keyOf('rgba8unorm'))).toBe(pipeline);
+  expect(cache.get(keyOf('bgra8unorm'))).toBeNull();
 });
 
 test('names nothing it was not asked to build', () => {
