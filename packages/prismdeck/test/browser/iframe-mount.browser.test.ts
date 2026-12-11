@@ -2,7 +2,9 @@
  * A deck mounted into the document of a same-origin iframe. Tier 1 cannot hold it: happy-dom
  * shares one set of element classes between its windows, while each Chrome window has its
  * own, so only Chrome tells whether the deck's elements belong to the iframe's window and
- * whether the runtime recognizes them without the `instanceof` of its own window.
+ * whether the runtime recognizes them without the `instanceof` of its own window. happy-dom
+ * also lays nothing out, so only Chrome tells which card crosses the middle of the iframe's
+ * viewport as the iframe's page scrolls.
  */
 import { onTestFinished } from 'vitest';
 import type { ModeEnvironment } from '../../src/runtime/detect.ts';
@@ -63,7 +65,7 @@ async function blankFrame(): Promise<HTMLIFrameElement> {
   return frame;
 }
 
-test('a deck mounted into an iframe builds its elements in the iframe window and reads its keys and focus there', async () => {
+test('a deck mounted into an iframe builds its elements in the iframe window, reads its keys and focus there, and follows its scroll', async () => {
   const frame = await blankFrame();
   const view = frame.contentWindow;
   if (view === null) {
@@ -119,4 +121,19 @@ test('a deck mounted into an iframe builds its elements in the iframe window and
   press(dialog ?? button, 'Escape');
   expect(dialog?.open).toBe(false);
   expect(view.document.activeElement).toBe(button);
+
+  // A scroll of the iframe's page moves the view to the card that crosses the middle of the
+  // iframe's own viewport.
+  for (const card of root.querySelectorAll<HTMLElement>('.static-display .step')) {
+    card.style.height = `${view.innerHeight}px`;
+  }
+  const second = cards[1];
+  if (second === undefined) {
+    throw new Error('the static display has no second card');
+  }
+  view.scrollBy({ top: second.getBoundingClientRect().top, behavior: 'instant' });
+  await vi.waitFor(() => {
+    expect(handle.view).toMatchObject({ slide: 0, step: 1 });
+  });
+  expect(view.location.hash).toBe('#/1/2');
 });

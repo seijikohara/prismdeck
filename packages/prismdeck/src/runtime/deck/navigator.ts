@@ -1,7 +1,8 @@
 /**
  * Serializes the changes of what the stage shows: at most one running change and at most
  * one pending request, which a newer request replaces, so repeated key presses end on the
- * last requested view. The overview is part of what the stage shows. Entering it keeps the
+ * last requested view; a request that replaces a waiting jump and leaves the slide the stage
+ * shows stays a jump. The overview is part of what the stage shows. Entering it keeps the
  * view; leaving it with `toggleOverview()` or `leaveOverview()` returns to the view it was
  * entered from; a request for a view leaves it straight to that view. `onChange` runs after
  * each completed change of view, so the caller writes the URL hash and the presenter sync
@@ -115,11 +116,11 @@ export class Navigator {
   /**
    * Takes `view` as reached without a renderer call, because the stage shows it already, as
    * the static display does after the page scrolls; `onChange` is not called. Returns whether
-   * the view changed. Does nothing while a change runs or waits, or in the overview. Throws a
-   * RangeError for a view outside the deck.
+   * the view changed. Does nothing while a change runs or waits, or in the overview, so a
+   * card of the previous deck that the stage reports before a deck update shows is ignored.
+   * Throws a RangeError for a view outside the deck otherwise.
    */
   adopt(view: ViewState): boolean {
-    this.#assertValid(view);
     if (
       this.#running !== null ||
       this.#pending !== null ||
@@ -128,6 +129,7 @@ export class Navigator {
     ) {
       return false;
     }
+    this.#assertValid(view);
     this.#current = view;
     return true;
   }
@@ -168,12 +170,23 @@ export class Navigator {
   #aim(goal: Goal): void {
     const queued = this.#queued();
     if (queued !== null) {
-      this.#pending = sameShown(goal, queued) ? null : goal;
+      this.#pending = sameShown(goal, queued) ? null : this.#keepJump(goal, queued.view);
       return;
     }
     if (!sameShown(goal, { view: this.#current, overview: this.#overview })) {
       void this.#drain(goal);
     }
+  }
+
+  /**
+   * `goal` as a jump when it replaces a waiting jump and leaves the slide of `from`, the view
+   * the stage shows when the goal starts. A key that chains from the jump's destination, such
+   * as → after Home, then still shows the destination slide's effect, also when the slide is
+   * a neighbor of the slide of `from`.
+   */
+  #keepJump(goal: Goal, from: ViewState): Goal {
+    const replacesJump = this.#pending?.kind === 'jump';
+    return replacesJump && goal.view.slide !== from.slide ? { ...goal, kind: 'jump' } : goal;
   }
 
   /**

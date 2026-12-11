@@ -245,6 +245,37 @@ test('Home, End and a hash change move as jumps, also to a neighbor; arrows do n
   ]);
 });
 
+test('Home pressed during a move stays a jump when → replaces it before it starts', async () => {
+  history.replaceState(null, '', '/#/2/2');
+  const { factory, made } = canvasFactory();
+  mount({}, { createCanvasRenderer: factory });
+  await settle();
+  const renderer = made.renderer;
+  if (renderer === null) {
+    throw new Error('no canvas renderer was made');
+  }
+  // The move to the third slide runs until the test ends it.
+  const move = Promise.withResolvers<void>();
+  const show = vi.spyOn(renderer, 'show').mockImplementationOnce((view, kind) => {
+    renderer.calls.push(['show', view, kind]);
+    return move.promise;
+  });
+  press('ArrowRight');
+  press('Home');
+  // → from the first slide, where Home leads: the second slide, a neighbor of the third.
+  press('ArrowRight');
+  await settle();
+  move.resolve();
+  await settle();
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(
+    renderer.calls.filter(([name]) => name === 'show').map(([, view, kind]) => [view, kind]),
+  ).toEqual([
+    [{ slide: 2, step: 0, variant: 'keynote' }, 'page'],
+    [{ slide: 1, step: 0, variant: 'keynote' }, 'jump'],
+  ]);
+});
+
 test('Enter on a focused button does not advance', async () => {
   const shown = mount();
   const button = shown.querySelector('button');

@@ -253,8 +253,9 @@ const OVERVIEW_OPACITY = 1;
 
 /**
  * Pointer input that does not reach the slide during a move and in the overview: presses,
- * clicks, and the moves and hovers that would change the cursor and the hover state of a
- * slide that is not on the screen.
+ * clicks, and the moves, hovers, enters and leaves that would change the cursor and the hover
+ * state of a slide that is not on the screen. The canvas listens in the capture phase, which
+ * also receives the enter and leave events that do not bubble.
  */
 const HELD_BACK_EVENTS: readonly string[] = [
   'pointerdown',
@@ -269,6 +270,12 @@ const HELD_BACK_EVENTS: readonly string[] = [
   'pointerover',
   'mouseover',
   'mousemove',
+  'pointerenter',
+  'mouseenter',
+  'pointerout',
+  'mouseout',
+  'pointerleave',
+  'mouseleave',
 ];
 
 /**

@@ -5,7 +5,8 @@
  *
  * The mount jumps to the card of its view at once, so a deep link does not animate from the
  * top under the page's `scroll-behavior: smooth`. Afterwards, an `IntersectionObserver` whose
- * root is the middle line of the viewport tells which step card crosses that line; a card
+ * root is the middle line of the deck document's viewport tells which step card crosses that
+ * line; a card
  * that the page reaches by other means than this display, such as the reader's wheel, is
  * reported through `onScroll`. The cards that a scroll of this display passes on its way do
  * not count. That scroll ends when its card crosses the middle line or, when the reader took
@@ -28,7 +29,7 @@ export interface StaticDisplayOptions {
 /** Class of the column that holds the slides. */
 const COLUMN_CLASS = 'static-display';
 
-/** The observer's root: the middle line of the viewport, which one card crosses at a time. */
+/** The observer's root margin: the middle line of the viewport, which one card crosses at a time. */
 const MIDDLE_LINE = '-50% 0px -50% 0px';
 
 /** Puts the top of a card at the top of the viewport. */
@@ -65,8 +66,12 @@ export class StaticDisplay implements Renderer {
     // The DOM types declare `IntersectionObserver` as always present; some environments lack it.
     const Observer: typeof IntersectionObserver | undefined =
       root.ownerDocument.defaultView?.IntersectionObserver;
+    // The root is the deck's own document, so the middle line is the middle of the viewport
+    // that shows the deck, also inside an iframe, and `rootMargin` applies there.
     this.#observer =
-      Observer === undefined ? null : new Observer(this.#onCrossing, { rootMargin: MIDDLE_LINE });
+      Observer === undefined
+        ? null
+        : new Observer(this.#onCrossing, { root: root.ownerDocument, rootMargin: MIDDLE_LINE });
   }
 
   mount(view: ViewState): Promise<void> {

@@ -4,7 +4,11 @@ import type { Position } from '../../../src/runtime/deck/position.ts';
 import { StaticDisplay } from '../../../src/runtime/fallback/static-display.ts';
 import type { ViewState } from '../../../src/runtime/stage/types.ts';
 import { makeDeck } from '../deck/decks.ts';
-import { stubIntersectionObserver } from './fake-intersection-observer.ts';
+import { openOtherWindow } from '../other-window.ts';
+import {
+  FakeIntersectionObserver,
+  stubIntersectionObserver,
+} from './fake-intersection-observer.ts';
 
 const deck = makeDeck([{ steps: 1 }, { steps: 2 }, { steps: 1 }]);
 
@@ -173,6 +177,24 @@ test('reports each card that the reader scrolls across the middle of the viewpor
     { slide: 1, step: 0 },
     { slide: 1, step: 1 },
   ]);
+});
+
+test('watches the middle line of the viewport of its own document, such as an iframe’s', async () => {
+  const other = openOtherWindow();
+  try {
+    Reflect.set(other.view, 'IntersectionObserver', FakeIntersectionObserver);
+    const otherDocument = other.view.document;
+    const root = otherDocument.createElement('div');
+    otherDocument.body.append(root);
+    const display = new StaticDisplay(root, deck);
+    expect(FakeIntersectionObserver.latest?.options).toEqual({
+      root: otherDocument,
+      rootMargin: '-50% 0px -50% 0px',
+    });
+    display.dispose();
+  } finally {
+    await other.close();
+  }
 });
 
 test('reports no card on the way to the card it scrolls to', async () => {

@@ -425,6 +425,47 @@ test('adopt does nothing while a change runs or waits, or in the overview', asyn
   expect(navigator.current).toEqual(at(1));
 });
 
+test('adopt ignores a card of the previous deck while the deck update waits or runs', async () => {
+  const { renderer, navigator } = setupWithIds(['a', 'b', 'c'], at(0));
+  navigator.replaceDeck(deckOf(['a', 'b']));
+  expect(navigator.adopt(at(2))).toBe(false);
+  renderer.updateCall(0).resolve();
+  await flush();
+
+  navigator.request(at(1), 'page');
+  navigator.replaceDeck(deckOf(['a']));
+  expect(navigator.adopt(at(1))).toBe(false);
+  renderer.showCall(0).resolve();
+  await flush();
+  renderer.updateCall(1).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(0));
+});
+
+test('a request that replaces a waiting jump and leaves the slide reached first stays a jump', async () => {
+  const { renderer, navigator } = setup(at(1, 1));
+  navigator.request(at(2), 'page');
+  navigator.request(at(0), 'jump');
+  // → from the jump's destination: a step to slide 1, the neighbor of slide 2 reached first.
+  navigator.request(at(1), 'page');
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(renderer.showCall(1)).toMatchObject({ view: at(1), kind: 'jump' });
+  renderer.showCall(1).resolve();
+  await flush();
+
+  // A request that stays on the slide reached first keeps its kind.
+  navigator.request(at(1, 1), 'step');
+  navigator.request(at(0), 'jump');
+  navigator.request(at(1), 'page');
+  renderer.showCall(2).resolve();
+  await flush();
+  expect(renderer.shows.map((call) => [call.view, call.kind]).slice(2)).toEqual([
+    [at(1, 1), 'step'],
+    [at(1), 'page'],
+  ]);
+});
+
 test('replaceDeck shows the slide with the same id in the new deck', async () => {
   const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c'], at(1));
   const updated = deckOf(['a', 'x', 'b', 'c']);
