@@ -1,7 +1,11 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { rawPlugin } from '../../../build/raw-plugin.ts';
+import { removeTempDirectories, tempDirectory } from '../temp-directories.ts';
+
+afterEach(async () => {
+  await removeTempDirectories();
+});
 
 /** The plugin's `load` hook as a plain function of the module id. */
 function loadOf(): (id: string) => Promise<unknown> {
@@ -13,7 +17,7 @@ function loadOf(): (id: string) => Promise<unknown> {
 }
 
 test('loads a .wgsl?raw id as the file text, default-exported as a string', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'prismdeck-raw-'));
+  const directory = await tempDirectory('prismdeck-raw-');
   const file = join(directory, 'shader.wgsl');
   const source = '// a "quoted" line\n@fragment fn fs() {}\n';
   await writeFile(file, source);

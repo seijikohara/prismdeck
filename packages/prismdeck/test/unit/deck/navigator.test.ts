@@ -84,12 +84,12 @@ class FakeRenderer implements Renderer {
   }
 }
 
-/** Lets pending promise callbacks run. */
+/**
+ * Lets pending promise callbacks run: a task runs only once the microtask queue is empty, so
+ * every promise chain the navigator started settles first, however many hops it takes.
+ */
 async function flush(): Promise<void> {
-  for (let turn = 0; turn < 10; turn += 1) {
-    // oxlint-disable-next-line no-await-in-loop -- each turn drains one microtask hop
-    await Promise.resolve();
-  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 const deck: DeckData = makeDeck([{ steps: 1 }, { steps: 2 }, { steps: 1 }, { steps: 1 }]);

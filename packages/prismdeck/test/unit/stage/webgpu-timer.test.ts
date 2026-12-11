@@ -77,6 +77,8 @@ describe('GpuTimer', () => {
   test('times no frame while every slot waits for its readback', () => {
     const { timer } = timerReading(new BigUint64Array(0));
     const frames = Array.from({ length: 64 }, () => timer.begin());
-    expect(frames.filter((frame) => frame === null).length).toBeGreaterThan(0);
+    // Eight slots: the first eight frames take one each, and the 56 after them go untimed.
+    expect(frames.slice(0, 8).map((frame) => frame?.slot)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(frames.slice(8).filter((frame) => frame === null)).toHaveLength(56);
   });
 });

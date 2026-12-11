@@ -1,17 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import {
-  access,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { createServer, normalizePath, type InlineConfig, type Plugin } from 'vite';
@@ -26,6 +16,7 @@ import {
 import type { LoadedConfig } from '../../../src/cli/load-config.ts';
 import { PRESETS } from '../../../src/config/index.ts';
 import { styleImports } from '../../../src/vite/modules.ts';
+import { removeTempDirectories, tempDirectory as makeTempDirectory } from '../temp-directories.ts';
 import { listFiles } from '../vite/fixture.ts';
 
 const PACKAGE_ROOT = join(import.meta.dirname, '../../..');
@@ -91,13 +82,14 @@ async function buildInputNames(config: InlineConfig): Promise<string[]> {
   return Object.keys(Object(input)).toSorted();
 }
 
-async function tempDirectory(files: Readonly<Record<string, string>> = {}): Promise<string> {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'prismdeck-cli-')));
-  await Promise.all(
-    Object.entries(files).map(([name, text]) => writeFile(join(directory, name), text)),
-  );
-  return directory;
+/** A new temporary directory with `files` written into it; afterEach removes it. */
+function tempDirectory(files: Readonly<Record<string, string>> = {}): Promise<string> {
+  return makeTempDirectory('prismdeck-cli-', files);
 }
+
+afterEach(async () => {
+  await removeTempDirectories();
+});
 
 test('parses the commands and defaults', () => {
   expect(parse(['dev'])).toMatchObject({
@@ -169,17 +161,13 @@ test('builds the configured content into the output directory', async () => {
 
 test('build empties the output directory, and refuses one that holds the deck', async () => {
   const root = await tempDirectory();
-  try {
-    const build = (outDir: string): InlineConfig =>
-      viteConfigFor('build', { entry: join(root, 'slides.md'), outDir }, EMPTY_CONFIG);
-    expect(build(join(dirname(root), 'site')).build?.emptyOutDir).toBe(true);
-    for (const outDir of [root, dirname(root)]) {
-      expect(() => build(outDir)).toThrow(
-        `--out-dir ${normalizePath(outDir)} holds the deck in ${normalizePath(root)}; the build empties the output directory`,
-      );
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
+  const build = (outDir: string): InlineConfig =>
+    viteConfigFor('build', { entry: join(root, 'slides.md'), outDir }, EMPTY_CONFIG);
+  expect(build(join(dirname(root), 'site')).build?.emptyOutDir).toBe(true);
+  for (const outDir of [root, dirname(root)]) {
+    expect(() => build(outDir)).toThrow(
+      `--out-dir ${normalizePath(outDir)} holds the deck in ${normalizePath(root)}; the build empties the output directory`,
+    );
   }
 });
 
@@ -188,53 +176,48 @@ function holdsDeckError(outDir: string, root: string): string {
   return `--out-dir ${normalizePath(outDir)} holds the deck in ${normalizePath(root)}; the build empties the output directory`;
 }
 
+/** The configuration of a build of `entry` into `outDir`. */
+function buildConfig(entry: string, outDir: string): InlineConfig {
+  return viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG);
+}
+
 test('build refuses an output directory that reaches the deck through a symbolic link', async () => {
   const directory = await tempDirectory();
-  try {
-    const real = join(directory, 'real');
-    const link = join(directory, 'link');
-    await mkdir(join(real, 'talk'), { recursive: true });
-    await symlink(real, link, 'junction');
-    const build = (entry: string, outDir: string): InlineConfig =>
-      viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG);
+  const real = join(directory, 'real');
+  const link = join(directory, 'link');
+  await mkdir(join(real, 'talk'), { recursive: true });
+  await symlink(real, link, 'junction');
 
-    const cases = [
-      { entry: join(link, 'talk', 'slides.md'), outDir: real },
-      { entry: join(link, 'talk', 'slides.md'), outDir: join(real, 'talk') },
-      { entry: join(real, 'talk', 'slides.md'), outDir: link },
-    ];
-    for (const { entry, outDir } of cases) {
-      expect(() => build(entry, outDir)).toThrow(holdsDeckError(outDir, dirname(entry)));
-    }
-    expect(build(join(link, 'talk', 'slides.md'), join(real, 'site')).build?.emptyOutDir).toBe(
-      true,
-    );
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+  const cases = [
+    { entry: join(link, 'talk', 'slides.md'), outDir: real },
+    { entry: join(link, 'talk', 'slides.md'), outDir: join(real, 'talk') },
+    { entry: join(real, 'talk', 'slides.md'), outDir: link },
+  ];
+  for (const { entry, outDir } of cases) {
+    expect(() => buildConfig(entry, outDir)).toThrow(holdsDeckError(outDir, dirname(entry)));
   }
+  expect(buildConfig(join(link, 'talk', 'slides.md'), join(real, 'site')).build?.emptyOutDir).toBe(
+    true,
+  );
 });
 
 test('build refuses an output directory that names the deck in another letter case', async (context) => {
   const directory = await tempDirectory();
-  try {
-    const decks = join(directory, 'decks');
-    await mkdir(join(decks, 'talk'), { recursive: true });
-    const upperDecks = join(directory, 'DECKS');
-    const caseInsensitive = await access(upperDecks).then(
-      () => true,
-      () => false,
+  const decks = join(directory, 'decks');
+  await mkdir(join(decks, 'talk'), { recursive: true });
+  const upperDecks = join(directory, 'DECKS');
+  const caseInsensitive = await access(upperDecks).then(
+    () => true,
+    () => false,
+  );
+  if (!caseInsensitive) {
+    context.skip('the file system of the temporary directory is case-sensitive');
+  }
+  const entry = join(decks, 'talk', 'slides.md');
+  for (const outDir of [upperDecks, join(upperDecks, 'TALK')]) {
+    expect(() => viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG)).toThrow(
+      holdsDeckError(outDir, dirname(entry)),
     );
-    if (!caseInsensitive) {
-      context.skip('the file system of the temporary directory is case-sensitive');
-    }
-    const entry = join(decks, 'talk', 'slides.md');
-    for (const outDir of [upperDecks, join(upperDecks, 'TALK')]) {
-      expect(() => viteConfigFor('build', { entry, outDir }, EMPTY_CONFIG)).toThrow(
-        holdsDeckError(outDir, dirname(entry)),
-      );
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
@@ -408,28 +391,24 @@ test(
   'build empties an output directory outside the deck root before it writes',
   async () => {
     const cwd = await tempDirectory();
-    try {
-      // The link lets the built CLI resolve prismdeck/runtime for a deck outside the workspace.
-      await mkdir(join(cwd, 'node_modules'));
-      await symlink(PACKAGE_ROOT, join(cwd, 'node_modules', 'prismdeck'), 'junction');
-      await mkdir(join(cwd, 'deck'));
-      const slides = join(cwd, 'deck', 'slides.md');
-      const outDir = join(cwd, 'out');
-      const args = ['build', join('deck', 'slides.md'), '--out-dir', 'out'];
+    // The link lets the built CLI resolve prismdeck/runtime for a deck outside the workspace.
+    await mkdir(join(cwd, 'node_modules'));
+    await symlink(PACKAGE_ROOT, join(cwd, 'node_modules', 'prismdeck'), 'junction');
+    await mkdir(join(cwd, 'deck'));
+    const slides = join(cwd, 'deck', 'slides.md');
+    const outDir = join(cwd, 'out');
+    const args = ['build', join('deck', 'slides.md'), '--out-dir', 'out'];
 
-      await writeFile(slides, '# First\n');
-      expect((await runBuiltCli(args, cwd)).code).toBe(0);
-      const firstChunks = (await listFiles(outDir)).filter((file) => ENTRY_CHUNK.test(file));
-      expect(firstChunks).not.toEqual([]);
+    await writeFile(slides, '# First\n');
+    expect((await runBuiltCli(args, cwd)).code).toBe(0);
+    const firstChunks = (await listFiles(outDir)).filter((file) => ENTRY_CHUNK.test(file));
+    expect(firstChunks).not.toEqual([]);
 
-      await writeFile(slides, '# Second\n');
-      expect((await runBuiltCli(args, cwd)).code).toBe(0);
-      const files = await listFiles(outDir);
-      expect(files.some((file) => ENTRY_CHUNK.test(file))).toBe(true);
-      expect(files.filter((file) => firstChunks.includes(file))).toEqual([]);
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    await writeFile(slides, '# Second\n');
+    expect((await runBuiltCli(args, cwd)).code).toBe(0);
+    const files = await listFiles(outDir);
+    expect(files.some((file) => ENTRY_CHUNK.test(file))).toBe(true);
+    expect(files.filter((file) => firstChunks.includes(file))).toEqual([]);
   },
   BUILD_TIMEOUT_MS,
 );

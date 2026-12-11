@@ -1,23 +1,23 @@
-import { mkdtemp, readdir, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { normalizePath } from 'vite';
 
 import { loadDeckConfig } from '../../../src/cli/load-config.ts';
 import { ConfigError } from '../../../src/config/index.ts';
+import { removeTempDirectories, tempDirectory } from '../temp-directories.ts';
 
 /** Loading a configuration bundles it with rolldown, which takes up to a few seconds. */
 const LOAD_TIMEOUT_MS = 30_000;
 
-/** A new empty directory, by its real path, with `files` written into it. */
-async function deckDirectory(files: Readonly<Record<string, string>>): Promise<string> {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'prismdeck-cli-')));
-  await Promise.all(
-    Object.entries(files).map(([name, text]) => writeFile(join(directory, name), text)),
-  );
-  return directory;
+/** A new empty directory, by its real path, with `files` written into it; afterEach removes it. */
+function deckDirectory(files: Readonly<Record<string, string>>): Promise<string> {
+  return tempDirectory('prismdeck-cli-', files);
 }
+
+afterEach(async () => {
+  await removeTempDirectories();
+});
 
 test(
   'reads deck.config.ts with extension-less imports',

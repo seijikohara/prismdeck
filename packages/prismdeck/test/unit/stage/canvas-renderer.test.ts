@@ -42,6 +42,8 @@ import {
   GEOMETRY_VERSION_ATTRIBUTE,
 } from '../../../src/runtime/stage/constants.ts';
 import { FallbackRequested } from '../../../src/runtime/stage/failover-renderer.ts';
+import { type CardGlow, slideGradient } from '../../../src/runtime/stage/space/card-pass.ts';
+import { moveEnergy } from '../../../src/runtime/stage/space/flights.ts';
 import { textureExtent } from '../../../src/runtime/stage/texels.ts';
 import type { ViewState } from '../../../src/runtime/stage/types.ts';
 import type { WebgpuBackendOptions } from '../../../src/runtime/stage/webgpu/backend.ts';
@@ -198,6 +200,8 @@ interface RecordedDraw {
 interface CardFace {
   readonly face: GPUTexture;
   readonly transform: readonly number[];
+  readonly opacity: number;
+  readonly glow: CardGlow;
 }
 
 interface RecordedPass {
@@ -241,7 +245,16 @@ function passRecorder(pass: RecordedPass): PassRecorder {
         kind: 'cards',
         source: draws,
         cards: draws.flatMap((draw) =>
-          draw.kind === 'face' ? [{ face: draw.face, transform: [...draw.view.transform] }] : [],
+          draw.kind === 'face'
+            ? [
+                {
+                  face: draw.face,
+                  transform: [...draw.view.transform],
+                  opacity: draw.opacity,
+                  glow: { ...draw.glow },
+                },
+              ]
+            : [],
         ),
       });
     },
@@ -791,6 +804,56 @@ test.each([
   },
 );
 
+test('the live cards of a move glow with their slides’ gradients at the move’s energy', async () => {
+  // Slide 2 has an accent pair of its own, so the two cards glow differently.
+  const base = makeDeck([{}, {}, {}]);
+  const [, , third] = base.slides;
+  if (third === undefined) {
+    throw new Error('the deck has three slides');
+  }
+  const deck: DeckData = {
+    ...base,
+    slides: base.slides.with(2, { ...third, accent: { a: '#00f0e0', b: '#c8ff00' } }),
+  };
+  const { renderer, backend } = await mounted({
+    deck,
+    params: { transition: 'neon-burn', freeze: 0.25 },
+  });
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewCards).length).toBeGreaterThan(2);
+  });
+  // The slide each card target holds, from the passes that composed it.
+  const slideOf = new Map<unknown, number>();
+  for (const pass of backend.frames.flatMap(({ passes }) => passes)) {
+    const shown = passView(pass);
+    if (pass.target !== 'canvas' && shown !== null) {
+      slideOf.set(pass.target.texture, shown.slide);
+    }
+  }
+  const faces = (backend.frames.findLast(drewCards)?.passes ?? [])
+    .flatMap(({ draws }) => draws)
+    .flatMap((draw) => draw.cards ?? []);
+  expect(faces.map(({ face }) => slideOf.get(face) ?? -1).toSorted((a, b) => a - b)).toEqual([
+    0, 2,
+  ]);
+  // The move is held a quarter of the way, where its energy is neither 0 nor 1.
+  const energy = moveEnergy('neon-burn', 0.25);
+  expect(energy).toBeGreaterThan(0);
+  expect(energy).toBeLessThan(1);
+  for (const { face, opacity, glow } of faces) {
+    const slide = deck.slides[slideOf.get(face) ?? -1];
+    if (slide === undefined) {
+      throw new Error('every face drawn is a card target of a slide');
+    }
+    expect(glow.gradient).toEqual(slideGradient(slide));
+    // cardDraws fades the glow with the card.
+    expect(glow.strength).toBeCloseTo(energy * opacity);
+  }
+  setHidden(true);
+  await done;
+});
+
 test('a hidden document ends the running move at its destination', async () => {
   // `?freeze=` holds the move halfway until something ends it.
   const { renderer, canvas, backend } = await mounted({ params: { freeze: 0.5 } });
@@ -891,6 +954,44 @@ test('a restored device makes no new backend', async () => {
   expect(made.count).toBe(count);
 });
 
+test('a lost device fails over at once when restore() finds no new device', async () => {
+  const { backend, fail } = await mounted();
+  backend.backend.restore.mockResolvedValueOnce(false);
+  vi.useFakeTimers();
+  backend.lose();
+  // 1 ms of the 5000 ms that a lost device has to come back.
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fail).toHaveBeenCalledTimes(1);
+  const [error] = fail.mock.calls[0] ?? [];
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(FallbackRequested);
+  expect(String(error)).toContain('no new device came');
+});
+
+test('dispose deletes every target the renderer made, unless the device that made them is lost', async () => {
+  transitionsReady = true;
+  const params = { transition: 'glitch-slit' } as const;
+  const drawing = await mounted({ params });
+  // The still frames' background, a step move's card targets and a page move's view targets.
+  await drawing.renderer.show(view(0, 1), 'step');
+  await drawing.renderer.show(view(2), 'page');
+  const { createTarget, deleteTarget } = drawing.backend.backend;
+  const targets = createTarget.mock.results.map(({ value }) => value);
+  expect(targets).toHaveLength(5);
+  expect(deleteTarget).not.toHaveBeenCalled();
+  drawing.renderer.dispose();
+  const deleted = deleteTarget.mock.calls.map(([target]) => target);
+  expect(deleted).toHaveLength(targets.length);
+  expect(new Set(deleted)).toEqual(new Set(targets));
+
+  const lost = await mounted({ params });
+  await lost.renderer.show(view(0, 1), 'step');
+  expect(lost.backend.backend.createTarget).toHaveBeenCalled();
+  lost.backend.lose();
+  lost.renderer.dispose();
+  expect(lost.backend.backend.deleteTarget).not.toHaveBeenCalled();
+});
+
 test('a lost device that is not restored within 5000 ms of visible time fails over', async () => {
   const { backend, fail } = await mounted();
   vi.useFakeTimers();
@@ -913,17 +1014,20 @@ test('a lost device that is not restored within 5000 ms of visible time fails ov
 
 test('a viewport below 1024x640 requests the fallback', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
-  const fail = vi.fn<(error: unknown) => void>();
-  const renderer = createCanvasRenderer({
-    deck: DECK,
-    root: document.body,
-    view: window,
-    params: PARAMS,
-    fail,
-  });
-  renderer.dispose();
-  expect(fail).toHaveBeenCalledWith(expect.any(FallbackRequested));
-  Reflect.deleteProperty(window, 'innerWidth');
+  try {
+    const fail = vi.fn<(error: unknown) => void>();
+    const renderer = createCanvasRenderer({
+      deck: DECK,
+      root: document.body,
+      view: window,
+      params: PARAMS,
+      fail,
+    });
+    renderer.dispose();
+    expect(fail).toHaveBeenCalledWith(expect.any(FallbackRequested));
+  } finally {
+    Reflect.deleteProperty(window, 'innerWidth');
+  }
 
   const shrunk = await mounted();
   expect(shrunk.fail).not.toHaveBeenCalled();

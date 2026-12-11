@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -14,9 +14,20 @@ const WORKSPACE_FILE = new URL('../../../pnpm-workspace.yaml', import.meta.url);
 
 let tmp: string;
 const templateDir = TEMPLATE_DIR;
+/** Directories of the current test made read-only, whose mode afterEach restores. */
+const readOnlyDirs: string[] = [];
+
+/** The mode of a directory that its owner can read, write and enter. */
+const WRITABLE_DIR_MODE = 0o755;
 
 beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'create-prismdeck-'));
+});
+
+afterEach(async () => {
+  // The modes first: a read-only directory would keep `rm` from removing what is in it.
+  await Promise.all(readOnlyDirs.splice(0).map((dir) => chmod(dir, WRITABLE_DIR_MODE)));
+  await rm(tmp, { recursive: true, force: true });
 });
 
 async function exists(path: string): Promise<boolean> {
@@ -200,6 +211,7 @@ test('reports a scaffold failure and exits with code 1', async ({ skip }) => {
   const locked = join(tmp, 'locked');
   await mkdir(locked);
   await chmod(locked, READ_ONLY_DIR_MODE);
+  readOnlyDirs.push(locked);
   const code = await runCli([join('locked', 'deck')], context);
   expect(code).toBe(1);
   expect(context.err.join('\n')).toContain('EACCES');
