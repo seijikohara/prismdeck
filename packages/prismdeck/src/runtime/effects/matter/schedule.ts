@@ -3,7 +3,8 @@
  * `?freeze=` and `?seed=` show the same frame every time. Pure: no GPU object.
  *
  * - The simulation runs in fixed steps tied to the progress (stepsAt): each frame advances it
- *   from the steps the frame before reached to the steps of its own progress.
+ *   from the steps the frames before ran toward the steps of its own progress, at most a
+ *   bounded number of them (stepsToRun), so the frames after a stall catch up.
  * - The particles are pulled toward their cells on the card flown to by targetWeight, and set
  *   there exactly where the weight is 1, so the last frame is the card at rest.
  * - The tone cap of the effect layer (`layer.ts`) applies by toneWeight, 0 at both ends, where
@@ -21,6 +22,15 @@ const TARGET_PULL_START = 0.5;
 /** The fixed steps of `total` that progress `t` has reached: 0 at 0, all at 1. */
 export function stepsAt(t: number, total: number): number {
   return Math.floor(clamp01(t) * total);
+}
+
+/**
+ * The steps a frame runs when `done` steps are done and its progress has reached `reached`:
+ * those it is behind, at most `most`, so the frames after it run the rest; none when it is
+ * not behind.
+ */
+export function stepsToRun(done: number, reached: number, most: number): number {
+  return Math.min(Math.max(0, reached - done), most);
 }
 
 /**

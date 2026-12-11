@@ -15,7 +15,8 @@
  * Particle k of n moves from the source rank and to the destination rank that sideRank gives
  * it among the visible cells of each page, listed column by column: every visible cell of
  * both pages has a particle while n = max(visible cells) fits MAX_PARTICLES; past it the
- * ranks thin out (particleCount).
+ * ranks thin out (particleCount), and a cell of a rank that no particle leaves or lands on
+ * (rankCarried) fades on its card (`cells.ts` cellOpacity) as the cells around it move.
  *
  * The noise hashes its lattice corners and the cells in 32-bit integers, which the GPU
  * computes exactly as here; the rest is smooth in its inputs, so the GPU's 32-bit floats stray
@@ -231,4 +232,21 @@ export function sideRank(
   }
   const rank = mulDiv(k, m, n);
   return { rank, primary: k === 0 || mulDiv(k - 1, m, n) !== rank };
+}
+
+/**
+ * Whether a particle of `n` leaves or lands on rank `rank` of a side of `m` visible cells
+ * (sideRank): every rank while m ≤ n; past it, the ranks k · m / n of the particles k alone.
+ * particles-prepare.wgsl rankCarried mirrors it, for m and n below 2^23 (mulDiv).
+ */
+export function rankCarried(rank: number, m: number, n: number): boolean {
+  if (m <= n) {
+    return true;
+  }
+  // The first particle at or past the rank is floor(rank · n / m) or the one after it.
+  const k = mulDiv(rank, n, m);
+  if (mulDiv(k, m, n) === rank) {
+    return true;
+  }
+  return k + 1 < n && mulDiv(k + 1, m, n) === rank;
 }

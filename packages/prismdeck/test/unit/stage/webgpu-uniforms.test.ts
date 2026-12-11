@@ -41,6 +41,35 @@ test('makes one uniform buffer of the size asked for', () => {
   expect(ring.buffer.usage).toBe(UNIFORM | COPY_DST);
 });
 
+test('grows to the size reserved, destroys its old buffer and remakes what binds it, never shrinking', () => {
+  const { gpu, calls } = fakeGpu();
+  const ring = new UniformRing(gpu.device, 2 * ALIGNMENT);
+  const first = ring.buffer;
+  const rebound: GPUBuffer[] = [];
+  ring.onGrow(() => {
+    rebound.push(ring.buffer);
+  });
+  expect(ring.reserve(ALIGNMENT)).toBe(false);
+  expect(ring.reserve(2 * ALIGNMENT)).toBe(false);
+  expect(ring.buffer).toBe(first);
+  expect(rebound).toEqual([]);
+
+  expect(ring.reserve(3 * ALIGNMENT)).toBe(true);
+  expect(ring.buffer).not.toBe(first);
+  expect(ring.buffer.size).toBe(3 * ALIGNMENT);
+  expect(rebound).toEqual([ring.buffer]);
+  expect(calls.log).toEqual([
+    'buffer prismdeck uniforms',
+    'buffer prismdeck uniforms',
+    'destroy prismdeck uniforms',
+  ]);
+  ring.begin();
+  for (let block = 0; block < 3; block += 1) {
+    ring.push(new Float32Array(4));
+  }
+  expect(() => ring.push(new Float32Array(4))).toThrow(RangeError);
+});
+
 test('throws when a frame pushes more than it holds', () => {
   const { gpu } = fakeGpu();
   const ring = new UniformRing(gpu.device, 2 * ALIGNMENT);

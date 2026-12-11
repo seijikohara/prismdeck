@@ -23,9 +23,10 @@ import {
 /**
  * The format of an effect's cell map: per texel, the (depart, arrive) of the cell over that
  * part of the card target (`cells.ts`), as 32-bit floats, so the mask compares the values the
- * effect computed.
+ * effect computed, then 1 where a particle carries the cell off the card left and 1 where one
+ * carries it onto the card flown to, 0 where none does (`particle-cells.ts` rankCarried).
  */
-export const CELL_MAP_FORMAT: GPUTextureFormat = 'rg32float';
+export const CELL_MAP_FORMAT: GPUTextureFormat = 'rgba32float';
 
 /** Bytes of the Matter block of matter-block.wgsl, padded to its 16-byte alignment. */
 export const MATTER_UNIFORM_BYTES = 336;

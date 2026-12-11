@@ -162,6 +162,8 @@ function fakes(built = true) {
       pushes.push(data.slice());
       return pushes.length * 256;
     },
+    // The ring of these tests never grows.
+    onGrow: (): void => undefined,
   };
   let groups: unknown[] = [];
   let offsets: readonly number[] = [];

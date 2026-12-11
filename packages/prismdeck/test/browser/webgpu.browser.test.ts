@@ -3,7 +3,8 @@
  * upload of HTML in Canvas with its premultiplied rounding and its error for a plain element,
  * a device destroyed inside a `paint` handler, and the stage backend's shaders compiled and
  * drawn on the device: compositing, the backgrounds under their luminance cap, the hero
- * effects, the cards of the spatial deck, and the screen-space transitions.
+ * effects, the cards of the spatial deck with a particles frame of a large deck, and the
+ * screen-space transitions.
  */
 import { type TestContext, onTestFinished } from 'vitest';
 import { BACKGROUND_IDS, type BackgroundId } from '../../src/deck-data.ts';
@@ -20,6 +21,7 @@ import { BACKGROUND_MAX_LUMINANCE } from '../../src/runtime/stage/constants.ts';
 import {
   CARD_BACK_ALPHA,
   CARD_BACK_RGB,
+  type CardDraw,
   type CardView,
   cardFrame,
   deckCamera,
@@ -119,14 +121,19 @@ function rgbaOf(texel: readonly number[], format: GPUTextureFormat): number[] {
   return format === 'bgra8unorm' ? [third, green, first, alpha] : [first, green, third, alpha];
 }
 
+/** The cards of the deck a stage backend of the tests draws, unless a test says. */
+const DECK_CARDS = 1;
+
 /**
- * A stage backend on `canvas` that draws `background`, its pipelines built, with the device it
- * draws with and the errors it reports; the test is skipped without an adapter.
+ * A stage backend on `canvas` that draws `background` for a deck of `cards` cards, its
+ * pipelines built, with the device it draws with and the errors it reports; the test is skipped
+ * without an adapter.
  */
 async function stageBackend(
   context: Pick<TestContext, 'skip'>,
   canvas: HTMLCanvasElement,
   background: BackgroundId,
+  cards = DECK_CARDS,
 ): Promise<{ backend: StageBackend; device: GPUDevice; errors: unknown[] }> {
   await requireAdapter(context);
   // The backend keeps its device to itself; the test reads back through the same device.
@@ -137,6 +144,7 @@ async function stageBackend(
   try {
     backend = await createWebgpuBackend(canvas, {
       background,
+      cards,
       onLost: () => undefined,
       onError: (error) => {
         errors.push(error);
@@ -400,6 +408,10 @@ const PLATE_TOLERANCE = 2;
 const RED_GLOW = { strength: 1, gradient: { a: [1, 0, 0], b: [1, 0, 0] } } as const;
 /** The quarter-size card at rest: no glow. */
 const NO_GLOW = { strength: 0, gradient: { a: [1, 0, 0], b: [1, 0, 0] } } as const;
+/** A deck of more cards than 1,024 uniform blocks hold the draws of in a particles move. */
+const LARGE_DECK_CARDS = 600;
+/** Longest wait for the effects' pipelines, which build after the still frame's. */
+const EFFECT_BUILD_TIMEOUT_MS = 10_000;
 
 /** `card` as the cards test's camera sees it, drawn over `box`. */
 function cardInView(card: Pose, box: Box): CardView {
@@ -410,9 +422,14 @@ function cardInView(card: Pose, box: Box): CardView {
   return view;
 }
 
-test('the stage backend fades a card target across its bleed and draws faces and backs', async (context) => {
+test('the stage backend fades a card target across its bleed, draws faces and backs, and a particles frame of a 600-card deck', async (context) => {
   const canvas = mountCanvas(CARDS_STAGE);
-  const { backend, device, errors } = await stageBackend(context, canvas, 'aurora');
+  const { backend, device, errors } = await stageBackend(
+    context,
+    canvas,
+    'aurora',
+    LARGE_DECK_CARDS,
+  );
   const format = navigator.gpu.getPreferredCanvasFormat();
   // The cards drawn among an effect layer compile on the device too.
   const pipelines = new PipelineCache(device);
@@ -465,6 +482,51 @@ test('the stage backend fades a card target across its bleed and draws faces and
     Math.abs((drawn[index] ?? 0) - channel * CARD_BACK_ALPHA * CHANNEL_MAX),
   );
   expect(Math.max(...off)).toBeLessThanOrEqual(PLATE_TOLERANCE);
+  expect(errors).toEqual([]);
+
+  // A frame of a particles move of the deck: the live cards masked, every other card from its
+  // thumbnail (the target above), each drawn behind the effect layer and before it.
+  await vi.waitFor(
+    () => {
+      expect(backend.effects.ready('particles')).toBe(true);
+    },
+    { timeout: EFFECT_BUILD_TIMEOUT_MS },
+  );
+  const to = backend.createTarget(card.target, { mipmaps: true });
+  backend.frame((frame) => {
+    frame.pass(to, { clear: [0, 0, 1, 1] }, () => undefined);
+    frame.fadeBleed(to, card);
+    frame.generateMips(to);
+  });
+  backend.effects.prepare({
+    id: 'particles',
+    from: target,
+    to,
+    fromPose: HALF_CARD,
+    toPose: QUARTER_CARD,
+    camera: () => CARDS_CAMERA,
+    frame: card,
+    stage: CARDS_STAGE,
+    seed: 0.5,
+  });
+  const thumbnail = { kind: 'face', face: target.texture, view: back, box: card.box } as const;
+  const draws: CardDraw[] = [
+    { ...thumbnail, view: face, opacity: 1, glow: RED_GLOW, mask: 'from' },
+    { ...thumbnail, face: to.texture, opacity: 1, glow: NO_GLOW, mask: 'to' },
+    ...Array.from({ length: LARGE_DECK_CARDS - 2 }, () => ({
+      ...thumbnail,
+      opacity: 1,
+      glow: NO_GLOW,
+    })),
+  ];
+  backend.frame((frame) => {
+    frame.effect(0.5);
+    frame.pass('canvas', { clear: OPAQUE_BLACK }, (pass) => {
+      pass.effect(0.5, draws, CARDS_STAGE);
+    });
+  });
+  backend.effects.release();
+  await device.queue.onSubmittedWorkDone();
   expect(errors).toEqual([]);
 });
 

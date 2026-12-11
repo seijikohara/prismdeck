@@ -8,7 +8,8 @@
  * The page move `particles` draws an effect (`effects/matter/`): prepared once as a move
  * starts (`effects`), simulated and drawn into an effect layer by each frame of the move
  * (`FrameRecorder.effect`), and composited among the move's cards by depth
- * (`PassRecorder.effect`), the live cards hiding the cells that are not on them.
+ * (`PassRecorder.effect`), the live cards hiding the cells that are not on them and fading
+ * those that no particle carries.
  *
  * Textures and targets hold their top in row 0. Colors are premultiplied by alpha.
  */
@@ -129,6 +130,12 @@ export interface EffectHost {
   prepare(state: EffectState): void;
   /** After the move ends: no frame records the effect any more. */
   release(): void;
+  /**
+   * Frees what the effects keep from one move to the next (their buffers, their cell maps and
+   * the effect layer), keeping their pipelines, and ends the move that runs as `release` does.
+   * The next `prepare` makes what it needs anew. The stage calls it while the tab is hidden.
+   */
+  free(): void;
 }
 
 export interface StageBackend {
@@ -155,6 +162,14 @@ export interface StageBackend {
    * `onError`.
    */
   setBackground(background: BackgroundId): void;
+  /**
+   * Readies the frames to draw a deck of `cards` cards (every step card of every slide,
+   * thumbnails included), each twice as a particles move draws it (`PassRecorder.effect`), as a
+   * deck update asks: what the frames push their draws' uniforms into grows when it holds less,
+   * and never shrinks. A restored device holds what the count set last asks. Only outside a
+   * frame.
+   */
+  setCardCount(cards: number): void;
   /**
    * Whether the pipeline of screen-space transition `id` is built, so that a move can draw it
    * (`PassRecorder.transition`). The pipelines build after the still frame's; false until then
@@ -194,7 +209,10 @@ export interface StageBackend {
    * a pipeline of the new device fails to build.
    */
   restore(): Promise<boolean>;
-  /** Unconfigures the canvas and destroys the device in a task of its own. */
+  /**
+   * Frees the effects' buffers and textures, unconfigures the canvas and destroys the device,
+   * in a task of its own.
+   */
   dispose(): void;
 }
 
@@ -225,6 +243,18 @@ export interface FrameRecorder {
   effect(t: number): void;
 }
 
+/**
+ * What `PassRecorder.composite` throws for a source that is the target its pass renders into:
+ * WebGPU lets no pass read a texture it renders into, so the frame stops before its submit.
+ */
+export class SelfCompositeError extends Error {
+  override readonly name = 'SelfCompositeError';
+
+  constructor() {
+    super('A pass composited the target it renders into, which WebGPU does not allow');
+  }
+}
+
 export interface CompositeOptions {
   /** 0..1; 1 when omitted. */
   readonly opacity?: number;
@@ -240,7 +270,8 @@ export interface PassRecorder {
    * Draws `source` into `box` (target CSS px, or local CSS px through `options.transform`) of
    * the pass's target, which is `css` CSS px, blending over what the target holds. `uv` is the
    * texture coordinate of the box's far corner. Draws nothing while the pipeline of a still
-   * frame format is not built yet.
+   * frame format is not built yet. Throws SelfCompositeError when `source` is the target the
+   * pass renders into, a Target or its texture.
    */
   composite(
     source: GPUTexture | Target,
@@ -286,10 +317,11 @@ export interface PassRecorder {
    * Draws `draws` as `cards` does, among the effect layer the frame recorded
    * (`FrameRecorder.effect`) by depth, pixel by pixel: each card's fragments behind the layer's
    * matter, the layer, compressed toward its cap by `tone` (`schedule.ts` toneWeight), then
-   * the cards' other fragments. A face with a `mask` hides the cells that are not on its card.
-   * Only into the canvas: a pass into a target throws, and so does a frame that recorded no
-   * effect. Also throws while a pipeline it needs is not built, so the caller draws it only
-   * while `EffectHost.ready` is true.
+   * the cards' other fragments. A face with a `mask` hides the cells that are not on its card,
+   * and fades those that no particle carries off it or onto it (`effects/matter/cells.ts`
+   * cellOpacity). Only into the canvas: a pass into a target throws, and so does a frame that
+   * recorded no effect. Also throws while a pipeline it needs is not built, so the caller draws
+   * it only while `EffectHost.ready` is true.
    */
   effect(tone: number, draws: readonly CardDraw[], css: CssSize): void;
 }

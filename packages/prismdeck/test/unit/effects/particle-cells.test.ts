@@ -6,6 +6,7 @@ import {
   particleCount,
   particleGrid,
   pcgHash,
+  rankCarried,
   sideRank,
 } from '../../../src/runtime/effects/matter/particle-cells.ts';
 import { mulberry32 } from '../../../src/runtime/deck/picker.ts';
@@ -78,4 +79,38 @@ test('the ranks divide exactly in 32 bits below 2^23 and give every cell one pri
   }
   expect(primaries.size).toBe(m);
   expect([...primaries.values()].every((count) => count === 1)).toBe(true);
+});
+
+/** The ranks on a side of `m` visible cells that a particle of `n` leaves or lands on. */
+function ranksReached(m: number, n: number): Set<number> {
+  return new Set(Array.from({ length: n }, (_, k) => sideRank(k, m, n).rank));
+}
+
+test('a rank is carried when a particle leaves or lands on it, every rank while the particles suffice', () => {
+  for (const [m, n] of [
+    [5, 2],
+    [7, 7],
+    [3, 10],
+    [1234, 1000],
+    [999, 1],
+    [1000, 999],
+  ] as const) {
+    const reached = ranksReached(m, n);
+    const carried = Array.from({ length: m }, (_, rank) => rankCarried(rank, m, n));
+    expect(carried, `${m} cells, ${n} particles`).toEqual(
+      Array.from({ length: m }, (_, rank) => reached.has(rank)),
+    );
+  }
+  // A full stage of visible cells, thinned to MAX_PARTICLES: as many carried as particles.
+  const m = 365_000;
+  const reached = ranksReached(m, MAX_PARTICLES);
+  let carried = 0;
+  for (let rank = 0; rank < m; rank += 1) {
+    const isCarried = rankCarried(rank, m, MAX_PARTICLES);
+    if (isCarried !== reached.has(rank)) {
+      throw new Error(`rank ${rank} of ${m}: carried ${isCarried}`);
+    }
+    carried += isCarried ? 1 : 0;
+  }
+  expect(carried).toBe(MAX_PARTICLES);
 });

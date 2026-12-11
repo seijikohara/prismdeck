@@ -7,7 +7,12 @@ import {
   stubNavigatorGpu,
 } from '../../fakes/gpu.ts';
 import type { BackgroundId } from '../../../src/deck-data.ts';
-import type { FrameRecorder, StageBackend, Target } from '../../../src/runtime/stage/backend.ts';
+import {
+  type FrameRecorder,
+  SelfCompositeError,
+  type StageBackend,
+  type Target,
+} from '../../../src/runtime/stage/backend.ts';
 import type { AccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
 import { CENTER } from '../../../src/runtime/stage/background-motion.ts';
 import {
@@ -17,6 +22,7 @@ import {
   type CardTargetPair,
   cardFrame,
 } from '../../../src/runtime/stage/space/card-pass.ts';
+import { effectLayerSize } from '../../../src/runtime/effects/matter/layer.ts';
 import { studioOf } from '../../../src/runtime/stage/space/studio.ts';
 import { thumbnailFrame } from '../../../src/runtime/stage/space/thumbnails.ts';
 import {
@@ -44,6 +50,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The cards of the decks the backends below draw, thumbnails included, unless a test says. */
+const DECK_CARDS = 3;
+/** A deck of more cards than 1,024 uniform blocks hold the draws of in a particles move. */
+const LARGE_DECK_CARDS = 600;
+
 /** A backend of an aurora deck on `gpus` (the first, then one per restore). */
 async function backendOn(...gpus: readonly (Gpu | null)[]) {
   return backendDrawing('aurora', ...gpus);
@@ -54,6 +65,17 @@ async function backendOn(...gpus: readonly (Gpu | null)[]) {
  * callbacks.
  */
 async function backendDrawing(background: BackgroundId, ...gpus: readonly (Gpu | null)[]) {
+  return backendOfDeck({ background, cards: DECK_CARDS }, gpus);
+}
+
+/**
+ * A backend of a deck of `deck.cards` cards drawing `deck.background` on `gpus` (the first,
+ * then one per restore) with spies as its callbacks.
+ */
+async function backendOfDeck(
+  deck: { readonly background: BackgroundId; readonly cards: number },
+  gpus: readonly (Gpu | null)[],
+) {
   stubNavigatorGpu(...gpus);
   const context = gpus[0]?.context;
   if (context === undefined) {
@@ -62,7 +84,8 @@ async function backendDrawing(background: BackgroundId, ...gpus: readonly (Gpu |
   const onLost = vi.fn<() => void>();
   const onError = vi.fn<(error: unknown) => void>();
   const backend = await createWebgpuBackend(fakeCanvas(context), {
-    background,
+    background: deck.background,
+    cards: deck.cards,
     onLost,
     onError,
   });
@@ -122,6 +145,7 @@ test('resolves null without an adapter', async () => {
   const { gpu } = fakeGpu();
   const backend = await createWebgpuBackend(fakeCanvas(gpu.context), {
     background: 'aurora',
+    cards: DECK_CARDS,
     onLost: () => undefined,
     onError: () => undefined,
   });
@@ -193,6 +217,38 @@ test('composites a target into another target, and fills a target’s mip chain'
       (level) => `render prismdeck mip level into prismdeck target 64×32@${level} clear`,
     ),
   );
+});
+
+test('a pass that composites the target it renders into throws SelfCompositeError and submits nothing', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend, onError } = await backendOn(gpu);
+  await backend.ready;
+  const target = backend.createTarget({ width: 64, height: 32 });
+  const other = backend.createTarget({ width: 64, height: 32 });
+  for (const source of [target, target.texture]) {
+    const start = calls.log.length;
+    expect(() => {
+      backend.frame((frame) => {
+        frame.pass(target, 'keep', (pass) => {
+          pass.composite(source, BOX, WHOLE, CSS);
+        });
+      });
+    }).toThrow(SelfCompositeError);
+    expect(drawLines(calls, start).filter((line) => line.startsWith('submit'))).toEqual([]);
+  }
+  // Another target, and the target into the canvas, composite as before.
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.pass(target, 'keep', (pass) => {
+      pass.composite(other, BOX, WHOLE, CSS);
+    });
+    frame.pass('canvas', { clear: BLACK }, (pass) => {
+      pass.composite(target, BOX, WHOLE, CSS);
+    });
+  });
+  expect(drawLines(calls, start).filter((line) => line === '  draw 4')).toHaveLength(2);
+  expect(drawLines(calls, start)).toContain('submit 1');
+  expect(onError).not.toHaveBeenCalled();
 });
 
 test('leaves out the draws into an hdr target until its pipelines are built', async () => {
@@ -1001,13 +1057,13 @@ function cardTargets(backend: StageBackend, card: CardFrame): CardTargetPair {
 }
 
 /**
- * A backend on a fake GPU, watched, with every transition and effect built, showing the
- * snapshot of `shown` at rest; `next` is uploaded, never drawn yet.
+ * A backend of a deck of `cards` cards on a fake GPU, watched, with every transition and
+ * effect built, showing the snapshot of `shown` at rest; `next` is uploaded, never drawn yet.
  */
-async function stageAtRest() {
-  const { gpu } = fakeGpu();
+async function stageAtRest(cards = DECK_CARDS) {
+  const { gpu, calls } = fakeGpu();
   const watch = watchMakers(gpu);
-  const { backend } = await backendOn(gpu);
+  const { backend } = await backendOfDeck({ background: 'aurora', cards }, [gpu]);
   await backend.ready;
   await vi.waitFor(() => {
     expect(backend.effects.ready('particles')).toBe(true);
@@ -1016,7 +1072,7 @@ async function stageAtRest() {
   const shown = uploaded(backend, drawable('shown'));
   const next = uploaded(backend, drawable('next'));
   drawFrame(backend, shown);
-  return { backend, watch, shown, next };
+  return { backend, watch, shown, next, gpu, calls };
 }
 
 type MovingStage = Awaited<ReturnType<typeof stageAtRest>>;
@@ -1139,6 +1195,44 @@ test.each([
   },
 );
 
+test('a particles move after the effect’s storage was freed makes it anew outside its frames', async () => {
+  const stage = await stageAtRest();
+  const { backend } = stage;
+  const card = cardFrame(MOVE_CSS, 1);
+  const targets = cardTargets(backend, card);
+  particlesMove(stage, targets, card);
+  const { calls } = stage;
+  const start = calls.log.length;
+  backend.effects.free();
+  expect(drawLines(calls, start)).toContain('destroy particles counts');
+  expect(drawLines(calls, start)).toContain('destroy particles links');
+  expect(backend.effects.ready('particles')).toBe(true);
+  expect(particlesMove(stage, targets, card)).toEqual(NOTHING_IN_PARTICLES);
+});
+
+test('dispose frees the effect’s storage and its layer, then destroys the device', async () => {
+  const stage = await stageAtRest();
+  const { backend, calls } = stage;
+  const card = cardFrame(MOVE_CSS, 1);
+  const layer = effectLayerSize(card);
+  particlesMove(stage, cardTargets(backend, card), card);
+  vi.useFakeTimers();
+  const start = calls.log.length;
+  backend.dispose();
+  vi.runAllTimers();
+  const disposed = drawLines(calls, start);
+  const device = disposed.indexOf('destroy device');
+  expect(device).toBeGreaterThanOrEqual(0);
+  const freed = [
+    'destroy particles counts',
+    'destroy particles links',
+    `destroy prismdeck effect layer ${layer.width}×${layer.height}`,
+    `destroy prismdeck effect layer ${layer.width}×${layer.height} depth`,
+  ];
+  // Each is freed, before the device goes.
+  expect(freed.filter((line) => !disposed.slice(0, device).includes(line))).toEqual([]);
+});
+
 test('a move that shows a thumbnail for the first time makes no GPU object in its frames', async () => {
   const stage = await stageAtRest();
   const { backend } = stage;
@@ -1158,6 +1252,129 @@ test('a move that shows a thumbnail for the first time makes no GPU object in it
     pass.composite(shelf, { ...thumbnailCard.bleedPx, ...MOVE_CSS }, WHOLE, thumbnailCard.css);
   });
   expect(particlesMove(stage, targets, card, [another.texture])).toEqual(NOTHING_IN_PARTICLES);
+});
+
+/**
+ * The texture of a thumbnail captured at rest from a slide on the shelf, readied as a card's
+ * face, as the stage captures one.
+ */
+function capturedThumbnail(stage: MovingStage): GPUTexture {
+  const { backend } = stage;
+  const studio = studioOf(backend);
+  const shelf = uploaded(backend, drawable('shelf'));
+  const card = thumbnailFrame(MOVE_CSS, 4);
+  const thumbnail = studio.createTarget(card.target);
+  studio.compose(thumbnail, card, (pass) => {
+    pass.composite(shelf, { ...card.bleedPx, ...MOVE_CSS }, WHOLE, card.css);
+  });
+  return thumbnail.texture;
+}
+
+/** The draws of split faces (thumbnails among an effect layer) logged from `start` on. */
+function splitFaceDraws(stage: MovingStage, start: number): number {
+  return drawLines(stage.calls, start).filter((line) =>
+    line.startsWith('  pipeline card split face'),
+  ).length;
+}
+
+test('a particles move of a deck of 600 cards draws every thumbnail behind its layer and before it', async () => {
+  const stage = await stageAtRest(LARGE_DECK_CARDS);
+  const thumbnail = capturedThumbnail(stage);
+  const card = cardFrame(MOVE_CSS, 1);
+  const others = Array.from({ length: LARGE_DECK_CARDS - 2 }, () => thumbnail);
+  const start = stage.calls.log.length;
+  expect(particlesMove(stage, cardTargets(stage.backend, card), card, others)).toEqual(
+    NOTHING_IN_PARTICLES,
+  );
+  // Three frames, each drawing every other card twice.
+  expect(splitFaceDraws(stage, start)).toBe(3 * 2 * others.length);
+});
+
+test('a deck update that adds cards grows the uniform ring and remakes its bind groups outside the frames', async () => {
+  const stage = await stageAtRest();
+  const { backend, gpu, watch, shown, next } = stage;
+  const card = cardFrame(MOVE_CSS, 1);
+  const targets = cardTargets(backend, card);
+  const thumbnail = capturedThumbnail(stage);
+  backend.frame((frame) => {
+    compose(frame, targets.from, card, shown);
+    compose(frame, targets.to, card, next);
+  });
+  backend.effects.prepare({
+    id: 'particles',
+    ...targets,
+    fromPose: MOVE_POSE,
+    toPose: MOVE_POSE,
+    camera: () => MOVE_POSE,
+    frame: card,
+    stage: MOVE_CSS,
+    seed: 0.5,
+  });
+  // The deck grows while a move runs, between two of its frames.
+  const buffers = vi.spyOn(gpu.device, 'createBuffer');
+  const groups = vi.spyOn(gpu.device, 'createBindGroup');
+  const groupsBefore = groups.mock.calls.length;
+  const made = watch.during(() => {
+    backend.setCardCount(LARGE_DECK_CARDS);
+  });
+  expect(made.filter((line) => line.startsWith('createBuffer'))).toEqual([
+    'createBuffer prismdeck uniforms',
+  ]);
+  expect(made.filter((line) => line.startsWith('createBindGroup')).toSorted()).toEqual(
+    [
+      'prismdeck composite frame',
+      'prismdeck background aurora',
+      'prismdeck hero slab',
+      'prismdeck hero glyph',
+      'prismdeck glyph field',
+      'card face frame',
+      'card back frame',
+      'card bleed frame',
+      // The cards among the layer of the move that runs.
+      'card masked face frame',
+      'card split face frame',
+      'card split back frame',
+      'prismdeck transition frame',
+      'effect layer composite frame',
+    ]
+      .map((label) => `createBindGroup ${label}`)
+      .toSorted(),
+  );
+  // Each group it made binds the new ring at binding 0.
+  const ring: unknown = buffers.mock.results.at(-1)?.value;
+  const elsewhere = groups.mock.calls.slice(groupsBefore).filter(([descriptor]) => {
+    const block = [...descriptor.entries].find(({ binding }) => binding === 0)?.resource;
+    return Reflect.get(Object(block), 'buffer') !== ring;
+  });
+  expect(elsewhere.map(([descriptor]) => descriptor.label)).toEqual([]);
+  const others = Array.from({ length: LARGE_DECK_CARDS - 2 }, () => thumbnail);
+  const draws = [
+    faceOf(targets.from.texture, 'from'),
+    faceOf(targets.to.texture, 'to'),
+    ...others.map((face) => faceOf(face)),
+  ];
+  const start = stage.calls.log.length;
+  expect(
+    watch.during(() => {
+      backend.frame((frame) => {
+        frame.effect(0.5);
+        frame.pass('canvas', { clear: BLACK }, (pass) => {
+          pass.effect(0.5, draws, MOVE_CSS);
+        });
+      });
+    }),
+  ).toEqual([]);
+  expect(splitFaceDraws(stage, start)).toBe(2 * others.length);
+  backend.effects.release();
+  // A smaller deck keeps the ring; a later move prepares its groups of the new ring.
+  expect(
+    watch.during(() => {
+      backend.setCardCount(DECK_CARDS);
+    }),
+  ).toEqual([]);
+  const later = stage.calls.log.length;
+  expect(particlesMove(stage, targets, card, others)).toEqual(NOTHING_IN_PARTICLES);
+  expect(splitFaceDraws(stage, later)).toBe(3 * 2 * others.length);
 });
 
 test('a screen-space move makes no GPU object in its frames', async () => {

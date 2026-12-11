@@ -94,6 +94,37 @@ test('the host refuses to prepare an effect that is not ready and to record with
   expect(() => host.record(encoder, 0.5)).toThrow('without being prepared');
 });
 
+test('free() ends the move and frees the effect’s storage and the layer, which the next move makes anew', async () => {
+  const { gpu, calls, host, retired } = hostOn();
+  await host.build();
+  const state = effectState(gpu);
+  const layer = effectLayerSize(state.frame);
+  const layerTextures = [
+    `prismdeck effect layer ${layer.width}×${layer.height}`,
+    `prismdeck effect layer ${layer.width}×${layer.height} depth`,
+  ];
+  host.prepare(state);
+  const start = calls.log.length;
+  host.free();
+  const freed = calls.log.slice(start);
+  for (const buffer of ['particles uniforms', 'particles counts', 'particles', 'particles links']) {
+    expect(freed).toContain(`destroy ${buffer}`);
+  }
+  expect(freed.some((line) => line.startsWith('destroy particles cell map'))).toBe(true);
+  expect(retired).toEqual(layerTextures);
+  expect(() => host.record(gpu.device.createCommandEncoder(), 0.5)).toThrow(
+    'without being prepared',
+  );
+  // The pipelines stay: the next move prepares at once and makes what it needs anew.
+  expect(host.ready('particles')).toBe(true);
+  const again = calls.log.length;
+  host.prepare(state);
+  const remade = calls.log.slice(again);
+  expect(remade).toContain('buffer particles counts');
+  expect(remade).toEqual(expect.arrayContaining(layerTextures.map((label) => `texture ${label}`)));
+  expect(host.record(gpu.device.createCommandEncoder(), 0.5).cards.progress).toBe(0.5);
+});
+
 test('the host records the steps, then the layer, and ends the move on release', async () => {
   const { gpu, calls, host } = hostOn();
   await host.build();

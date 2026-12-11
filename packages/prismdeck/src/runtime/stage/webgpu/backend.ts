@@ -16,6 +16,8 @@
  * are made outside the frames: a mipmapped target's chain as the target is made, a snapshot's
  * composite group as it is copied, a card face's group by `prepareCards`. `setBackground`
  * builds the pipeline of another background and draws it once built, as a deck update asks.
+ * The uniform ring (`uniforms.ts`) holds what a frame of the deck's cards pushes
+ * (frameUniformBlocks); `setCardCount` grows it for a deck update that adds cards.
  *
  * A lost device (`device.lost`, unless the backend destroyed it) takes the pipelines, the
  * targets and the element textures with it: drawing stops and `onLost` callbacks run.
@@ -23,20 +25,21 @@
  * pipelines again; the stage then uploads its elements again. An error the device reports
  * later (an uncaptured error, a failed target allocation) goes to the `onError` callbacks.
  * GPU objects that a frame being recorded may use are destroyed after its submit
- * (Retirement), and the device in a task of its own, outside any `paint` event: Chrome 158
- * survives `device.destroy()` inside a `paint` handler, and the separate task keeps the
- * backend safe should a later version not. Frames are timed where the device has timestamp
- * queries (`timer.ts`).
+ * (Retirement); on `dispose()` the effects' buffers and textures, then the device, go in a task
+ * of its own, outside any `paint` event: Chrome 158 survives `device.destroy()` inside a
+ * `paint` handler, and the separate task keeps the backend safe should a later version not.
+ * Frames are timed where the device has timestamp queries (`timer.ts`).
  */
-import type {
-  EffectHost,
-  EffectState,
-  ElementTextureStore,
-  FrameRecorder,
-  PassRecorder,
-  StageBackend,
-  Target,
-  TargetOptions,
+import {
+  type EffectHost,
+  type EffectState,
+  type ElementTextureStore,
+  type FrameRecorder,
+  type PassRecorder,
+  SelfCompositeError,
+  type StageBackend,
+  type Target,
+  type TargetOptions,
 } from '../backend.ts';
 import type { BackgroundId } from '../../../deck-data.ts';
 import { type EffectFrame, GpuEffectHost } from '../../effects/matter/host.ts';
@@ -54,8 +57,26 @@ import { LDR_FORMAT, createTargetTexture, gpuElementTextures, targetFormat } fro
 import { GpuTimer, type TimedFrame } from './timer.ts';
 import { UniformRing } from './uniforms.ts';
 
-/** Uniform blocks a frame can push at most, each at its own aligned offset. */
-const UNIFORM_BLOCKS_PER_FRAME = 1024;
+/**
+ * Uniform blocks one card's draws push in a frame at most: a particles move draws every card
+ * twice, behind its effect layer and before it (PassRecorder.effect).
+ */
+const UNIFORM_BLOCKS_PER_CARD = 2;
+/**
+ * Uniform blocks a frame pushes besides its cards' draws, with room to spare. The draws of a
+ * frame besides its cards push 13 at most: a screen-space move's frame draws two views, each
+ * the background, its composite, a hero with its glyph's field (3) and a step, then the
+ * transition.
+ */
+const UNIFORM_BLOCKS_BESIDE_CARDS = 64;
+
+/**
+ * The uniform blocks, each at its own aligned offset, that a frame of a deck of `cards` cards
+ * (every step card of every slide, thumbnails included) pushes at most.
+ */
+function frameUniformBlocks(cards: number): number {
+  return UNIFORM_BLOCKS_BESIDE_CARDS + UNIFORM_BLOCKS_PER_CARD * cards;
+}
 
 /** What `createWebgpuBackend` tells the stage about. */
 export interface WebgpuBackendOptions {
@@ -64,6 +85,11 @@ export interface WebgpuBackendOptions {
    * background `resolveBackground` picks from the `background` setting and the deck seed.
    */
   readonly background: BackgroundId;
+  /**
+   * The deck's cards, thumbnails included: the uniform ring holds what a frame that draws
+   * every card pushes (frameUniformBlocks). `setCardCount` grows it for a deck update.
+   */
+  readonly cards: number;
   /** Called once each time the device is lost; `restore()` brings drawing back. */
   readonly onLost: () => void;
   /** Called with an error the device reports later; the stage cannot go on drawing. */
@@ -91,22 +117,28 @@ interface OwnTarget {
   readonly view: GPUTextureView;
 }
 
-/** What the passes of every device share: the backend's store, its background, its retirement. */
+/**
+ * What the passes of every device share: the backend's store, its background, the deck's cards,
+ * its retirement.
+ */
 interface StateInputs {
   readonly store: ElementTextureStore;
   readonly background: BackgroundId;
+  readonly cards: number;
   readonly retire: (texture: GPUTexture) => void;
   /** Hands an error the device of the state reports later to the `onError` callbacks. */
   readonly report: (device: GPUDevice, error: unknown) => void;
 }
 
+/** The bytes of the uniform ring of `device` for a deck of `cards` cards. */
+function ringBytes(device: GPUDevice, cards: number): number {
+  return frameUniformBlocks(cards) * device.limits.minUniformBufferOffsetAlignment;
+}
+
 function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
   const { device } = gpu;
   const pipelines = new PipelineCache(device);
-  const uniforms = new UniformRing(
-    device,
-    UNIFORM_BLOCKS_PER_FRAME * device.limits.minUniformBufferOffsetAlignment,
-  );
+  const uniforms = new UniformRing(device, ringBytes(device, inputs.cards));
   const cards = new CardsPass(gpu, pipelines, uniforms);
   return {
     gpu,
@@ -172,6 +204,8 @@ class WebgpuBackend implements StageBackend {
   readonly #canvas: HTMLCanvasElement;
   /** The background the backend draws: the one it was made with, or the last one set. */
   #background: BackgroundId;
+  /** The deck's cards: the count it was made with, or the last one set. */
+  #cards: number;
   /**
    * The canvas's 'webgpu' context, kept past a lost device so that `dispose()` unconfigures it.
    * A canvas has one context of a kind, so every device of the backend configures this one.
@@ -200,6 +234,7 @@ class WebgpuBackend implements StageBackend {
   constructor(canvas: HTMLCanvasElement, gpu: Gpu, options: WebgpuBackendOptions) {
     this.#canvas = canvas;
     this.#background = options.background;
+    this.#cards = options.cards;
     this.#context = gpu.context;
     this.#lostCallbacks.push(options.onLost);
     this.#errorCallbacks.push(options.onError);
@@ -249,6 +284,9 @@ class WebgpuBackend implements StageBackend {
     release: () => {
       this.#state?.effects.release();
     },
+    free: () => {
+      this.#state?.effects.free();
+    },
   };
 
   onLost(callback: () => void): void {
@@ -288,9 +326,11 @@ class WebgpuBackend implements StageBackend {
     }
     // A task of its own: dispose may run inside a `paint` event (a failing paint hands over).
     // Without a device (lost, or `ready` failed) the canvas may still hold its configuration.
-    // A restore in progress unconfigures what it configured itself (#discard).
+    // A restore in progress unconfigures what it configured itself (#discard). The effects'
+    // buffers and textures go first, outside any frame being recorded.
     const context = this.#context;
     setTimeout(() => {
+      state?.effects.dispose();
       this.#retirement.flush();
       context.unconfigure();
       device?.destroy();
@@ -382,6 +422,15 @@ class WebgpuBackend implements StageBackend {
     }
   }
 
+  setCardCount(cards: number): void {
+    this.#passes.outside('setCardCount');
+    if (this.#recording) {
+      throw new Error('The card count is set outside a frame: the frame pushes into the ring');
+    }
+    this.#cards = cards;
+    this.#state?.uniforms.reserve(ringBytes(this.#state.gpu.device, cards));
+  }
+
   /**
    * Builds the pipeline of `background` on `state`, then draws it there unless another
    * background was set meanwhile or the device went. A failed build goes to `onError`.
@@ -448,6 +497,7 @@ class WebgpuBackend implements StageBackend {
     return {
       store: this.store,
       background: this.#background,
+      cards: this.#cards,
       retire: this.#retireTexture,
       report: (device, error) => {
         this.#reportFrom(device, error);
@@ -643,7 +693,7 @@ class WebgpuBackend implements StageBackend {
             ...(timestampWrites === undefined ? {} : { timestampWrites }),
           });
           try {
-            draw(this.#passRecorder(state, pass, format, size, target === 'canvas', effect));
+            draw(this.#passRecorder(state, pass, target, format, size, effect));
           } finally {
             pass.end();
           }
@@ -681,23 +731,28 @@ class WebgpuBackend implements StageBackend {
   }
 
   /**
-   * The recorder of one pass into a target of `format` and `size` texels, or the canvas, in a
-   * frame that recorded `effect` (FrameRecorder.effect) or none.
+   * The recorder of one pass into `target` (a target or the canvas) of `format` and `size`
+   * texels, in a frame that recorded `effect` (FrameRecorder.effect) or none.
    */
   #passRecorder(
     state: DeviceState,
     pass: GPURenderPassEncoder,
+    target: Target | 'canvas',
     format: GPUTextureFormat,
     size: TexelSize,
-    canvas: boolean,
     effect: EffectFrame | null,
   ): PassRecorder {
+    const canvas = target === 'canvas';
     return {
       composite: (source, box, uv, css, options = {}) => {
         if (isTarget(source)) {
           this.#own(source);
         }
         const texture = isTarget(source) ? source.texture : source;
+        if (!canvas && texture === target.texture) {
+          // Recorded, the draw would reach the GPU as a validation error that fails the stage.
+          throw new SelfCompositeError();
+        }
         state.composite.draw(pass, format, texture, box, uv, css, options);
       },
       background: (timeMs, accent, pointer) => {

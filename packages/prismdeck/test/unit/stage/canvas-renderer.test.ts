@@ -368,6 +368,7 @@ function fakeBackend() {
     ),
     deleteTarget: vi.fn<(target: Target) => void>(),
     setBackground: vi.fn<(background: BackgroundId) => void>(),
+    setCardCount: vi.fn<(cards: number) => void>(),
     transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
     prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
     /** Notes the frames recorded so far as it readies `faces`. */
@@ -378,6 +379,7 @@ function fakeBackend() {
       ready: vi.fn<(id: 'particles') => boolean>(() => effectsReady),
       prepare: vi.fn<(state: EffectState) => void>(),
       release: vi.fn<() => void>(),
+      free: vi.fn<() => void>(),
     },
     frame(record: (frame: FrameRecorder) => void) {
       const frame: RecordedFrame = { passes: [], effects: [] };
@@ -872,6 +874,36 @@ test('a particles move prepares its effect before its first frame and draws the 
   expect(lastFrameView(backend)).toEqual(view(2));
 });
 
+test('a hidden tab ends the particles move and frees the effect’s storage, which the next move prepares anew', async () => {
+  effectsReady = true;
+  const { renderer, backend } = await mounted({
+    params: { transition: 'particles', freeze: 0.5 },
+  });
+  const { effects } = backend.backend;
+  const done = renderer.show(view(2), 'page');
+  await vi.waitFor(() => {
+    expect(backend.frames.filter(drewEffect).length).toBeGreaterThan(0);
+  });
+  expect(effects.free).not.toHaveBeenCalled();
+  setHidden(true);
+  await done;
+  expect(effects.release).toHaveBeenCalledTimes(1);
+  expect(effects.free).toHaveBeenCalledTimes(1);
+  // Freed once no frame draws the move any more.
+  const [released = 0] = effects.release.mock.invocationCallOrder;
+  const [freed = 0] = effects.free.mock.invocationCallOrder;
+  expect(freed).toBeGreaterThan(released);
+
+  setHidden(false);
+  expect(effects.free).toHaveBeenCalledTimes(1);
+  const next = renderer.show(view(1), 'page');
+  await vi.waitFor(() => {
+    expect(effects.prepare).toHaveBeenCalledTimes(2);
+  });
+  setHidden(true);
+  await next;
+});
+
 test('a particles move whose effect is not ready flies the plain swoop camera', async () => {
   const { renderer, backend } = await mounted({ params: { transition: 'particles' } });
   const framesBefore = backend.frames.length;
@@ -1095,6 +1127,17 @@ test('a deck update passes a changed background to the backend, unless ?bg= name
   expect(named.backend.backend.setBackground).not.toHaveBeenCalled();
 });
 
+test('the backend is made for the deck’s cards, and a deck update sets the new deck’s count', async () => {
+  // Five step cards: two of the first slide, one of each other.
+  const { renderer, backend } = await mounted();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the stage passed
+  expect((made.options as WebgpuBackendOptions).cards).toBe(5);
+  const { setCardCount } = backend.backend;
+  expect(setCardCount).not.toHaveBeenCalled();
+  await renderer.updateDeck(makeDeck([{ steps: 3 }, { steps: 2 }, {}, {}, {}, {}]), view(0));
+  expect(setCardCount.mock.calls).toEqual([[9]]);
+});
+
 test('a deck update during the font prefetch prefetches the new deck, then captures thumbnails', async () => {
   const loads = installPrefetchFonts();
   const start = vi.spyOn(Thumbnails.prototype, 'start');
@@ -1215,6 +1258,19 @@ test('a lost device that is not restored within 5000 ms of visible time fails ov
   const [error] = fail.mock.calls[0] ?? [];
   expect(error).toBeInstanceOf(Error);
   expect(error).not.toBeInstanceOf(FallbackRequested);
+});
+
+test('a device lost again during a restore restarts the 5000 ms countdown', async () => {
+  const { backend, fail } = await mounted();
+  vi.useFakeTimers();
+  backend.lose();
+  vi.advanceTimersByTime(CONTEXT_RESTORE_TIMEOUT_MS - 100);
+  backend.lose();
+  // The first loss's deadline passes; the second loss has 100 ms of its 5000 ms behind it.
+  vi.advanceTimersByTime(CONTEXT_RESTORE_TIMEOUT_MS - 1);
+  expect(fail).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(fail).toHaveBeenCalledTimes(1);
 });
 
 test('a viewport below 1024x640 requests the fallback', async () => {
