@@ -19,3 +19,17 @@ test('the notice holds UNSUPPORTED_NOTICE and one README link, and replaces the 
   expect(root.querySelector('canvas')).toBeNull();
   expect(root.textContent).toBe(UNSUPPORTED_NOTICE + UNSUPPORTED_README_LINK_TEXT);
 });
+
+test('builds the notice with the elements of the root’s document', () => {
+  const other = document.implementation.createHTMLDocument('');
+  const root = other.createElement('div');
+  other.body.append(root);
+  const created = vi.spyOn(document, 'createElement');
+  try {
+    showNotice(root);
+    expect(created).not.toHaveBeenCalled();
+    expect(root.querySelector('main.notice a')).not.toBeNull();
+  } finally {
+    created.mockRestore();
+  }
+});

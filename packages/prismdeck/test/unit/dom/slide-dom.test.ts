@@ -8,6 +8,7 @@ import {
   stepElements,
 } from '../../../src/runtime/dom/slide-dom.ts';
 import { makeDeck } from '../deck/decks.ts';
+import { openOtherWindow } from '../other-window.ts';
 import { cssRules, customProperties, readStyle } from '../styles/css-rules.ts';
 
 /** A `default` slide at index 1 with one step; `change` overrides any field. */
@@ -30,6 +31,23 @@ function slide(change: Partial<SlideData> = {}): SlideData {
 
 const deck: DeckData = { ...makeDeck([{}, {}, {}]), lang: 'en-GB' };
 
+test('builds the slide with the document it is given, such as the document of an iframe', async () => {
+  const other = openOtherWindow();
+  try {
+    const otherDocument = other.view.document;
+    const root = renderSlide(
+      slide({ steps: ['<h1>Small</h1>', '<p>x</p>'], slabHtml: 'Fail small.' }),
+      deck,
+      'keynote',
+      otherDocument,
+    );
+    const elements = [root, ...root.querySelectorAll('*')];
+    expect(elements.filter((element) => element.ownerDocument !== otherDocument)).toEqual([]);
+  } finally {
+    await other.close();
+  }
+});
+
 test('renders a default slide with a hero card and body cards', () => {
   const root = renderSlide(
     slide({
@@ -40,6 +58,7 @@ test('renders a default slide with a hero card and body cards', () => {
     }),
     deck,
     'keynote',
+    document,
   );
   expect(root.tagName).toBe('SECTION');
   expect(root.classList.contains('page')).toBe(true);
@@ -67,6 +86,7 @@ test('the monolith variant draws the glyph and its echo; a slide without glyph h
     slide({ glyph: '小', slabHtml: 'Fail small.', steps: ['<h1>Small</h1>', '<p>Body</p>'] }),
     deck,
     'monolith',
+    document,
   );
   expect(withGlyph.dataset.layout).toBe('monolith');
   const glyph = withGlyph.querySelector('.step-hero .decor > .glyph');
@@ -81,11 +101,12 @@ test('the monolith variant draws the glyph and its echo; a slide without glyph h
     slide({ slabHtml: 'Fail small.', steps: ['<h1>Small</h1>', '<p>Body</p>'] }),
     deck,
     'monolith',
+    document,
   );
   expect(withoutGlyph.querySelector('.glyph, .glyph-echo, .decor, .slab')).toBeNull();
   expect(heroElement(withoutGlyph)).toBeNull();
 
-  const keynoteWithoutSlab = renderSlide(slide({ glyph: '小' }), deck, 'keynote');
+  const keynoteWithoutSlab = renderSlide(slide({ glyph: '小' }), deck, 'keynote', document);
   expect(keynoteWithoutSlab.querySelector('.slab-stage, .glyph')).toBeNull();
   expect(heroElement(keynoteWithoutSlab)).toBeNull();
 });
@@ -95,6 +116,7 @@ test('the cover shows the wordmark; the end slide shows the ring and recap tiles
     slide({ index: 0, layout: 'cover', title: 'Launch day', steps: ['<p>A short tour</p>'] }),
     deck,
     'keynote',
+    document,
   );
   expect(cover.dataset).toMatchObject({ slide: '1', kind: 'cover' });
   const title = cover.querySelector('.step-hero .cover-title');
@@ -113,6 +135,7 @@ test('the cover shows the wordmark; the end slide shows the ring and recap tiles
     slide({ index: 4, layout: 'end', title: 'Thanks', recap: true, steps: ['<h1>Questions</h1>'] }),
     recapDeck,
     'keynote',
+    document,
   );
   expect(end.dataset).toMatchObject({ slide: '5', kind: 'closing' });
   expect(end.querySelector('.step-hero .decor > .ring')).not.toBeNull();
@@ -131,13 +154,14 @@ test('the cover shows the wordmark; the end slide shows the ring and recap tiles
     slide({ index: 4, layout: 'end', recap: false }),
     recapDeck,
     'keynote',
+    document,
   );
   expect(noRecap.querySelector('.recap')).toBeNull();
   expect(stepElements(noRecap)).toHaveLength(1);
 });
 
 test('spectrum slides set --spectrum to a gradient of all nine colors', () => {
-  const root = renderSlide(slide({ layout: 'cover', spectrum: true }), deck, 'keynote');
+  const root = renderSlide(slide({ layout: 'cover', spectrum: true }), deck, 'keynote', document);
   const { spectrum } = PRESETS.neon.colors;
   expect(spectrum).toHaveLength(9);
   expect(root.style.getPropertyValue('--spectrum')).toBe(
@@ -171,6 +195,7 @@ test('a cover slide without the spectrum builds --spectrum and --grad from its a
     slide({ layout: 'cover', spectrum: false, accent: { a: '#00e5ff', b: '#ff2bd6' } }),
     deck,
     'keynote',
+    document,
   );
   expect(root.style.getPropertyValue('--acc-a')).toBe('#00e5ff');
   expect(root.style.getPropertyValue('--acc-b')).toBe('#ff2bd6');
@@ -184,6 +209,7 @@ test('setStep marks other steps inert', () => {
     slide({ steps: ['<h1>A</h1>', '<p>B</p>', '<p>C</p>'] }),
     deck,
     'keynote',
+    document,
   );
   const [first, second, third] = stepElements(root);
   expect(first?.inert).toBe(false);
@@ -201,8 +227,8 @@ test('setStep marks other steps inert', () => {
 
 test('each call builds a new element tree', () => {
   const data = slide({ glyph: '小' });
-  const one = renderSlide(data, deck, 'monolith');
-  const two = renderSlide(data, deck, 'monolith');
+  const one = renderSlide(data, deck, 'monolith', document);
+  const two = renderSlide(data, deck, 'monolith', document);
   expect(one).not.toBe(two);
   expect(heroElement(one)).not.toBe(heroElement(two));
 });

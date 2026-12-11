@@ -1,7 +1,10 @@
 /**
- * The deck's keyboard bindings. The caller decides whether a key reaches this map at all:
- * `Enter` and `Space` on a focused button, link or form control belong to that control.
+ * The deck's keyboard bindings. The caller decides whether a key reaches this map at all
+ * (`leavesKeyToTarget`): every key typed into a text field, a list box or editable content
+ * belongs to it, and `Enter` and `Space` on a focused button, link or form control belong to
+ * that control.
  */
+import { isElement } from '../dom/nodes.ts';
 
 export type Command =
   | 'next'
@@ -61,11 +64,57 @@ export function commandForKey(
 const SELF_ACTIVATING = 'button, a[href], input, textarea, select, summary, [contenteditable]';
 const ACTIVATION_KEYS: ReadonlySet<string> = new Set(['Enter', SPACE_KEY]);
 
-/** Whether `event` is Enter or Space on an element that acts on it, which keeps the key. */
-export function leavesKeyToTarget(event: Pick<KeyboardEvent, 'key' | 'target'>): boolean {
+/** Elements that take every key typed into them; an `input` takes them by its type. */
+const TEXT_ENTRY = 'textarea, select';
+const INPUT_TAG = 'input';
+const TYPE_ATTRIBUTE = 'type';
+/** `input` types without typed text; every other type, an unknown one included, takes text. */
+const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+const CONTENTEDITABLE_ATTRIBUTE = 'contenteditable';
+/** The `contenteditable` value that makes an element and its content not editable. */
+const NOT_EDITABLE = 'false';
+
+/**
+ * Whether `element` takes the keys typed into it: an `input` of a type with text, a
+ * `textarea`, a `select`, or content whose nearest `contenteditable` is not `false`.
+ */
+function takesText(element: Element): boolean {
+  if (element.matches(TEXT_ENTRY)) {
+    return true;
+  }
+  if (element.localName === INPUT_TAG) {
+    const type = element.getAttribute(TYPE_ATTRIBUTE)?.toLowerCase() ?? '';
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  const editable = element.closest(`[${CONTENTEDITABLE_ATTRIBUTE}]`);
   return (
-    ACTIVATION_KEYS.has(event.key) &&
-    event.target instanceof Element &&
-    event.target.closest(SELF_ACTIVATING) !== null
+    editable !== null &&
+    editable.getAttribute(CONTENTEDITABLE_ATTRIBUTE)?.toLowerCase() !== NOT_EDITABLE
+  );
+}
+
+/**
+ * Whether the target of `event` keeps the key: every key on an element that takes typed
+ * text, and Enter and Space on an element that acts on them.
+ */
+export function leavesKeyToTarget(event: Pick<KeyboardEvent, 'key' | 'target'>): boolean {
+  const { target } = event;
+  if (!isElement(target)) {
+    return false;
+  }
+  return (
+    takesText(target) ||
+    (ACTIVATION_KEYS.has(event.key) && target.closest(SELF_ACTIVATING) !== null)
   );
 }

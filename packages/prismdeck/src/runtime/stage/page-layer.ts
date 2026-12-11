@@ -51,7 +51,7 @@ export class PageLayer {
     this.slide = slide;
     this.variant = view.variant;
     this.#store = store;
-    this.root = renderSlide(slide, deck, view.variant);
+    this.root = renderSlide(slide, deck, view.variant, canvas.ownerDocument);
     this.steps = stepElements(this.root);
     this.hero = heroElement(this.root);
     for (const element of this.drawables) {

@@ -9,7 +9,18 @@ import type { Position } from '../deck/position.ts';
 import { report } from '../report.ts';
 
 export type SyncMessage =
-  | { readonly type: 'position'; readonly from: string; readonly position: Position }
+  | {
+      readonly type: 'position';
+      readonly from: string;
+      readonly position: Position;
+      /**
+       * Whether the sender reached `position` by a jump (Home, End, a hash change, or a pick
+       * from the presenter's slide list or step strip), which the other windows follow with
+       * the destination slide's effect. A message without the member, as a window of an
+       * earlier version posts, is no jump.
+       */
+      readonly jump: boolean;
+    }
   | { readonly type: 'variant'; readonly from: string; readonly variant: Variant }
   | { readonly type: 'hello'; readonly from: string };
 
@@ -84,10 +95,18 @@ function parseVariant(value: unknown): Variant | null {
   return VARIANTS.find((variant) => variant === value) ?? null;
 }
 
+/** The jump flag of a position message: false when missing, null when it is not a boolean. */
+function parseJump(value: unknown): boolean | null {
+  if (value === undefined) {
+    return false;
+  }
+  return typeof value === 'boolean' ? value : null;
+}
+
 /**
  * `data` as a sync message with only the members of its type, or null when it is not one:
  * an unknown type, a missing or empty sender id, a position that is not two non-negative
- * integers, or an unknown variant.
+ * integers, a jump flag that is not a boolean, or an unknown variant.
  */
 export function parseSyncMessage(data: unknown): SyncMessage | null {
   if (!isRecord(data) || typeof data.from !== 'string' || data.from === '') {
@@ -99,7 +118,8 @@ export function parseSyncMessage(data: unknown): SyncMessage | null {
       return { type: 'hello', from };
     case 'position': {
       const position = parsePosition(data.position);
-      return position === null ? null : { type: 'position', from, position };
+      const jump = parseJump(data.jump);
+      return position === null || jump === null ? null : { type: 'position', from, position, jump };
     }
     case 'variant': {
       const variant = parseVariant(data.variant);

@@ -17,7 +17,8 @@
  * Every step card of every slide stands in one 3D space (`space/arrangement.ts`), and a change
  * of view moves the camera from one card to the other (`space/flight-controller.ts`): within a
  * slide `step-descend`, a change of variant `card-flip`, into an `end` slide `grand-tour`,
- * otherwise a page move picked from the slide's `effect` (`moveForStep`, `pickPage`).
+ * otherwise a page move picked from a slide's `effect`: the later slide's for → and ← between
+ * adjacent slides, the destination slide's for a jump (`moveForStep`, `pickPage`).
  * `particles` flies the camera on the `swoop` arc and draws the particles effect
  * (`effects/matter/`): as the move starts, both live cards are composed and the effect is
  * prepared on them (`StageBackend.effects`); each frame records the effect's simulation and
@@ -36,8 +37,9 @@
  * and in the overview, the frame draws the background in the colors on the way, then every
  * card back to front: the live cards from card targets composed from their slides, the others
  * from thumbnails (`space/thumbnails.ts`). The overview (`O`) flies out to the deck's overview
- * camera with `overview-enter` and back in with `overview-leave`; pointer input does not reach
- * the slide during a move and in the overview.
+ * camera with `overview-enter` and back in with `overview-leave`; pointer input, presses and
+ * hovers alike, does not reach the slide during a move and in the overview, while the
+ * background still follows the pointer.
  *
  * A move ends at once on its destination when the document hides, the device is lost, the
  * stage changes its CSS size or the renderer is disposed. A lost device pauses drawing until
@@ -249,7 +251,12 @@ const REST_ENERGY = 0;
 /** The opacity of every card in the overview at rest. */
 const OVERVIEW_OPACITY = 1;
 
-/** Pointer input that does not reach the slide during a move and in the overview. */
+/**
+ * Pointer input that does not reach the slide during a move and in the overview: presses,
+ * clicks, and the moves, hovers, enters and leaves that would change the cursor and the hover
+ * state of a slide that is not on the screen. The canvas listens in the capture phase, which
+ * also receives the enter and leave events that do not bubble.
+ */
 const HELD_BACK_EVENTS: readonly string[] = [
   'pointerdown',
   'pointerup',
@@ -259,7 +266,24 @@ const HELD_BACK_EVENTS: readonly string[] = [
   'auxclick',
   'dblclick',
   'contextmenu',
+  'pointermove',
+  'pointerover',
+  'mouseover',
+  'mousemove',
+  'pointerenter',
+  'mouseenter',
+  'pointerout',
+  'mouseout',
+  'pointerleave',
+  'mouseleave',
 ];
+
+/**
+ * The window's pointer listener, which the background follows. It listens in the capture
+ * phase, which reaches the window before the canvas holds a move back, so the background
+ * follows the pointer during a move and in the overview too.
+ */
+const POINTER_LISTENER: AddEventListenerOptions = { capture: true, passive: true };
 
 const OPAQUE_BLACK: Rgba = [0, 0, 0, 1];
 const TRANSPARENT: Rgba = [0, 0, 0, 0];
@@ -588,11 +612,12 @@ export class CanvasRenderer implements Renderer {
   }
 
   /**
-   * Moves to `view`: the move follows from the views, whatever `kind` says (a variant change
-   * that a page change replaced moves to the other slide). Resolves once `view` shows at rest.
-   * Shows it at once when the stage cannot animate.
+   * Moves to `view`: the move follows from the views (a variant change that a page change
+   * replaced moves to the other slide), and a `jump` takes the destination slide's effect
+   * between adjacent slides too (`moveForStep`). Resolves once `view` shows at rest. Shows it
+   * at once when the stage cannot animate.
    */
-  async show(view: ViewState, _kind: TransitionKind): Promise<void> {
+  async show(view: ViewState, kind: TransitionKind): Promise<void> {
     this.#flights.finish();
     if (this.#overview) {
       await this.setOverview(false, view);
@@ -632,7 +657,7 @@ export class CanvasRenderer implements Renderer {
       await this.#fly(id, this.#end(from, fromView.step), to);
       return;
     }
-    const choice = moveForStep(this.#deck, fromView, view);
+    const choice = moveForStep(this.#deck, fromView, view, kind === 'jump');
     if (choice === 'grand-tour' || choice === 'step-descend') {
       await this.#fly(choice, this.#end(from, fromView.step), to);
       return;
@@ -829,7 +854,7 @@ export class CanvasRenderer implements Renderer {
     const view = this.#view;
     view.document.addEventListener('visibilitychange', this.#onVisibilityChange);
     view.addEventListener('resize', this.#onViewportResize);
-    view.addEventListener('pointermove', this.#onPointerMove, { passive: true });
+    view.addEventListener('pointermove', this.#onPointerMove, POINTER_LISTENER);
     this.#requestFrame();
   }
 
@@ -846,7 +871,7 @@ export class CanvasRenderer implements Renderer {
     const view = this.#view;
     view.document.removeEventListener('visibilitychange', this.#onVisibilityChange);
     view.removeEventListener('resize', this.#onViewportResize);
-    view.removeEventListener('pointermove', this.#onPointerMove);
+    view.removeEventListener('pointermove', this.#onPointerMove, POINTER_LISTENER);
   }
 
   /** The backend while it can draw: not lost, failed or disposed. */

@@ -42,6 +42,25 @@ test('a hash jump uses the destination slide effect in either direction', () => 
   expect(moveForStep(deck, { slide: 3, step: 0 }, { slide: 0, step: 0 })).toBe('liquid-ripple');
 });
 
+test('a jump uses the destination slide effect between adjacent slides too', () => {
+  // Home from slide 2, End from the second-to-last slide, and a hash or presenter pick of a
+  // neighbor; the move by ← or → between the same slides uses the later slide's effect.
+  expect(moveForStep(deck, { slide: 1, step: 0 }, { slide: 0, step: 0 }, true)).toBe(
+    'liquid-ripple',
+  );
+  expect(moveForStep(deck, { slide: 2, step: 0 }, { slide: 1, step: 0 }, true)).toBe('neon-burn');
+  expect(moveForStep(deck, { slide: 2, step: 0 }, { slide: 3, step: 0 }, true)).toBe('glitch-slit');
+  expect(moveForStep(deck, { slide: 0, step: 0 }, { slide: 3, step: 0 }, true)).toBe('glitch-slit');
+  expect(moveForStep(deck, { slide: 2, step: 0 }, { slide: 1, step: 0 }, false)).toBe('page-curl');
+});
+
+test('a jump keeps the fixed moves within a slide and into an end slide', () => {
+  expect(moveForStep(deck, { slide: 1, step: 1 }, { slide: 1, step: 0 }, true)).toBe(
+    'step-descend',
+  );
+  expect(moveForStep(deck, { slide: 4, step: 0 }, { slide: 5, step: 0 }, true)).toBe('grand-tour');
+});
+
 test('a move back out of an end slide uses the end slide effect, the deck effect', () => {
   expect(moveForStep(deck, { slide: 5, step: 0 }, { slide: 4, step: 0 })).toBe('random');
 });

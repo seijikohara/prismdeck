@@ -166,6 +166,19 @@ test('a switch before mount mounts the fallback at the view mount asks for', asy
   expect(fallback.calls).toEqual([['mount', at(1)]]);
 });
 
+test('tells its listeners once the fallback shows after a switch', async () => {
+  const { renderer, fallback, fail } = setup();
+  const heard: unknown[][] = [];
+  renderer.onFailOver(() => heard.push(fallback.calls.map(([name]) => name)));
+  await renderer.mount(at(0));
+  expect(heard).toEqual([]);
+  fail(new FallbackRequested('the viewport is below 1024x640'));
+  await renderer.show(at(1), 'page');
+  fail(new Error('later failure'));
+  await renderer.show(at(2), 'page');
+  expect(heard).toEqual([['mount']]);
+});
+
 test('disposes the renderer in use', async () => {
   const { renderer, primary, fallback, fail } = setup();
   await renderer.mount(at(0));

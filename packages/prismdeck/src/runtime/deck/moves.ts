@@ -64,12 +64,13 @@ export function isPageMoveId(value: unknown): value is PageMoveId {
  * 1. Within one slide: `step-descend`.
  * 2. Into an `end` slide from any other slide, by → and End alike: `grand-tour`, a fixed
  *    move that never reaches the picker.
- * 3. Between adjacent slides (→ or ← across a slide boundary, including ← and → out of the
+ * 3. A jump (`jump`: Home, End, a hash change or a pick from the presenter's slide list or
+ *    step strip), to any slide, adjacent or not: the `effect` of the destination slide.
+ * 4. Between adjacent slides (→ or ← across a slide boundary, including ← and → out of the
  *    overview): the `effect` of the later of the two slides, so a move and its reverse look
  *    alike.
- * 4. A jump: the `effect` of the destination slide. The callers of this function pass
- *    positions only, so a jump is a move between slides that are not adjacent, such as
- *    Home, End, a hash change or a pick from the presenter's slide list.
+ * 5. Between slides that are not adjacent: the `effect` of the destination slide, as for a
+ *    jump.
  *
  * `random` asks the picker for a page move. Throws a RangeError for a position outside the
  * deck.
@@ -78,6 +79,7 @@ export function moveForStep(
   deck: DeckData,
   from: Position,
   to: Position,
+  jump = false,
 ): EffectChoice | 'grand-tour' | 'step-descend' {
   const destination = deck.slides[to.slide];
   const later = deck.slides[Math.max(from.slide, to.slide)];
@@ -91,5 +93,5 @@ export function moveForStep(
     return 'grand-tour';
   }
   const adjacent = Math.abs(from.slide - to.slide) === 1;
-  return adjacent ? later.effect : destination.effect;
+  return adjacent && !jump ? later.effect : destination.effect;
 }

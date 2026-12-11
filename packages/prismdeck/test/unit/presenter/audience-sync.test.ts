@@ -127,9 +127,9 @@ test('the audience follows position messages with its usual moves and posts its 
   await settle();
   expect(withoutSender(other.seen)).toEqual([{ type: 'hello' }]);
 
-  other.channel.post({ type: 'position', position: { slide: 2, step: 0 } });
+  other.channel.post({ type: 'position', position: { slide: 2, step: 0 }, jump: false });
   await settle();
-  other.channel.post({ type: 'position', position: { slide: 1, step: 1 } });
+  other.channel.post({ type: 'position', position: { slide: 1, step: 1 }, jump: false });
   await settle();
   other.channel.post({ type: 'variant', variant: 'monolith' });
   await settle();
@@ -146,21 +146,57 @@ test('the audience follows position messages with its usual moves and posts its 
   press('l');
   await settle();
   expect(withoutSender(other.seen.slice(1))).toEqual([
-    { type: 'position', position: { slide: 2, step: 0 } },
+    { type: 'position', position: { slide: 2, step: 0 }, jump: false },
     { type: 'variant', variant: 'keynote' },
+  ]);
+});
+
+test('follows a jump with a jump, and a position without the jump flag as a step', async () => {
+  const other = presenter();
+  mount();
+  await settle();
+  other.channel.post({ type: 'position', position: { slide: 1, step: 0 }, jump: true });
+  await settle();
+  // A window of an earlier version posts no jump flag.
+  bus.rawPost(channelName(deck.title, '/'), {
+    type: 'position',
+    from: 'earlier',
+    position: { slide: 0, step: 0 },
+  });
+  await settle();
+  expect(renderer.moves).toEqual([
+    [{ slide: 1, step: 0, variant: 'keynote' }, 'jump'],
+    [{ slide: 0, step: 0, variant: 'keynote' }, 'page'],
+  ]);
+});
+
+test('posts Home, End and a hash change as jumps', async () => {
+  const other = presenter();
+  mount();
+  await settle();
+  press('End');
+  await settle();
+  press('Home');
+  await settle();
+  location.hash = '#/2';
+  await settle();
+  expect(withoutSender(other.seen.slice(1))).toEqual([
+    { type: 'position', position: { slide: 3, step: 0 }, jump: true },
+    { type: 'position', position: { slide: 0, step: 0 }, jump: true },
+    { type: 'position', position: { slide: 1, step: 0 }, jump: true },
   ]);
 });
 
 test('answers hello with its position and variant', async () => {
   const other = presenter();
   mount();
-  other.channel.post({ type: 'position', position: { slide: 2, step: 0 } });
+  other.channel.post({ type: 'position', position: { slide: 2, step: 0 }, jump: true });
   await settle();
   other.channel.post({ type: 'hello' });
   await settle();
   expect(withoutSender(other.seen)).toEqual([
     { type: 'hello' },
-    { type: 'position', position: { slide: 2, step: 0 } },
+    { type: 'position', position: { slide: 2, step: 0 }, jump: false },
     { type: 'variant', variant: 'keynote' },
   ]);
 });
@@ -214,11 +250,11 @@ test('clamps a position outside the deck and ignores other decks', async () => {
   const other = presenter();
   const stranger = presenter('Another deck');
   const deckHandle = mount();
-  stranger.channel.post({ type: 'position', position: { slide: 1, step: 0 } });
+  stranger.channel.post({ type: 'position', position: { slide: 1, step: 0 }, jump: false });
   await settle();
   expect(deckHandle.view.slide).toBe(0);
 
-  other.channel.post({ type: 'position', position: { slide: 9, step: 4 } });
+  other.channel.post({ type: 'position', position: { slide: 9, step: 4 }, jump: false });
   await settle();
   expect(deckHandle.view).toMatchObject({ slide: 3, step: 0 });
 });
@@ -226,7 +262,7 @@ test('clamps a position outside the deck and ignores other decks', async () => {
 test('the static display follows the presenter too', async () => {
   const other = presenter();
   const deckHandle = mount({ environment: STATIC_ENVIRONMENT });
-  other.channel.post({ type: 'position', position: { slide: 1, step: 1 } });
+  other.channel.post({ type: 'position', position: { slide: 1, step: 1 }, jump: false });
   await settle();
   expect(deckHandle.view).toMatchObject({ slide: 1, step: 1 });
 });
@@ -234,13 +270,13 @@ test('the static display follows the presenter too', async () => {
 test('posts the position of the updated deck after a deck update', async () => {
   const other = presenter();
   const deckHandle = mount({ deck: deckOf(['a', 'b', 'c']) });
-  other.channel.post({ type: 'position', position: { slide: 1, step: 0 } });
+  other.channel.post({ type: 'position', position: { slide: 1, step: 0 }, jump: false });
   await settle();
 
   deckHandle.updateDeck(deckOf(['a', 'x', 'b', 'c']));
   await settle();
   expect(withoutSender(other.seen.slice(1))).toEqual([
-    { type: 'position', position: { slide: 2, step: 0 } },
+    { type: 'position', position: { slide: 2, step: 0 }, jump: false },
   ]);
 });
 

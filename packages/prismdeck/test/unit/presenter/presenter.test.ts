@@ -167,9 +167,15 @@ test('a key moves the presenter and posts the position', async () => {
   listButtons()[2]?.click();
   expect(shownPage('current')).toMatchObject({ dataset: { slide: '3' } });
   await settle();
+  press('Home');
+  press('End');
+  await settle();
+  // An arrow key steps; a pick from the list, Home and End jump.
   expect(received(other.seen, 'position')).toEqual([
-    { type: 'position', position: { slide: 1, step: 0 } },
-    { type: 'position', position: { slide: 2, step: 0 } },
+    { type: 'position', position: { slide: 1, step: 0 }, jump: false },
+    { type: 'position', position: { slide: 2, step: 0 }, jump: true },
+    { type: 'position', position: { slide: 0, step: 0 }, jump: true },
+    { type: 'position', position: { slide: 2, step: 0 }, jump: true },
   ]);
 });
 
@@ -214,8 +220,11 @@ test('a step row moves the presenter to its step and posts the position', async 
   expect(shownPage('current')).toMatchObject({ dataset: { slide: '2', step: '2' } });
   expect(location.hash).toBe('#/2/2');
   await settle();
+  stripSteps()[0]?.click();
+  await settle();
   expect(received(other.seen, 'position')).toEqual([
-    { type: 'position', position: { slide: 1, step: 1 } },
+    { type: 'position', position: { slide: 1, step: 1 }, jump: true },
+    { type: 'position', position: { slide: 1, step: 0 }, jump: true },
   ]);
 });
 
@@ -276,8 +285,8 @@ test('a change of the URL hash moves the presenter and posts the position', asyn
   expect(location.hash).toBe('#/1');
   await settle();
   expect(received(other.seen, 'position')).toEqual([
-    { type: 'position', position: { slide: 1, step: 1 } },
-    { type: 'position', position: { slide: 0, step: 0 } },
+    { type: 'position', position: { slide: 1, step: 1 }, jump: true },
+    { type: 'position', position: { slide: 0, step: 0 }, jump: true },
   ]);
 });
 
@@ -303,7 +312,7 @@ test('a variant key renders the previews in the other variant and posts it', asy
 test('follows the position and the variant that another window posts, without echo', async () => {
   mount();
   const other = otherWindow();
-  other.channel.post({ type: 'position', position: { slide: 1, step: 1 } });
+  other.channel.post({ type: 'position', position: { slide: 1, step: 1 }, jump: true });
   other.channel.post({ type: 'variant', variant: 'monolith' });
   await settle();
   expect(shownPage('current')).toMatchObject({
@@ -321,7 +330,7 @@ test('answers hello with its position and variant', async () => {
   other.channel.post({ type: 'hello' });
   await settle();
   expect(other.seen.map(({ from: _from, ...rest }) => rest)).toEqual([
-    { type: 'position', position: { slide: 1, step: 1 } },
+    { type: 'position', position: { slide: 1, step: 1 }, jump: false },
     { type: 'variant', variant: 'monolith' },
   ]);
 });
