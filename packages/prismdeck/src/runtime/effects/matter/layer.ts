@@ -251,7 +251,9 @@ export class LayerCompositePass {
   readonly #device: GPUDevice;
   readonly #pipelines: PipelineCache;
   readonly #uniforms: UniformRing;
-  readonly #frameGroup: GPUBindGroup;
+  readonly #sampler: GPUSampler;
+  /** The ring's block and the sampler; made again as the ring grows. */
+  #frameGroup: GPUBindGroup;
   /** The layer texture's bind group, made as a move is prepared and kept while it lives. */
   readonly #textureGroups = new WeakMap<GPUTexture, GPUBindGroup>();
   readonly #block = new Float32Array(
@@ -266,12 +268,23 @@ export class LayerCompositePass {
     this.#uniforms = uniforms;
     this.#block[COMPOSITE_AT.knee] = TONE_KNEE;
     this.#block[COMPOSITE_AT.cap] = TONE_CAP;
-    this.#frameGroup = device.createBindGroup({
+    this.#sampler = linearClampSampler(device, 'effect layer composite');
+    this.#frameGroup = this.#makeFrameGroup();
+    uniforms.onGrow(() => {
+      this.#frameGroup = this.#makeFrameGroup();
+    });
+  }
+
+  #makeFrameGroup(): GPUBindGroup {
+    return this.#device.createBindGroup({
       label: 'effect layer composite frame',
-      layout: pipelines.bindGroupLayout(LAYER_COMPOSITE_PROGRAM, 0),
+      layout: this.#pipelines.bindGroupLayout(LAYER_COMPOSITE_PROGRAM, 0),
       entries: [
-        { binding: 0, resource: { buffer: uniforms.buffer, size: LAYER_COMPOSITE_UNIFORM_BYTES } },
-        { binding: 1, resource: linearClampSampler(device, 'effect layer composite') },
+        {
+          binding: 0,
+          resource: { buffer: this.#uniforms.buffer, size: LAYER_COMPOSITE_UNIFORM_BYTES },
+        },
+        { binding: 1, resource: this.#sampler },
       ],
     });
   }

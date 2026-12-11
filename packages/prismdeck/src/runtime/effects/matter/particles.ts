@@ -5,13 +5,15 @@
  * of the page flown to, in a second wave, on its card.
  *
  * - prepare(), once per move: the cells of both card targets (`particle-cells.ts`
- *   particleGrid) are classified, listed and turned into particles, and the cells' times
- *   written into the cell map the cards' mask reads (`shaders/particles-prepare.wgsl`), in
- *   buffers kept for the next move of the same grid. The bind groups of the move are made here
- *   too, so its frames make no GPU object.
- * - simulate(), each frame: the flow advances from the steps done to stepsAt(t,
- *   PARTICLES_TOTAL_STEPS) in one compute pass (`shaders/particles-simulate.wgsl`), and the
- *   frame's camera, the move's camera at t, goes into the Matter block.
+ *   particleGrid) are classified, listed and turned into particles, and the cells' times and
+ *   whether a particle carries each of them (`particle-cells.ts` rankCarried) written into the
+ *   cell map the cards' mask reads (`shaders/particles-prepare.wgsl`), in buffers kept for the
+ *   next move of the same grid. The bind groups of the move are made here too, so its frames
+ *   make no GPU object.
+ * - simulate(), each frame: the flow advances from the steps done toward stepsAt(t,
+ *   PARTICLES_TOTAL_STEPS), at most PARTICLES_MAX_STEPS_PER_FRAME of them, in one compute pass
+ *   (`shaders/particles-simulate.wgsl`), and the frame's camera, the move's camera at t, goes
+ *   into the Matter block.
  * - draw(), each frame: a quad per particle into the effect layer, as many as the preparation
  *   counted (an indirect draw, `shaders/particles-draw.wgsl`); then the same quads again into
  *   the layer's depth alone, where their light shows (`place`), so the cards drawn among the
@@ -19,7 +21,8 @@
  *
  * Each prepared move reports its grid and how many particles it flies as the User Timing mark
  * PARTICLES_MARK, once the GPU has counted them: prepare() copies the counts out and maps them
- * after its submit.
+ * after its submit, through one of two read-back buffers, so a move prepared while the read of
+ * the move before is pending marks its own counts too.
  */
 import type { EffectState } from '../../stage/backend.ts';
 import { type DeckCamera, deckCamera, deckCameraStorage } from '../../stage/space/card-pass.ts';
@@ -48,7 +51,7 @@ import {
   storageUsage,
 } from './matter-gpu.ts';
 import { MAX_PARTICLES, particleGrid } from './particle-cells.ts';
-import { stepsAt, targetWeight } from './schedule.ts';
+import { stepsAt, stepsToRun, targetWeight } from './schedule.ts';
 import BLOCK from './shaders/matter-block.wgsl?raw';
 import COMMON from './shaders/matter-common.wgsl?raw';
 import GLOW from './shaders/glow.wgsl?raw';
@@ -61,6 +64,14 @@ import SIMULATE from './shaders/particles-simulate.wgsl?raw';
  * 60 Hz, short enough that the pull home (particles-simulate.wgsl HOME_RATE) stays stable.
  */
 export const PARTICLES_TOTAL_STEPS = 120;
+
+/**
+ * Most fixed steps one frame runs: a frame up to 60 ms long (four steps of 15 ms, about four
+ * frames at 60 Hz) runs every step it is behind. After a longer stall, or a first frame far
+ * into the move under `?freeze=`, the frames that follow run the rest, so no frame runs more
+ * than this many steps of the simulation.
+ */
+export const PARTICLES_MAX_STEPS_PER_FRAME = 4;
 
 /**
  * The User Timing mark of each prepared move: its detail holds the grid and the counts of the
@@ -92,6 +103,12 @@ const COUNTS_BYTES = 32;
 const DRAW_ARGUMENTS_OFFSET = 16;
 /** The counts read back for PARTICLES_MARK: visible cells of each page, and particles. */
 const COUNTS_READ_BYTES = 12;
+/**
+ * The buffers the counts are read back through: a move prepared while the read of the move
+ * before is pending reads through the other one. A move prepared while both reads are pending
+ * reads none and marks nothing.
+ */
+const COUNTS_READ_BUFFERS = 2;
 /** Bytes of a Particle record, a link (vec2u), a cell's color (u32), index (u32) and times. */
 const PARTICLE_BYTES = 32;
 const LINK_BYTES = 8;
@@ -255,8 +272,8 @@ interface SharedBuffers {
   readonly uniform: GPUBuffer;
   /** The Counts block, which the draw reads its arguments from. */
   readonly counts: GPUBuffer;
-  /** Where the counts are read back for PARTICLES_MARK. */
-  readonly read: GPUBuffer;
+  /** Where the counts are read back for PARTICLES_MARK, COUNTS_READ_BUFFERS of them. */
+  readonly reads: readonly GPUBuffer[];
   /** The sampler the particles read the card targets with, as the cards' faces do. */
   readonly sampler: GPUSampler;
 }
@@ -303,8 +320,8 @@ class ParticlesEffect implements MatterEffect {
   #grid: GridStorage | null = null;
   #particles: ParticleStorage | null = null;
   #move: PreparedMove | null = null;
-  /** Whether the counts' buffer is being read back. */
-  #reading = false;
+  /** The read-back buffers (SharedBuffers.reads) whose map is pending. */
+  readonly #reading = new Set<GPUBuffer>();
 
   constructor(gpu: Gpu, pipelines: PipelineCache) {
     this.#gpu = gpu;
@@ -375,7 +392,8 @@ class ParticlesEffect implements MatterEffect {
       ],
       ['countLines', lineGroups, 1, 1],
       ['scanLines', 1, 1, 1],
-      ['compactLines', lineGroups, 1, 1],
+      // One invocation per column, both pages: it writes the column's texels of the cell map.
+      ['compactLines', Math.ceil(grid.columns / LINE_WORKGROUP), 1, 1],
       ['initParticles', Math.ceil(capacity / PARTICLE_WORKGROUP), 1, 1],
     ];
     for (const [entry, x, y, z] of dispatches) {
@@ -383,10 +401,10 @@ class ParticlesEffect implements MatterEffect {
       pass.dispatchWorkgroups(x, y, z);
     }
     pass.end();
-    const reads = !this.#reading;
-    if (reads) {
-      this.#reading = true;
-      encoder.copyBufferToBuffer(shared.counts, 0, shared.read, 0, COUNTS_READ_BYTES);
+    const read = shared.reads.find((buffer) => !this.#reading.has(buffer)) ?? null;
+    if (read !== null) {
+      this.#reading.add(read);
+      encoder.copyBufferToBuffer(shared.counts, 0, read, 0, COUNTS_READ_BYTES);
     }
     const move: PreparedMove = {
       state,
@@ -420,16 +438,19 @@ class ParticlesEffect implements MatterEffect {
     };
     device.queue.submit([encoder.finish()]);
     this.#move = move;
-    if (reads) {
-      this.#readCounts(shared, grid);
+    if (read !== null) {
+      this.#readCounts(read, grid);
     }
   }
 
   simulate(encoder: GPUCommandEncoder, t: number): void {
     const move = this.#prepared();
-    const reached = stepsAt(t, PARTICLES_TOTAL_STEPS);
     const first = move.stepsDone;
-    const count = Math.max(0, reached - first);
+    const count = stepsToRun(
+      first,
+      stepsAt(t, PARTICLES_TOTAL_STEPS),
+      PARTICLES_MAX_STEPS_PER_FRAME,
+    );
     this.#writeFrame(move.state, t, first, count);
     this.#block.write(this.#gpu.device.queue, move.shared.uniform);
     if (count === 0) {
@@ -440,7 +461,7 @@ class ParticlesEffect implements MatterEffect {
     pass.setBindGroup(0, move.simulateGroup);
     pass.dispatchWorkgroups(Math.ceil(move.capacity / PARTICLE_WORKGROUP));
     pass.end();
-    move.stepsDone = reached;
+    move.stepsDone = first + count;
   }
 
   draw(pass: GPURenderPassEncoder, _t: number): void {
@@ -471,7 +492,9 @@ class ParticlesEffect implements MatterEffect {
     this.#grid = null;
     this.#particles = null;
     // A read back in progress fails with its buffer and ends the read.
-    shared?.read.destroy();
+    for (const read of shared?.reads ?? []) {
+      read.destroy();
+    }
     shared?.uniform.destroy();
     shared?.counts.destroy();
     if (grid !== null) {
@@ -542,11 +565,13 @@ class ParticlesEffect implements MatterEffect {
           size: COUNTS_BYTES,
           usage: storageUsage() | GPUBufferUsage.INDIRECT,
         }),
-        read: device.createBuffer({
-          label: 'particles counts (read back)',
-          size: COUNTS_READ_BYTES,
-          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-        }),
+        reads: Array.from({ length: COUNTS_READ_BUFFERS }, (_, index) =>
+          device.createBuffer({
+            label: `particles counts (read back ${index + 1})`,
+            size: COUNTS_READ_BYTES,
+            usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+          }),
+        ),
         // Mipmapped as the cards' faces are read, so a particle shows its texels alike.
         sampler: linearClampSampler(device, 'particles', 'linear'),
       };
@@ -619,21 +644,24 @@ class ParticlesEffect implements MatterEffect {
     return storage;
   }
 
-  /** Maps the counts the preparation copied out, once submitted, and marks PARTICLES_MARK. */
-  #readCounts(shared: SharedBuffers, grid: CellGrid): void {
-    shared.read.mapAsync(GPUMapMode.READ).then(
+  /**
+   * Maps the counts the preparation copied into `read`, once submitted, and marks
+   * PARTICLES_MARK; `read` is free for another move's read afterwards.
+   */
+  #readCounts(read: GPUBuffer, grid: CellGrid): void {
+    read.mapAsync(GPUMapMode.READ).then(
       () => {
         const [sourceCells = 0, destinationCells = 0, particles = 0] = new Uint32Array(
-          shared.read.getMappedRange().slice(0),
+          read.getMappedRange().slice(0),
         );
-        shared.read.unmap();
-        this.#reading = false;
+        read.unmap();
+        this.#reading.delete(read);
         performance.mark(PARTICLES_MARK, {
           detail: { ...grid, sourceCells, destinationCells, particles },
         });
       },
       () => {
-        this.#reading = false;
+        this.#reading.delete(read);
       },
     );
   }

@@ -17,11 +17,12 @@
  * layer's composite and after it, each time only its fragments on that side of the layer's
  * matter by the layer's depth (`shaders/card-layer.wgsl`). A live card's face carries a mask
  * there (`CardDraw.mask`) and is read through the effect's cell map (`shaders/card-mask.wgsl`),
- * which hides the cells that are not on that card at the move's progress. The effect builds
- * those pipelines (effectCardKeys) before it draws, and makes their bind groups of the layer's
- * depth and of its cell map as a move is prepared (prepareLayer), so the move's frames make
- * none. Every face program reads its card target through bind group layouts of equal entries,
- * which WebGPU treats as group-equivalent, so a face's texture group serves them all.
+ * which hides the cells that are not on that card at the move's progress and fades those that
+ * no particle carries off it or onto it. The effect builds those pipelines (effectCardKeys)
+ * before it draws, and makes their bind groups of the layer's depth and of its cell map as a
+ * move is prepared (prepareLayer), so the move's frames make none. Every face program reads
+ * its card target through bind group layouts of equal entries, which WebGPU treats as
+ * group-equivalent, so a face's texture group serves them all.
  */
 import type { CssSize } from '../backend.ts';
 import {
@@ -160,7 +161,8 @@ const CARD_BACK_PROGRAM: StageProgram = {
 
 /**
  * A live card's face in a move that draws an effect layer: the face, less the cells the
- * effect's cell map puts elsewhere at the move's progress, on one side of the layer.
+ * effect's cell map puts elsewhere at the move's progress and with the cells it fades faded,
+ * on one side of the layer.
  */
 const CARD_MASKED_FACE_PROGRAM: StageProgram = {
   label: 'card masked face',
@@ -201,6 +203,16 @@ const CARD_SPLIT_BACK_PROGRAM: StageProgram = {
   topology: 'triangle-strip',
   groups: () => [[cardBlockEntry(), layerDepthEntry()]],
 };
+
+/**
+ * The programs of the cards drawn among an effect layer, whose frame groups hold the layer's
+ * depth (prepareLayer).
+ */
+const LAYER_PROGRAMS: readonly StageProgram[] = [
+  CARD_MASKED_FACE_PROGRAM,
+  CARD_SPLIT_FACE_PROGRAM,
+  CARD_SPLIT_BACK_PROGRAM,
+];
 
 /** The fade of a card target across its bleed, over the whole target. */
 const CARD_BLEED_PROGRAM: StageProgram = {
@@ -274,7 +286,10 @@ export function effectCardKeys(format: GPUTextureFormat): readonly PipelineKey[]
  * are masked with, and the layer's depth the cards are split at.
  */
 export interface CardEffect {
-  /** The effect's cell map: per texel of a card target, the (depart, arrive) times there. */
+  /**
+   * The effect's cell map: per texel of a card target, the (depart, arrive) times of the cell
+   * there and whether a particle carries it off the card left and onto the card flown to.
+   */
   readonly cells: GPUTexture;
   /** The move's progress, which the cells' times are compared with. */
   readonly progress: number;
@@ -288,6 +303,13 @@ export interface CardEffect {
 export interface CardLayer {
   readonly effect: CardEffect;
   readonly side: LayerSide;
+}
+
+/** The frame groups of the draws outside an effect layer: the ring's block, and a face's sampler. */
+interface FrameGroups {
+  readonly face: GPUBindGroup;
+  readonly back: GPUBindGroup;
+  readonly bleed: GPUBindGroup;
 }
 
 /** A draw of a card's face. */
@@ -313,15 +335,15 @@ export class CardsPass {
   readonly #device: GPUDevice;
   readonly #pipelines: PipelineCache;
   readonly #uniforms: UniformRing;
-  readonly #faceGroup: GPUBindGroup;
-  readonly #backGroup: GPUBindGroup;
-  readonly #bleedGroup: GPUBindGroup;
+  /** Made again as the ring grows. */
+  #groups: FrameGroups;
   /** The sampler the faces read their mip chains with. */
   readonly #sampler: GPUSampler;
   /**
    * The bind groups of each texture (a face, a cell map, or an effect layer's depth in the
    * frame group of a card drawn among the layer) by the layout they were made for: made as the
-   * texture is prepared (on its first draw otherwise) and kept as long as the texture lives.
+   * texture is prepared (on its first draw otherwise) and kept as long as the texture lives;
+   * the frame groups of a layer's depth, which bind the ring, until the ring grows (#regroup).
    */
   readonly #textureGroups = new WeakMap<GPUBindGroupLayout, WeakMap<GPUTexture, GPUBindGroup>>();
   /** The blocks of each kind of draw; a draw writes only the members that change. */
@@ -338,7 +360,6 @@ export class CardsPass {
     this.#device = device;
     this.#pipelines = pipelines;
     this.#uniforms = uniforms;
-    const block = { buffer: uniforms.buffer, size: CARD_UNIFORM_BYTES };
     this.#sampler = device.createSampler({
       label: 'card',
       magFilter: 'linear',
@@ -348,23 +369,9 @@ export class CardsPass {
       addressModeV: 'clamp-to-edge',
       maxAnisotropy: MAX_ANISOTROPY,
     });
-    this.#faceGroup = device.createBindGroup({
-      label: 'card face frame',
-      layout: pipelines.bindGroupLayout(CARD_FACE_PROGRAM, 0),
-      entries: [
-        { binding: 0, resource: block },
-        { binding: 1, resource: this.#sampler },
-      ],
-    });
-    this.#backGroup = device.createBindGroup({
-      label: 'card back frame',
-      layout: pipelines.bindGroupLayout(CARD_BACK_PROGRAM, 0),
-      entries: [{ binding: 0, resource: block }],
-    });
-    this.#bleedGroup = device.createBindGroup({
-      label: 'card bleed frame',
-      layout: pipelines.bindGroupLayout(CARD_BLEED_PROGRAM, 0),
-      entries: [{ binding: 0, resource: { buffer: uniforms.buffer, size: BLEED_UNIFORM_BYTES } }],
+    this.#groups = this.#frameGroups();
+    uniforms.onGrow(() => {
+      this.#regroup();
     });
   }
 
@@ -389,7 +396,7 @@ export class CardsPass {
     block[BLEED_AT.stage + 2] = target.width - bleedTexels;
     block[BLEED_AT.stage + 3] = target.height - bleedTexels;
     block[BLEED_AT.bleed] = bleedTexels;
-    this.#bind(pass, pipeline, this.#bleedGroup, block);
+    this.#bind(pass, pipeline, this.#groups.bleed, block);
     pass.draw(FULLSCREEN_VERTICES);
     return true;
   }
@@ -434,7 +441,7 @@ export class CardsPass {
     }
     const block = this.#faceBlock;
     writeQuad(block, draw, css, draw.opacity);
-    this.#bind(pass, pipeline, this.#faceGroup, block);
+    this.#bind(pass, pipeline, this.#groups.face, block);
     pass.setBindGroup(1, this.#textureGroupOf(CARD_FACE_PROGRAM, 1, draw.face));
     pass.draw(QUAD_VERTICES);
   }
@@ -452,7 +459,7 @@ export class CardsPass {
     // The plate and the rim are in the block already.
     const block = this.#backBlock;
     writeQuad(block, draw, css, draw.strength);
-    this.#bind(pass, pipeline, this.#backGroup, block);
+    this.#bind(pass, pipeline, this.#groups.back, block);
     pass.draw(QUAD_VERTICES);
   }
 
@@ -523,14 +530,51 @@ export class CardsPass {
    * cell map.
    */
   prepareLayer(effect: CardEffect): void {
-    for (const program of [
-      CARD_MASKED_FACE_PROGRAM,
-      CARD_SPLIT_FACE_PROGRAM,
-      CARD_SPLIT_BACK_PROGRAM,
-    ]) {
+    for (const program of LAYER_PROGRAMS) {
       this.#layerFrameGroupOf(program, effect.depth);
     }
     this.#textureGroupOf(CARD_MASKED_FACE_PROGRAM, CELL_MAP_GROUP, effect.cells, CELL_MAP_LABEL);
+  }
+
+  /** The frame groups of the draws outside an effect layer, of the ring's buffer as it is now. */
+  #frameGroups(): FrameGroups {
+    const device = this.#device;
+    const pipelines = this.#pipelines;
+    const block = { buffer: this.#uniforms.buffer, size: CARD_UNIFORM_BYTES };
+    return {
+      face: device.createBindGroup({
+        label: 'card face frame',
+        layout: pipelines.bindGroupLayout(CARD_FACE_PROGRAM, 0),
+        entries: [
+          { binding: 0, resource: block },
+          { binding: 1, resource: this.#sampler },
+        ],
+      }),
+      back: device.createBindGroup({
+        label: 'card back frame',
+        layout: pipelines.bindGroupLayout(CARD_BACK_PROGRAM, 0),
+        entries: [{ binding: 0, resource: block }],
+      }),
+      bleed: device.createBindGroup({
+        label: 'card bleed frame',
+        layout: pipelines.bindGroupLayout(CARD_BLEED_PROGRAM, 0),
+        entries: [
+          { binding: 0, resource: { buffer: this.#uniforms.buffer, size: BLEED_UNIFORM_BYTES } },
+        ],
+      }),
+    };
+  }
+
+  /**
+   * After the ring grew: makes the frame groups again, and forgets the frame groups of the
+   * cards among an effect layer, which bound the old buffer. The next prepareLayer makes them
+   * again (the effect host calls it for a move that runs as the ring grows).
+   */
+  #regroup(): void {
+    this.#groups = this.#frameGroups();
+    for (const program of LAYER_PROGRAMS) {
+      this.#textureGroups.delete(this.#pipelines.bindGroupLayout(program, 0));
+    }
   }
 
   /** Pushes `block` and binds `pipeline` and `group` at the block's dynamic offset. */

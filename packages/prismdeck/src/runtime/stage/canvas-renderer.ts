@@ -23,10 +23,10 @@
  * (`effects/matter/`): as the move starts, both live cards are composed and the effect is
  * prepared on them (`StageBackend.effects`); each frame records the effect's simulation and
  * layer (`FrameRecorder.effect`) and draws the cards among the layer by depth
- * (`PassRecorder.effect`), the live cards hiding the cells that are in flight. A particles
- * move whose effect cannot draw yet flies the plain `swoop` arc, and one whose card targets
- * change size (a new device pixel ratio) ends at once on its destination. The six screen-space
- * transitions
+ * (`PassRecorder.effect`), the live cards hiding the cells that are in flight and fading those
+ * that no particle carries. A particles move whose effect cannot draw yet flies the plain
+ * `swoop` arc, and one whose card targets change size (a new device pixel ratio) ends at once
+ * on its destination. The six screen-space transitions
  * (`effects/transitions/transition.ts`) hold the camera on the card it leaves: each frame
  * draws the view left and the view moved to, each over the live background, into two targets
  * of `transitionFrameSize`, and the backend's transition pass mixes them onto the canvas; the
@@ -602,6 +602,7 @@ export class CanvasRenderer implements Renderer {
     const canvas = this.#mountCanvas();
     const backend = await createWebgpuBackend(canvas, {
       background: this.#backgroundId,
+      cards: this.#thumbnails.total,
       onLost: this.#onLost,
       onError: this.#onBackendError,
     });
@@ -745,6 +746,8 @@ export class CanvasRenderer implements Renderer {
     this.#thumbnailBox = null;
     this.#thumbnails.dispose();
     this.#thumbnails = this.#createThumbnails();
+    // No move runs: the frames of a deck with more cards push more uniforms.
+    this.#backend?.setCardCount(this.#thumbnails.total);
     const canvas = this.#canvas;
     if (canvas !== null) {
       this.#thumbnails.attach(canvas, this.#view);
@@ -1642,8 +1645,10 @@ export class CanvasRenderer implements Renderer {
   readonly #onVisibilityChange = (): void => {
     if (this.#view.document.hidden) {
       // No frames or paints come while hidden: the move ends on its destination, and nothing
-      // waits for a paint.
+      // waits for a paint. No move starts while hidden either, so the page moves' effect frees
+      // what it keeps between moves; the next move after the tab shows makes it anew.
       this.#flights.finish();
+      this.#backend?.effects.free();
       this.#thumbnails.hold();
       this.#endWaits();
       this.#stopFrames();
@@ -1687,6 +1692,9 @@ export class CanvasRenderer implements Renderer {
     this.#viewTargets.reset();
     this.#overviewCard = null;
     this.#thumbnails.lose();
+    // A loss during a restore starts the countdown again: the running timer stops first, as
+    // #resumeRestoreTimer leaves a running timer alone.
+    this.#pauseRestoreTimer();
     this.#restoreRemainingMs = CONTEXT_RESTORE_TIMEOUT_MS;
     this.#resumeRestoreTimer();
     this.#backend?.restore().then(

@@ -149,6 +149,7 @@ export class BackgroundPass {
   /** The spectrum and the cap, which every background reads. */
   readonly #steady: GPUBuffer;
   #id: BackgroundId;
+  /** The group of the background drawn; made again as the ring grows. */
   #group: GPUBindGroup;
   /** The block of the draw being recorded; `writeBuffer` copies it at once. */
   readonly #block = new Float32Array(BACKGROUND_FRAME_BYTES / FLOAT_BYTES);
@@ -172,6 +173,9 @@ export class BackgroundPass {
     });
     device.queue.writeBuffer(this.#steady, 0, steadyBlock());
     this.#group = this.#groupOf(id);
+    uniforms.onGrow(() => {
+      this.#group = this.#groupOf(this.#id);
+    });
   }
 
   /** The background that `draw` draws. */

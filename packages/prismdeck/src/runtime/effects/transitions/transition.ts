@@ -268,9 +268,12 @@ export class TransitionPass {
   readonly #format: GPUTextureFormat;
   /**
    * The bind group of the uniform ring and the sampler. `build` makes it: its layout compiles
-   * a transition's shader, which waits until the still frame's pipelines are built.
+   * a transition's shader, which waits until the still frame's pipelines are built. Made again
+   * as the ring grows.
    */
   #frameGroup: GPUBindGroup | null = null;
+  /** The frame group's sampler, made with it. */
+  #sampler: GPUSampler | null = null;
   /** The dynamic offset of the frame group, written per draw. */
   readonly #offsets = new Uint32Array(1);
   #views: PreparedViews | null = null;
@@ -285,6 +288,11 @@ export class TransitionPass {
     this.#pipelines = pipelines;
     this.#uniforms = uniforms;
     this.#format = format;
+    uniforms.onGrow(() => {
+      if (this.#frameGroup !== null) {
+        this.#frameGroup = this.#makeFrameGroup();
+      }
+    });
   }
 
   /**
@@ -293,7 +301,16 @@ export class TransitionPass {
    * pipelines are built.
    */
   async build(): Promise<void> {
-    this.#frameGroup ??= this.#device.createBindGroup({
+    this.#frameGroup ??= this.#makeFrameGroup();
+    await Promise.all(
+      SCREEN_TRANSITION_IDS.map((id) => this.#pipelines.build(transitionKey(id, this.#format))),
+    );
+  }
+
+  /** The frame group of the ring's buffer as it is now, and the sampler. */
+  #makeFrameGroup(): GPUBindGroup {
+    this.#sampler ??= linearClampSampler(this.#device, 'prismdeck transition');
+    return this.#device.createBindGroup({
       label: 'prismdeck transition frame',
       layout: this.#pipelines.bindGroupLayout(LAYOUT_PROGRAM, FRAME_GROUP),
       entries: [
@@ -301,12 +318,9 @@ export class TransitionPass {
           binding: 0,
           resource: { buffer: this.#uniforms.buffer, size: TRANSITION_UNIFORM_BYTES },
         },
-        { binding: 1, resource: linearClampSampler(this.#device, 'prismdeck transition') },
+        { binding: 1, resource: this.#sampler },
       ],
     });
-    await Promise.all(
-      SCREEN_TRANSITION_IDS.map((id) => this.#pipelines.build(transitionKey(id, this.#format))),
-    );
   }
 
   /** Whether transition `id` can draw: its pipeline is built. */

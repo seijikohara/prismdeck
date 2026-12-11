@@ -4,11 +4,14 @@
 //
 // 1. classify: per cell and page, the premultiplied mean color, packed as rgba8; a cell with
 //    any texel above zero alpha keeps an alpha byte of at least 1 (visible). Per cell, also its
-//    times (cellTimes), into the cell map the cards' mask reads and into `times`, from which
-//    the particles take theirs, so both hold the same values.
+//    times (cellTimes), into `times`, from which the particles and the cell map take theirs,
+//    so both hold the same values.
 // 2. countLines, scanLines, compactLines: lists of the visible cells of each page in
 //    column-major order (left to right, top to bottom), so the ranks follow the waves.
-//    scanLines also counts the particles and writes the arguments of their draw.
+//    scanLines also counts the particles and writes the arguments of their draw. compactLines,
+//    one invocation per column, also writes the column's texels of the cell map the cards' mask
+//    reads: each cell's times, and whether a particle carries it off the card left and onto
+//    the card flown to (rankCarried); the mask fades a cell on a card where none does.
 // 3. initParticles: particle k leaves source rank k·nS/n and lands on destination rank k·nD/n
 //    (sideRank), each rank's first particle its primary; it rests on its source cell on the
 //    card left.
@@ -26,7 +29,7 @@
 @group(0) @binding(7) var<storage, read_write> particles: array<Particle>;
 @group(0) @binding(8) var<storage, read_write> links: array<vec2u>;
 @group(0) @binding(9) var<storage, read_write> times: array<vec2f>;
-@group(0) @binding(10) var cellMap: texture_storage_2d<rg32float, write>;
+@group(0) @binding(10) var cellMap: texture_storage_2d<rgba32float, write>;
 
 // The vertices of a particle's quad, drawn as a triangle strip.
 const QUAD_VERTICES: u32 = 4u;
@@ -82,9 +85,7 @@ fn classify(@builtin(global_invocation_id) id: vec3u) {
   let cell = id.y * columns + id.x;
   cellColor[page * matter.grid.z + cell] = packed;
   if (page == 0u) {
-    let cellTime = cellTimes(cell);
-    times[cell] = cellTime;
-    textureStore(cellMap, id.xy, vec4f(cellTime, 0.0, 0.0));
+    times[cell] = cellTimes(cell);
   }
 }
 
@@ -126,20 +127,29 @@ fn scanLines() {
   counts.draw = vec4u(QUAD_VERTICES, n, 0u, 0u);
 }
 
+// One invocation per column, for both pages: a cell that is not visible on a page counts as
+// carried there, as the mask hides and shows it at its times alone.
 @compute @workgroup_size(64)
 fn compactLines(@builtin(global_invocation_id) id: vec3u) {
   let columns = matter.grid.x;
-  if (id.x >= PAGES * columns) {
+  let column = id.x;
+  if (column >= columns) {
     return;
   }
-  let page = id.x / columns;
-  let column = id.x % columns;
-  var k = lines[PAGES * columns + id.x];
+  let n = counts.particles;
+  let pageCells = vec2u(counts.sourceCells, counts.destinationCells);
+  var k = vec2u(lines[PAGES * columns + column], lines[PAGES * columns + columns + column]);
   for (var row = 0u; row < matter.grid.y; row++) {
-    if (visible(page, column, row)) {
-      lists[page * matter.grid.z + k] = row * columns + column;
-      k++;
+    let cell = row * columns + column;
+    var carried = vec2f(1.0);
+    for (var page = 0u; page < PAGES; page++) {
+      if (visible(page, column, row)) {
+        lists[page * matter.grid.z + k[page]] = cell;
+        carried[page] = select(0.0, 1.0, rankCarried(k[page], pageCells[page], n));
+        k[page]++;
+      }
     }
+    textureStore(cellMap, vec2u(column, row), vec4f(times[cell], carried));
   }
 }
 
@@ -157,6 +167,20 @@ fn mulDiv(k: u32, m: u32, n: u32) -> u32 {
   x = (remainder << 8u) + low * m;
   quotient = (quotient << 8u) + x / n;
   return quotient;
+}
+
+// particle-cells.ts rankCarried: whether a particle of n leaves or lands on rank `rank` of a
+// side of `m` visible cells.
+fn rankCarried(rank: u32, m: u32, n: u32) -> bool {
+  if (m <= n) {
+    return true;
+  }
+  // The first particle at or past the rank is floor(rank · n / m) or the one after it.
+  let k = mulDiv(rank, n, m);
+  if (mulDiv(k, m, n) == rank) {
+    return true;
+  }
+  return k + 1u < n && mulDiv(k + 1u, m, n) == rank;
 }
 
 // particle-cells.ts sideRank: the rank on a side of `m` visible cells of particle k of n, and

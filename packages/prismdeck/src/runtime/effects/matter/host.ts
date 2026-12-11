@@ -12,8 +12,10 @@
  * of its own (EffectLayer.prime), the bind groups the frames bind made (the composite's, the
  * live cards' faces, the cards' among the layer), and the effect's own preparation submitted. Each frame then records
  * the effect's simulation and its layer (record), whose composite, cells and depth that
- * frame's passes use, and makes no GPU object; release() ends the move. A restored device gets
- * a host of its own.
+ * frame's passes use, and makes no GPU object; release() ends the move. What the moves keep
+ * from one to the next (each effect's storage and the layer) goes with free(), which the stage
+ * calls while the tab is hidden, and with dispose(), which the backend calls as it goes; the
+ * next prepare() makes it anew. A restored device gets a host of its own.
  */
 import type { EffectHost, EffectState } from '../../stage/backend.ts';
 import type { TexelSize } from '../../stage/texels.ts';
@@ -113,6 +115,15 @@ export class GpuEffectHost implements EffectHost {
     this.#report = report;
     this.#layer = new EffectLayer(gpu.device, retire, report);
     this.#keys = [layerCompositeKey(gpu.format), ...effectCardKeys(gpu.format)];
+    // A move that runs gets the groups of its cards among the layer again, outside its frames.
+    // The cards pass registered its own callback, which forgot them, as it was made: before
+    // the host it is handed to, so that callback runs first.
+    uniforms.onGrow(() => {
+      const moving = this.#moving;
+      if (moving !== null) {
+        this.#cards.prepareLayer(moving);
+      }
+    });
   }
 
   /**
@@ -225,13 +236,21 @@ export class GpuEffectHost implements EffectHost {
     return frame;
   }
 
-  /** Frees what the effects and the layer made. */
-  dispose(): void {
+  /**
+   * Ends the move that runs and frees what the effects and the layer made for the moves; the
+   * pipelines stay, and the next prepare() makes the rest anew.
+   */
+  free(): void {
     this.release();
     for (const effect of this.#effects.values()) {
       effect.dispose();
     }
     this.#layer.release();
+  }
+
+  /** Frees what the effects and the layer made, as the backend is disposed. */
+  dispose(): void {
+    this.free();
   }
 
   /** The layer's composite; build() makes it, before any effect can be ready. */

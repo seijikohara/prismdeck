@@ -54,7 +54,9 @@ export class CompositePass {
   readonly #device: GPUDevice;
   readonly #pipelines: PipelineCache;
   readonly #uniforms: UniformRing;
-  readonly #frameGroup: GPUBindGroup;
+  readonly #sampler: GPUSampler;
+  /** The ring's block and the sampler; made again as the ring grows. */
+  #frameGroup: GPUBindGroup;
   readonly #textureGroups = new WeakMap<GPUTexture, GPUBindGroup>();
   /** The block of the draw being recorded; `writeBuffer` copies it at once. */
   readonly #block = new Float32Array(BLOCK_FLOATS);
@@ -63,12 +65,23 @@ export class CompositePass {
     this.#device = device;
     this.#pipelines = pipelines;
     this.#uniforms = uniforms;
-    this.#frameGroup = device.createBindGroup({
+    this.#sampler = linearClampSampler(device, 'prismdeck composite');
+    this.#frameGroup = this.#makeFrameGroup();
+    uniforms.onGrow(() => {
+      this.#frameGroup = this.#makeFrameGroup();
+    });
+  }
+
+  #makeFrameGroup(): GPUBindGroup {
+    return this.#device.createBindGroup({
       label: 'prismdeck composite frame',
-      layout: pipelines.bindGroupLayout(COMPOSITE_PROGRAM, 0),
+      layout: this.#pipelines.bindGroupLayout(COMPOSITE_PROGRAM, 0),
       entries: [
-        { binding: 0, resource: { buffer: uniforms.buffer, size: COMPOSITE_UNIFORM_BYTES } },
-        { binding: 1, resource: linearClampSampler(device, 'prismdeck composite') },
+        {
+          binding: 0,
+          resource: { buffer: this.#uniforms.buffer, size: COMPOSITE_UNIFORM_BYTES },
+        },
+        { binding: 1, resource: this.#sampler },
       ],
     });
   }

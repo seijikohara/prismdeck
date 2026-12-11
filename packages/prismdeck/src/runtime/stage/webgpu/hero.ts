@@ -167,6 +167,16 @@ export const GLYPH_FIELD_KEY: PipelineKey = {
   depth: null,
 };
 
+/** The bind groups of the ring's block and a sampler, one for each program of the pass. */
+interface FrameGroups {
+  readonly slab: GPUBindGroup;
+  readonly glyph: GPUBindGroup;
+  readonly field: GPUBindGroup;
+}
+
+/** The samplers of FrameGroups, made once and kept as the ring grows. */
+type FrameSamplers = Readonly<Record<keyof FrameGroups, GPUSampler>>;
+
 /** A glyph's distance field and what it was built from. */
 interface Field {
   /** The horizontal pass, then the finished field. */
@@ -190,9 +200,9 @@ export class HeroPass {
   readonly #uniforms: UniformRing;
   readonly #store: ElementTextureStore;
   readonly #retire: (texture: GPUTexture) => void;
-  readonly #slabGroup: GPUBindGroup;
-  readonly #glyphGroup: GPUBindGroup;
-  readonly #fieldGroup: GPUBindGroup;
+  readonly #samplers: FrameSamplers;
+  /** Made again as the ring grows. */
+  #groups: FrameGroups;
   /** A snapshot's group for the slab, made on its first draw and kept as long as it lives. */
   readonly #snapshotGroups = new WeakMap<GPUTexture, GPUBindGroup>();
   /** The blocks of the draw being recorded; `writeBuffer` copies each at once. */
@@ -221,15 +231,16 @@ export class HeroPass {
     this.#uniforms = uniforms;
     this.#store = store;
     this.#retire = retire;
-    this.#slabGroup = this.#frameGroup(SLAB_PROGRAM, SLAB_UNIFORM_BYTES, 'prismdeck hero slab');
-    this.#glyphGroup = this.#frameGroup(GLYPH_PROGRAM, GLYPH_UNIFORM_BYTES, 'prismdeck hero glyph');
-    // The glyph's snapshot is read at the mip level of the field's texels, blending levels.
-    this.#fieldGroup = this.#frameGroup(
-      FIELD_PROGRAM,
-      FIELD_UNIFORM_BYTES,
-      'prismdeck glyph field',
-      'linear',
-    );
+    this.#samplers = {
+      slab: linearClampSampler(device, 'prismdeck hero slab'),
+      glyph: linearClampSampler(device, 'prismdeck hero glyph'),
+      // The glyph's snapshot is read at the mip level of the field's texels, blending levels.
+      field: linearClampSampler(device, 'prismdeck glyph field', 'linear'),
+    };
+    this.#groups = this.#frameGroups();
+    uniforms.onGrow(() => {
+      this.#groups = this.#frameGroups();
+    });
     this.#glyphBlock.set(IDENTITY, GLYPH_AT.transform);
   }
 
@@ -271,7 +282,7 @@ export class HeroPass {
     block[SLAB_AT.time] = frame.timeMs / MS_PER_SECOND;
     this.#offsets[0] = this.#uniforms.push(block);
     pass.setPipeline(pipeline);
-    pass.setBindGroup(0, this.#slabGroup, this.#offsets, 0, 1);
+    pass.setBindGroup(0, this.#groups.slab, this.#offsets, 0, 1);
     pass.setBindGroup(1, this.#snapshotGroupOf(snapshot.texture));
     pass.draw(QUAD_VERTICES);
     return true;
@@ -314,25 +325,50 @@ export class HeroPass {
     block[GLYPH_AT.level] = frame.level;
     this.#offsets[0] = this.#uniforms.push(block);
     pass.setPipeline(pipeline);
-    pass.setBindGroup(0, this.#glyphGroup, this.#offsets, 0, 1);
+    pass.setBindGroup(0, this.#groups.glyph, this.#offsets, 0, 1);
     pass.setBindGroup(1, field.fieldGroup);
     pass.draw(QUAD_VERTICES);
     return true;
   }
 
-  /** The bind group of `program`'s uniform block in the ring and its sampler. */
+  /** The bind groups of the ring's buffer as it is now. */
+  #frameGroups(): FrameGroups {
+    const samplers = this.#samplers;
+    return {
+      slab: this.#frameGroup(
+        SLAB_PROGRAM,
+        SLAB_UNIFORM_BYTES,
+        'prismdeck hero slab',
+        samplers.slab,
+      ),
+      glyph: this.#frameGroup(
+        GLYPH_PROGRAM,
+        GLYPH_UNIFORM_BYTES,
+        'prismdeck hero glyph',
+        samplers.glyph,
+      ),
+      field: this.#frameGroup(
+        FIELD_PROGRAM,
+        FIELD_UNIFORM_BYTES,
+        'prismdeck glyph field',
+        samplers.field,
+      ),
+    };
+  }
+
+  /** The bind group of `program`'s uniform block of `bytes` in the ring, and `sampler`. */
   #frameGroup(
     program: StageProgram,
     bytes: number,
     label: string,
-    mipmapFilter?: GPUMipmapFilterMode,
+    sampler: GPUSampler,
   ): GPUBindGroup {
     return this.#device.createBindGroup({
       label,
       layout: this.#pipelines.bindGroupLayout(program, 0),
       entries: [
         { binding: 0, resource: { buffer: this.#uniforms.buffer, size: bytes } },
-        { binding: 1, resource: linearClampSampler(this.#device, label, mipmapFilter) },
+        { binding: 1, resource: sampler },
       ],
     });
   }
@@ -485,7 +521,7 @@ export class HeroPass {
       ],
     });
     pass.setPipeline(pipeline);
-    pass.setBindGroup(0, this.#fieldGroup, this.#offsets, 0, 1);
+    pass.setBindGroup(0, this.#groups.field, this.#offsets, 0, 1);
     pass.setBindGroup(1, source);
     pass.draw(FULLSCREEN_VERTICES);
     pass.end();

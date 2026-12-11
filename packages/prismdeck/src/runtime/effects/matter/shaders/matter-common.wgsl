@@ -27,7 +27,8 @@ struct Counts {
 const CELL_MASK: u32 = 0x7fffffffu;
 const PRIMARY_BIT: u32 = 0x80000000u;
 
-// particle-cells.ts: the two waves that sweep the card.
+// The two waves that sweep the card: cells.ts DEPART_SPAN, ARRIVE_FIRST and ARRIVE_SPAN, and
+// particle-cells.ts the rest.
 const DEPART_SPAN: f32 = 0.34;
 const ARRIVE_FIRST: f32 = 0.66;
 const ARRIVE_SPAN: f32 = 0.34;

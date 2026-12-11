@@ -5,9 +5,10 @@
  * simulated every frame in fixed steps tied to the progress (`schedule.ts`), and a draw into
  * the effect layer (`layer.ts`), an rgba16float color with depth that the stage composites
  * among the cards. Its cells (`cells.ts`) leave the card left and land on the card flown to at
- * times of their own, which it writes into its cell map; the live cards' faces read the map to
- * hide the cells that are not on them (`stage/webgpu/shaders/card-mask.wgsl`). The effect host
- * (`host.ts`) runs one effect at a time.
+ * times of their own, which it writes into its cell map with whether a particle carries each;
+ * the live cards' faces read the map to hide the cells that are not on them, and to fade those
+ * no particle carries (`stage/webgpu/shaders/card-mask.wgsl`). The effect host (`host.ts`)
+ * runs one effect at a time.
  *
  * MATTER_EFFECTS registers the effects: `particles` alone (`particles.ts`).
  */
@@ -43,8 +44,9 @@ export interface MatterEffect {
    */
   prepare(state: EffectState): void;
   /**
-   * Records the steps from the ones done so far up to those of progress `t`
-   * (`schedule.ts` stepsAt), outside any pass, and writes the frame's uniforms.
+   * Records the steps from the ones done so far toward those of progress `t`
+   * (`schedule.ts` stepsAt), at most a bounded number per frame (`schedule.ts` stepsToRun),
+   * outside any pass, and writes the frame's uniforms.
    */
   simulate(encoder: GPUCommandEncoder, t: number): void;
   /**

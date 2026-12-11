@@ -446,7 +446,7 @@ The slide text at rest is the slide DOM drawn on the card. It matches the same s
 
 | Move | Kind | Duration |
 | --- | --- | --- |
-| `particles` | Page move. The camera flies the `swoop` arc; the departing page's pixels become particles that fly through the space and assemble on the destination card. One cell per 2 CSS px; at most 200,000 particles | 1,800 ms |
+| `particles` | Page move. The camera flies the `swoop` arc; the departing page's pixels become particles that fly through the space and assemble on the destination card. One cell per 2 CSS px; at most 200,000 particles. On a page with more visible cells, a cell that no particle carries fades out on the departing card and in on the destination card | 1,800 ms |
 | `neon-burn` | Page move in screen space. The camera holds; each frame draws the departing and the destination views with the live background into two offscreen targets, and a WGSL shader mixes them | 1,500 ms |
 | `pixel-disintegrate` | As `neon-burn` | 1,600 ms |
 | `glitch-slit` | As `neon-burn` | 1,100 ms |
