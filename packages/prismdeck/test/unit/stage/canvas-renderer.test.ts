@@ -1266,7 +1266,8 @@ test('a device lost again during a restore restarts the 5000 ms countdown', asyn
   backend.lose();
   vi.advanceTimersByTime(CONTEXT_RESTORE_TIMEOUT_MS - 100);
   backend.lose();
-  // The first loss's deadline passes; the second loss has 100 ms of its 5000 ms behind it.
+  // The second loss came with 100 ms left of the first loss's 5000 ms and starts 5000 ms of
+  // its own: the first loss's deadline passes 100 ms into them without a failover.
   vi.advanceTimersByTime(CONTEXT_RESTORE_TIMEOUT_MS - 1);
   expect(fail).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1);

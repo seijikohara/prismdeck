@@ -10,7 +10,7 @@
  * lands on the card flown to at times of its own (cellTimes): two waves sweep the card from
  * its left edge to its right, slanted a little down and frayed by noise, the one that lifts
  * the cells off over the first DEPART_SPAN of the move, the one that lands them over its last
- * ARRIVE_SPAN.
+ * ARRIVE_SPAN (`cells.ts`).
  *
  * Particle k of n moves from the source rank and to the destination rank that sideRank gives
  * it among the visible cells of each page, listed column by column: every visible cell of
@@ -25,7 +25,15 @@
  * noise is read near its origin, where 32-bit floats keep their precision.
  */
 import type { TexelSize } from '../../stage/texels.ts';
-import { type CellGrid, type CellTimes, cellGrid, seedBits } from './cells.ts';
+import {
+  ARRIVE_FIRST,
+  ARRIVE_SPAN,
+  type CellGrid,
+  type CellTimes,
+  DEPART_SPAN,
+  cellGrid,
+  seedBits,
+} from './cells.ts';
 
 /** Most particles a move flies. */
 export const MAX_PARTICLES = 200_000;
@@ -42,11 +50,6 @@ export const PARTICLE_CELL_CSS_PX = 2;
  */
 const MAX_GRID_CELLS: number = 2 ** 22;
 
-/** Share of the move over which the departing wave crosses the card. */
-export const DEPART_SPAN = 0.34;
-/** Progress of the first arrival, and the share over which the arriving wave crosses the card. */
-export const ARRIVE_FIRST = 0.66;
-export const ARRIVE_SPAN = 0.34;
 /** The wave's front at a cell: WAVE_START + WAVE_ACROSS · u + WAVE_SLANT · v. */
 export const WAVE_START = 0.06;
 export const WAVE_ACROSS = 0.74;

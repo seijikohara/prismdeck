@@ -1,16 +1,13 @@
 import {
+  ARRIVE_FIRST,
+  ARRIVE_SPAN,
+  DEPART_SPAN,
   UNCARRIED_FADE_SPAN,
   cellGrid,
   cellOpacity,
   seedBits,
 } from '../../../src/runtime/effects/matter/cells.ts';
-import {
-  ARRIVE_FIRST,
-  ARRIVE_SPAN,
-  DEPART_SPAN,
-  cellTimes,
-  particleGrid,
-} from '../../../src/runtime/effects/matter/particle-cells.ts';
+import { cellTimes, particleGrid } from '../../../src/runtime/effects/matter/particle-cells.ts';
 import { cardFrame } from '../../../src/runtime/stage/space/card-pass.ts';
 
 const STAGE = { width: 1920, height: 1080 };

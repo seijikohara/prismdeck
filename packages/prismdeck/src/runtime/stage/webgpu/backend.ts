@@ -643,6 +643,9 @@ class WebgpuBackend implements StageBackend {
         return false;
       }
       this.#state = state;
+      // The ring was made for the count of the restore's start; it grows when `setCardCount`
+      // raised the count while the still frame was built.
+      state.uniforms.reserve(ringBytes(gpu.device, this.#cards));
       if (state.background.id !== this.#background) {
         // `setBackground` ran while the still frame of the old background was built.
         this.#switchBackground(state, this.#background);

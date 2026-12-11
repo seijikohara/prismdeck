@@ -1,9 +1,11 @@
 import { type FakeCalls, fakeGpu, stubGpuGlobals } from '../../fakes/gpu.ts';
-import { UNCARRIED_FADE_SPAN } from '../../../src/runtime/effects/matter/cells.ts';
 import {
   ARRIVE_FIRST,
   ARRIVE_SPAN,
   DEPART_SPAN,
+  UNCARRIED_FADE_SPAN,
+} from '../../../src/runtime/effects/matter/cells.ts';
+import {
   MAX_PARTICLES,
   WAVE_ACROSS,
   WAVE_JITTER,

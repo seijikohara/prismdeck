@@ -723,6 +723,37 @@ test('a restore draws the background that setBackground set while its still fram
   });
 });
 
+test('a restore holds the uniforms of the card count that setCardCount set while its still frame was built', async () => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second', holdBuilds: true });
+  const { backend, onLost, onError } = await backendOn(first.gpu, second.gpu);
+  await backend.ready;
+  first.calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  const restoring = backend.restore();
+  await vi.waitUntil(() => second.calls.builds.length === STILL_FRAME_PIPELINES);
+  backend.setCardCount(LARGE_DECK_CARDS);
+  second.calls.finishBuilds();
+  await expect(restoring).resolves.toBe(true);
+
+  // One composite per card of the larger deck: more uniform blocks than a ring of the
+  // smaller deck holds.
+  const snapshot = texture(second.gpu);
+  expect(() => {
+    backend.frame((frame) => {
+      frame.pass('canvas', { clear: BLACK }, (pass) => {
+        for (let card = 0; card < LARGE_DECK_CARDS; card += 1) {
+          pass.composite(snapshot, BOX, WHOLE, CSS);
+        }
+      });
+    });
+  }).not.toThrow();
+  expect(second.calls.log.at(-1)).toBe('submit 1');
+  expect(onError).not.toHaveBeenCalled();
+});
+
 test('restore() resolves false without an adapter and true while the device draws', async () => {
   const { gpu, calls } = fakeGpu();
   const { backend } = await backendOn(gpu, null);

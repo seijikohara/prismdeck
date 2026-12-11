@@ -62,13 +62,21 @@ export interface CellTimes {
 }
 
 /**
+ * Share of the move over which the departing wave crosses the card: every cell departs within
+ * it (`particle-cells.ts` cellTimes).
+ */
+export const DEPART_SPAN = 0.34;
+/** Progress of the first arrival, and the share over which the arriving wave crosses the card. */
+export const ARRIVE_FIRST = 0.66;
+export const ARRIVE_SPAN = 0.34;
+
+/**
  * The share of the move over which a cell that no particle carries fades: out on the card left
  * from its departure, in on the card flown to up to its arrival. Half the time between the
- * last departure and the first arrival of the particles (`particle-cells.ts` DEPART_SPAN 0.34,
- * ARRIVE_FIRST 0.66), so a cell that fades is never on both cards at once.
+ * last departure and the first arrival, so a cell that fades is never on both cards at once.
  * `stage/webgpu/shaders/card-mask.wgsl` holds the same value.
  */
-export const UNCARRIED_FADE_SPAN = 0.16;
+export const UNCARRIED_FADE_SPAN: number = (ARRIVE_FIRST - DEPART_SPAN) / 2;
 
 /** A cell as the face of one live card reads it from the cell map. */
 export interface CellOnCard {
