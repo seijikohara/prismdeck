@@ -90,7 +90,6 @@ function fakeWindow(options: FakeWindowOptions = {}): Window {
 test('chooses unsupported, static or canvas', () => {
   expect(chooseMode(params(''), env({ webgpu: false }))).toBe('unsupported');
   expect(chooseMode(params('mode=fallback'), env())).toBe('static');
-  expect(chooseMode(params(''), env({ reducedMotion: true }))).toBe('static');
   expect(chooseMode(params(''), env({ width: 1023 }))).toBe('static');
   expect(chooseMode(params(''), env({ height: 639 }))).toBe('static');
   expect(chooseMode(params(''), env())).toBe('canvas');
@@ -106,7 +105,12 @@ test('accepts a viewport of exactly the minimum size', () => {
   expect(CANVAS_MODE_MIN_WIDTH).toBe(1024);
   expect(CANVAS_MODE_MIN_HEIGHT).toBe(640);
   expect(chooseMode(params(''), env({ width: 1024, height: 640 }))).toBe('canvas');
+});
+
+test('gives the static display under reduced motion, even with ?mode=canvas', () => {
+  expect(chooseMode(params(''), env({ reducedMotion: true }))).toBe('static');
   expect(chooseMode(params('mode=canvas'), env({ reducedMotion: true }))).toBe('static');
+  expect(chooseMode(params('mode=canvas'), env())).toBe('canvas');
 });
 
 test('detects HTML in Canvas by reading back the content attribute', () => {

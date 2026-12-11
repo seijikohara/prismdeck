@@ -12,6 +12,7 @@ import {
 import { prismdeck } from '../../../src/vite/index.ts';
 import { RESOLVED_IDS, VIRTUAL_IDS } from '../../../src/vite/virtual.ts';
 import { copyFixture, ENTRY, STUB_RUNTIME } from './fixture.ts';
+import { removeTempDirectories } from '../temp-directories.ts';
 
 const OLD_TITLE = 'Shipping small';
 const NEW_TITLE = 'Shipping smaller';
@@ -33,6 +34,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await server.close();
+  await removeTempDirectories();
 });
 
 function prismdeckPlugin(): Plugin {

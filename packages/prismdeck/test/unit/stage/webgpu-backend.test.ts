@@ -608,6 +608,114 @@ test('reports an error the device raises later to onError', async () => {
   expect(String(onError.mock.calls[0]?.[0])).toContain('a validation error');
 });
 
+/** A backend on `first` whose device is lost, with `restores` as the GPUs of its restores. */
+async function backendLost(first: ReturnType<typeof fakeGpu>, ...restores: readonly Gpu[]) {
+  const made = await backendOn(first.gpu, ...restores);
+  await made.backend.ready;
+  first.calls.lose();
+  await vi.waitFor(() => {
+    expect(made.onLost).toHaveBeenCalledTimes(1);
+  });
+  return made;
+}
+
+test('restore() called again while a restore runs returns the same restore, which asks for one device', async () => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second', holdBuilds: true });
+  const third = fakeGpu({ name: 'third' });
+  const { backend, onError } = await backendLost(first, second.gpu, third.gpu);
+  const restoring = backend.restore();
+  expect(backend.restore()).toBe(restoring);
+  await vi.waitUntil(() => second.calls.builds.length === STILL_FRAME_PIPELINES);
+  expect(backend.restore()).toBe(restoring);
+  second.calls.finishBuilds();
+  await expect(restoring).resolves.toBe(true);
+  expect(third.calls.log).toEqual([]);
+  expect(first.calls.configurations.map(({ device }) => device)).toEqual([
+    first.gpu.device,
+    second.gpu.device,
+  ]);
+  drawFrame(backend, texture(second.gpu));
+  expect(second.calls.log.at(-1)).toBe('submit 1');
+  expect(onError).not.toHaveBeenCalled();
+});
+
+test('restore() resolves false when its new device is lost while its pipelines build', async () => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second', holdBuilds: true });
+  const third = fakeGpu({ name: 'third' });
+  const { backend, onLost, onError } = await backendLost(first, second.gpu, third.gpu);
+  const restoring = backend.restore();
+  await vi.waitUntil(() => second.calls.builds.length === STILL_FRAME_PIPELINES);
+  second.calls.lose();
+  second.calls.finishBuilds();
+  await expect(restoring).resolves.toBe(false);
+  // The new device never drew: its loss is not a second loss of the stage's device.
+  expect(onLost).toHaveBeenCalledTimes(1);
+  expect(onError).not.toHaveBeenCalled();
+  const start = second.calls.log.length;
+  drawFrame(backend, texture(second.gpu));
+  expect(drawLines(second.calls, start)).toEqual(['texture snapshot']);
+  expect(() => backend.createTarget({ width: 8, height: 8 })).toThrow('no WebGPU device');
+
+  // A later restore asks for a device again.
+  await expect(backend.restore()).resolves.toBe(true);
+  drawFrame(backend, texture(third.gpu));
+  expect(third.calls.log.at(-1)).toBe('submit 1');
+});
+
+test('reports nothing a device reports after the backend destroyed it', async () => {
+  // A restore whose still-frame pipeline fails destroys its new device.
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second', holdBuilds: true });
+  const { backend, onError } = await backendLost(first, second.gpu);
+  const restoring = backend.restore();
+  await vi.waitUntil(() => second.calls.builds.length === STILL_FRAME_PIPELINES);
+  const failure = new Error('the shader failed');
+  second.calls.finishBuilds(failure);
+  await expect(restoring).rejects.toBe(failure);
+  expect(second.calls.log.at(-1)).toBe('destroy second');
+  second.calls.raise('a validation error');
+  expect(onError).not.toHaveBeenCalled();
+
+  // `dispose()` destroys the device drawn with; an allocation that failed before reports late.
+  const third = fakeGpu({ name: 'third' });
+  const disposed = await backendOn(third.gpu);
+  await disposed.backend.ready;
+  third.calls.runOutOfMemory('out of memory');
+  disposed.backend.createTarget({ width: 8, height: 8 });
+  disposed.backend.dispose();
+  await nextTask();
+  expect(third.calls.log.at(-1)).toBe('destroy third');
+  third.calls.raise('a validation error');
+  await Promise.resolve();
+  expect(disposed.onError).not.toHaveBeenCalled();
+});
+
+test('reports a target the device could not allocate to onError', async () => {
+  const { gpu, calls } = fakeGpu();
+  const { backend, onError } = await backendOn(gpu);
+  await backend.ready;
+  backend.createTarget({ width: 8, height: 8 });
+  calls.runOutOfMemory('out of video memory');
+  const target = backend.createTarget({ width: 8192, height: 8192 });
+  await vi.waitFor(() => {
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+  const [error] = onError.mock.calls[0] ?? [];
+  expect(error).toBeInstanceOf(Error);
+  expect(String(error)).toContain(
+    'The stage could not allocate a 8192×8192 target: out of video memory',
+  );
+  expect(Reflect.get(Object(error), 'cause')).toMatchObject({
+    name: 'GPUOutOfMemoryError',
+    message: 'out of video memory',
+  });
+  // The target is given out still: its texture is invalid, and the stage stops on onError.
+  expect(target).toMatchObject({ width: 8192, height: 8192 });
+  expect(calls.log.filter((line) => line === 'push error scope out-of-memory')).toHaveLength(2);
+});
+
 test('rejects ready and destroys the device when a still-frame pipeline fails', async () => {
   const { gpu, calls } = fakeGpu({ holdBuilds: true });
   const { backend, onLost } = await backendOn(gpu);

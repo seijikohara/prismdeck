@@ -55,6 +55,19 @@ interface FakeBuild<Descriptor = GPURenderPipelineDescriptor> {
   readonly reject: (error: unknown) => void;
 }
 
+/**
+ * What a popped 'out-of-memory' error scope resolves with on an allocation that failed: an
+ * error with a message, as a `GPUOutOfMemoryError`, which Node lacks.
+ */
+class FakeOutOfMemoryError {
+  readonly name = 'GPUOutOfMemoryError';
+  readonly message: string;
+
+  constructor(message: string) {
+    this.message = message;
+  }
+}
+
 /** A `writeBuffer` call: the buffer's label, the byte offset, and the floats written. */
 interface FakeWrite {
   readonly buffer: string;
@@ -80,6 +93,11 @@ export interface FakeCalls {
   lose(reason?: GPUDeviceLostReason): void;
   /** Dispatches an `uncapturederror` event carrying an error with `message`. */
   raise(message: string): void;
+  /**
+   * Makes the allocations of the next 'out-of-memory' error scope fail: popping that scope
+   * resolves an out-of-memory error with `message`. Every other scope resolves null.
+   */
+  runOutOfMemory(message: string): void;
 }
 
 export interface FakeGpuOptions {
@@ -128,6 +146,10 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
   const writes: FakeWrite[] = [];
   const configurations: GPUCanvasConfiguration[] = [];
   const listeners: ((event: { error: { message: string } }) => void)[] = [];
+  /** The filters of the error scopes pushed and not popped yet, innermost last. */
+  const scopes: GPUErrorFilter[] = [];
+  /** The messages of the out-of-memory errors the next 'out-of-memory' scopes resolve with. */
+  const outOfMemory: string[] = [];
   const lost = Promise.withResolvers<GPUDeviceLostInfo>();
   let isLost = false;
   const lose = (reason: GPUDeviceLostReason, message: string): void => {
@@ -261,8 +283,19 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
       },
       finish: () => ({ label: descriptor.label }),
     }),
-    pushErrorScope: (filter: GPUErrorFilter) => log.push(`push error scope ${filter}`),
-    popErrorScope: () => Promise.resolve(null),
+    pushErrorScope(filter: GPUErrorFilter) {
+      scopes.push(filter);
+      log.push(`push error scope ${filter}`);
+    },
+    popErrorScope(): Promise<FakeOutOfMemoryError | null> {
+      const filter = scopes.pop();
+      if (filter === undefined) {
+        // As WebGPU rejects a pop without a scope, with an OperationError.
+        return Promise.reject(new Error('popErrorScope without an error scope'));
+      }
+      const message = filter === 'out-of-memory' ? outOfMemory.shift() : undefined;
+      return Promise.resolve(message === undefined ? null : new FakeOutOfMemoryError(message));
+    },
     addEventListener(type: string, listener: (event: { error: { message: string } }) => void) {
       if (type === 'uncapturederror') {
         listeners.push(listener);
@@ -318,6 +351,9 @@ export function fakeGpu(options: FakeGpuOptions = {}): { gpu: Gpu; calls: FakeCa
       for (const listener of listeners) {
         listener({ error: { message } });
       }
+    },
+    runOutOfMemory(message: string) {
+      outOfMemory.push(message);
     },
   };
   /* oxlint-disable typescript/no-unsafe-type-assertion -- the stage calls nothing else */

@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { ConfigError } from '../../../src/config/validate.ts';
@@ -8,6 +7,11 @@ import { PAGE_MOVE_IDS } from '../../../src/deck-data.ts';
 import { MissingImageError } from '../../../src/markdown/assets.ts';
 import { compileDeck, slideId, type ImageDirectories } from '../../../src/markdown/compile.ts';
 import { SlidesSyntaxError } from '../../../src/markdown/split.ts';
+import { removeTempDirectories, tempDirectory } from '../temp-directories.ts';
+
+afterEach(async () => {
+  await removeTempDirectories();
+});
 
 function fixture(name: string): string {
   return readFileSync(new URL(`../../fixtures/${name}/slides.md`, import.meta.url), 'utf8');
@@ -248,9 +252,12 @@ test('imports images whose names hold non-ASCII characters or spaces by their fi
   expect(assets.map((asset) => asset.specifier)).toEqual(['./画像.png', './my image.png']);
 });
 
-/** A deck directory with `public/logo.svg` and `images/chart.png`, and its public directory. */
+/**
+ * A deck directory with `public/logo.svg` and `images/chart.png`, and its public directory;
+ * afterEach removes it.
+ */
 async function imageDirectories(): Promise<ImageDirectories> {
-  const sourceDir = await mkdtemp(join(tmpdir(), 'prismdeck-compile-'));
+  const sourceDir = await tempDirectory('prismdeck-compile-');
   const publicDir = join(sourceDir, 'public');
   await mkdir(publicDir);
   await mkdir(join(sourceDir, 'images'));

@@ -1,6 +1,7 @@
-import { cp, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
+import { tempDirectory } from '../temp-directories.ts';
 
 const FIXTURES_DIRECTORY = join(import.meta.dirname, '../../fixtures');
 
@@ -40,12 +41,13 @@ export function largeSvg(): string {
 }
 
 /**
- * Copies the fixture deck `name` into a new temporary directory and returns the directory.
- * The copy gets `images/grid.svg` and `public/logo.svg`, and a first slide that shows the
- * first through a relative path and the second through a root-relative path.
+ * Copies the fixture deck `name` into a new temporary directory and returns the directory, by
+ * its real path; the test file removes it with `removeTempDirectories`. The copy gets
+ * `images/grid.svg` and `public/logo.svg`, and a first slide that shows the first through a
+ * relative path and the second through a root-relative path.
  */
 export async function copyFixture(name: string): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'prismdeck-vite-'));
+  const directory = await tempDirectory('prismdeck-vite-');
   await cp(join(FIXTURES_DIRECTORY, name), directory, { recursive: true });
   await mkdir(join(directory, 'images'));
   await writeFile(join(directory, IMAGE_PATH), largeSvg());

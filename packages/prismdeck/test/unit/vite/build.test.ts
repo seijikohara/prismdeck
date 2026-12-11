@@ -15,6 +15,7 @@ import {
   PUBLIC_IMAGE_URL,
   STUB_RUNTIME,
 } from './fixture.ts';
+import { removeTempDirectories } from '../temp-directories.ts';
 
 /** Building the fixture copies the preset's font files, which takes a few seconds. */
 const BUILD_TIMEOUT_MS = 120_000;
@@ -44,6 +45,11 @@ async function buildFixture(options: { readonly presenter: boolean }): Promise<s
 }
 
 const builds = new Map<boolean, Promise<string>>();
+
+// Once every test has run, as the tests share the builds of builtFixture.
+afterAll(async () => {
+  await removeTempDirectories();
+});
 
 /** One build per presenter setting, shared by the tests. */
 function builtFixture(presenter: boolean): Promise<string> {

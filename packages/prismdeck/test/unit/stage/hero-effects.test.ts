@@ -78,11 +78,9 @@ test('the slab transform keeps its output for a known pose', () => {
 test('repeated slab transforms overwrite the same output buffer', () => {
   const reused = new Float32Array(16);
   slabTransform(SLAB_BOX, UNIT_PX, { x: 3, y: -5 }, reused, 0);
-  const before = reused.buffer;
   slabTransform(SLAB_BOX, UNIT_PX, REST, reused, 0);
   const fresh = new Float32Array(16);
   slabTransform(SLAB_BOX, UNIT_PX, REST, fresh, 0);
-  expect(reused.buffer).toBe(before);
   expect([...reused]).toEqual([...fresh]);
 });
 

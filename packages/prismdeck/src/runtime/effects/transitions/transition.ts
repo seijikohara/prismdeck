@@ -145,17 +145,6 @@ fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
 `;
 
 /**
- * What the entry point (TRANSITION_ENTRY) shows at `progress`, for the CPU: `from` at 0 and
- * below, `to` at 1 and above, and `mixed`, the body's color, in between.
- */
-export function transitionOutput<T>(progress: number, from: T, mixed: T, to: T): T {
-  if (progress >= 1) {
-    return to;
-  }
-  return progress > 0 ? mixed : from;
-}
-
-/**
  * The complete WGSL of a transition body: the chunk shared with the backgrounds, the head,
  * `body` and the entry point.
  */

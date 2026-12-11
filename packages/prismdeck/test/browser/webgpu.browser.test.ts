@@ -132,15 +132,21 @@ async function stageBackend(
   // The backend keeps its device to itself; the test reads back through the same device.
   const requestDevice = vi.spyOn(GPUAdapter.prototype, 'requestDevice');
   const errors: unknown[] = [];
-  const backend = await createWebgpuBackend(canvas, {
-    background,
-    onLost: () => undefined,
-    onError: (error) => {
-      errors.push(error);
-    },
-  });
-  const requested = requestDevice.mock.results[0]?.value;
-  requestDevice.mockRestore();
+  let backend: StageBackend | null;
+  let requested: Promise<GPUDevice> | undefined;
+  try {
+    backend = await createWebgpuBackend(canvas, {
+      background,
+      onLost: () => undefined,
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    requested = requestDevice.mock.results[0]?.value;
+  } finally {
+    // Also when the backend rejects, so that no later test runs with the spy.
+    requestDevice.mockRestore();
+  }
   if (backend === null || requested === undefined) {
     return context.skip('no WebGPU adapter is available');
   }
@@ -322,11 +328,10 @@ test('every background keeps every pixel at or below the luminance cap', async (
     return frameBrightest;
   });
   // Named per frame, so that a failure says which background and time broke the cap.
-  const overCap = drawn
-    .map(({ name }, index) => ({ name, luminance: brightest[index] ?? 0 }))
-    .filter(({ luminance: level }) => level > BACKGROUND_MAX_LUMINANCE);
-  expect(overCap).toEqual([]);
-  expect(Math.max(...brightest)).toBeGreaterThan(SOME_LIGHT);
+  const levels = drawn.map(({ name }, index) => ({ name, luminance: brightest[index] ?? 0 }));
+  expect(levels.filter(({ luminance: level }) => level > BACKGROUND_MAX_LUMINANCE)).toEqual([]);
+  // Each frame of each background drew some light: none of them stayed black.
+  expect(levels.filter(({ luminance: level }) => level <= SOME_LIGHT)).toEqual([]);
 });
 
 test('the stage backend draws the hero slab and the glyph tube into the canvas', async (context) => {

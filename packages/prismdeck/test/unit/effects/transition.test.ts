@@ -13,7 +13,6 @@ import {
   TRANSITION_UNIFORM_BYTES,
   TransitionPass,
   isScreenTransitionId,
-  transitionOutput,
   transitionSource,
   transitionUniforms,
 } from '../../../src/runtime/effects/transitions/transition.ts';
@@ -27,11 +26,6 @@ const CANVAS = { width: 1920, height: 1080 };
 /** The progress the uniform block of a glitch-slit frame at `progress` carries. */
 function progressCarried(progress: number): number {
   return transitionUniforms('glitch-slit', progress, COLORS, 0.5, CANVAS)[0] ?? Number.NaN;
-}
-
-/** What the entry point shows at `progress`, after its CPU reference. */
-function shownAt(progress: number): string {
-  return transitionOutput(progress, 'from', 'mixed', 'to');
 }
 
 /** How many times `pattern` (global) matches `code`. */
@@ -99,8 +93,6 @@ test('progress 0 shows the departing view and 1 the destination view', () => {
   const entry = transitionSource('');
   expect(entry).toMatch(/let progress = clamp\(u\.progress, 0\.0, 1\.0\);/);
   expect(entry).toMatch(/select\(rest, transition\(uv\), moving\)/);
-  // The CPU reference of the entry point's choice.
-  expect([-1, 0, 0.5, 1, 2].map(shownAt)).toEqual(['from', 'from', 'mixed', 'to', 'to']);
 });
 
 test('the uniform block holds the progress, the stage, the seed and both sides’ colors', () => {

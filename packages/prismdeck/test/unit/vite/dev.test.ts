@@ -12,6 +12,7 @@ import {
   PUBLIC_IMAGE_URL,
   STUB_RUNTIME,
 } from './fixture.ts';
+import { removeTempDirectories } from '../temp-directories.ts';
 
 let vite: ViteDevServer;
 let http: Server;
@@ -38,6 +39,7 @@ beforeAll(async () => {
 afterAll(async () => {
   http.close();
   await vite.close();
+  await removeTempDirectories();
 });
 
 async function fetchText(path: string): Promise<{ status: number; type: string; text: string }> {
