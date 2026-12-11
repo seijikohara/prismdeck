@@ -14,7 +14,8 @@
  * submitted before the frame's. Targets hold their top in row 0, like the element snapshots,
  * so a composite reads both alike. The views and bind groups a frame reads a texture through
  * are made outside the frames: a mipmapped target's chain as the target is made, a snapshot's
- * composite group as it is copied, a card face's group by `prepareCards`.
+ * composite group as it is copied, a card face's group by `prepareCards`. `setBackground`
+ * builds the pipeline of another background and draws it once built, as a deck update asks.
  *
  * A lost device (`device.lost`, unless the backend destroyed it) takes the pipelines, the
  * targets and the element textures with it: drawing stops and `onLost` callbacks run.
@@ -169,7 +170,8 @@ class WebgpuBackend implements StageBackend {
   readonly ready: Promise<void>;
   readonly store: ElementTextureStore;
   readonly #canvas: HTMLCanvasElement;
-  readonly #background: BackgroundId;
+  /** The background the backend draws: the one it was made with, or the last one set. */
+  #background: BackgroundId;
   /**
    * The canvas's 'webgpu' context, kept past a lost device so that `dispose()` unconfigures it.
    * A canvas has one context of a kind, so every device of the backend configures this one.
@@ -372,6 +374,31 @@ class WebgpuBackend implements StageBackend {
     state.cards.prepareFaces(faces.map(({ texture }) => texture));
   }
 
+  setBackground(background: BackgroundId): void {
+    this.#background = background;
+    const state = this.#state;
+    if (state !== null) {
+      this.#switchBackground(state, background);
+    }
+  }
+
+  /**
+   * Builds the pipeline of `background` on `state`, then draws it there unless another
+   * background was set meanwhile or the device went. A failed build goes to `onError`.
+   */
+  #switchBackground(state: DeviceState, background: BackgroundId): void {
+    state.pipelines.build(backgroundKey(background, LDR_FORMAT)).then(
+      () => {
+        if (this.#state === state && this.#background === background) {
+          state.background.use(background);
+        }
+      },
+      (error: unknown) => {
+        this.#reportFrom(state.gpu.device, error);
+      },
+    );
+  }
+
   frame(record: (frame: FrameRecorder) => void): void {
     const state = this.#state;
     if (state === null) {
@@ -566,6 +593,10 @@ class WebgpuBackend implements StageBackend {
         return false;
       }
       this.#state = state;
+      if (state.background.id !== this.#background) {
+        // `setBackground` ran while the still frame of the old background was built.
+        this.#switchBackground(state, this.#background);
+      }
       this.#buildTransitions(state);
       return true;
     } catch (error) {

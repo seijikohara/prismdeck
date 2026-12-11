@@ -99,7 +99,7 @@ function durationOf(move: MoveId): number {
 }
 
 export class FlightController {
-  readonly #picker: Picker;
+  #picker: Picker;
   readonly #random: () => number;
   readonly #forced: PageMoveId | null;
   readonly #freeze: number | null;
@@ -123,6 +123,19 @@ export class FlightController {
   /** The running move, or null. */
   get move(): MoveId | null {
     return this.#running?.move ?? null;
+  }
+
+  /**
+   * Picks the page moves with `picker` from now on, as a deck update with another `effects`
+   * pool asks. `picker` records the previous page move of the picker it replaces, so the next
+   * random pick still excludes that move.
+   */
+  replacePicker(picker: Picker): void {
+    const { last } = this.#picker;
+    if (last !== null) {
+      picker.record(last);
+    }
+    this.#picker = picker;
   }
 
   /**

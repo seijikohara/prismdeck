@@ -354,6 +354,41 @@ test('a remount with a shorter deck keeps the position, clamped to the new deck'
   expect(location.hash).toBe('#/2');
 });
 
+test('a remount shows the slide that another window of the new deck posted past the old deck', async () => {
+  mount('#/3');
+  const other = otherWindow();
+  // The audience got the new deck first: a slide inserted before the current one moved the
+  // current slide to index 3, past the last slide of the presenter's deck.
+  other.channel.post({ type: 'position', position: { slide: 3, step: 1 }, jump: false });
+  await settle();
+  const previous = handle;
+  expect(previous?.position).toEqual({ slide: 2, step: 0 });
+  expect(previous?.requestedPosition).toEqual({ slide: 3, step: 1 });
+  previous?.dispose();
+
+  // The development remount with the new deck, as the presenter entry does it.
+  handle = mountPresenter({
+    deck: makeDeck([{ steps: 1 }, { steps: 1 }, { steps: 2 }, { steps: 2 }]),
+    notes,
+    root,
+    view: window,
+    channelFactory: bus.factory,
+    ...(previous === null ? {} : { position: previous.requestedPosition }),
+  });
+  expect(shownPage('current')).toMatchObject({ dataset: { slide: '4', step: '2' } });
+  expect(handle.position).toEqual({ slide: 3, step: 1 });
+});
+
+test('the requested position follows the presenter’s own moves after a posted position', async () => {
+  mount('#/3');
+  const other = otherWindow();
+  other.channel.post({ type: 'position', position: { slide: 5, step: 0 }, jump: false });
+  await settle();
+  press('ArrowLeft');
+  expect(handle?.position).toEqual({ slide: 1, step: 1 });
+  expect(handle?.requestedPosition).toEqual({ slide: 1, step: 1 });
+});
+
 test('the fixed-stage checkbox adds ?stage=fixed to the audience URL', async () => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   mount('#/2');

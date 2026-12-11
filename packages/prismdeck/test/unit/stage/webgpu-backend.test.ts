@@ -588,6 +588,85 @@ test('a restored device rebuilds the still frame with the background the backend
   );
 });
 
+/** The pipeline lines of a frame that draws the background into a new ldr target. */
+function backgroundLines(backend: StageBackend, calls: FakeCalls): string[] {
+  const target = backend.createTarget({ width: 960, height: 540 });
+  const start = calls.log.length;
+  backend.frame((frame) => {
+    frame.pass(target, 'keep', (pass) => {
+      pass.background(1000, ACCENT, CENTER);
+    });
+  });
+  return drawLines(calls, start).filter((line) => line.startsWith('  pipeline '));
+}
+
+test('setBackground draws the new background once its pipeline is built, the old one until then', async () => {
+  const { gpu, calls } = fakeGpu({ holdBuilds: true });
+  const { backend, onError } = await backendOn(gpu);
+  calls.finishBuilds();
+  await backend.ready;
+
+  backend.setBackground('bokeh');
+  expect(calls.builds.at(-1)?.descriptor.label).toBe('background bokeh (replace|rgba8unorm|none)');
+  expect(backgroundLines(backend, calls)).toEqual([
+    '  pipeline background aurora (replace|rgba8unorm|none)',
+  ]);
+  calls.finishBuilds();
+  await vi.waitFor(() => {
+    expect(backgroundLines(backend, calls)).toEqual([
+      '  pipeline background bokeh (replace|rgba8unorm|none)',
+    ]);
+  });
+  expect(onError).not.toHaveBeenCalled();
+});
+
+test('a restored device builds and draws the background that setBackground set last', async () => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second' });
+  const { backend, onLost } = await backendDrawing('nebula', first.gpu, second.gpu);
+  await backend.ready;
+  first.calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  backend.setBackground('bokeh');
+
+  await expect(backend.restore()).resolves.toBe(true);
+  expect(
+    second.calls.builds
+      .map(({ descriptor }) => descriptor.label)
+      .filter((label) => label?.startsWith('background ')),
+  ).toEqual(['background bokeh (replace|rgba8unorm|none)']);
+  expect(backgroundLines(backend, second.calls)).toEqual([
+    '  pipeline background bokeh (replace|rgba8unorm|none)',
+  ]);
+});
+
+test('a restore draws the background that setBackground set while its still frame was built', async () => {
+  const first = fakeGpu({ name: 'first' });
+  const second = fakeGpu({ name: 'second', holdBuilds: true });
+  const { backend, onLost } = await backendDrawing('nebula', first.gpu, second.gpu);
+  await backend.ready;
+  first.calls.lose();
+  await vi.waitFor(() => {
+    expect(onLost).toHaveBeenCalledTimes(1);
+  });
+  const restoring = backend.restore();
+  await vi.waitFor(() => {
+    expect(second.calls.builds).not.toHaveLength(0);
+  });
+  backend.setBackground('bokeh');
+  second.calls.finishBuilds();
+  await expect(restoring).resolves.toBe(true);
+
+  second.calls.finishBuilds();
+  await vi.waitFor(() => {
+    expect(backgroundLines(backend, second.calls)).toEqual([
+      '  pipeline background bokeh (replace|rgba8unorm|none)',
+    ]);
+  });
+});
+
 test('restore() resolves false without an adapter and true while the device draws', async () => {
   const { gpu, calls } = fakeGpu();
   const { backend } = await backendOn(gpu, null);

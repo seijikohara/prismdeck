@@ -138,12 +138,18 @@ function steadyBlock(): Float32Array {
   return block;
 }
 
-/** Draws one background over the whole target of a pass. */
+/**
+ * Draws one background over the whole target of a pass: the background it was made with, or
+ * the one `use` names later.
+ */
 export class BackgroundPass {
+  readonly #device: GPUDevice;
   readonly #pipelines: PipelineCache;
   readonly #uniforms: UniformRing;
-  readonly #id: BackgroundId;
-  readonly #group: GPUBindGroup;
+  /** The spectrum and the cap, which every background reads. */
+  readonly #steady: GPUBuffer;
+  #id: BackgroundId;
+  #group: GPUBindGroup;
   /** The block of the draw being recorded; `writeBuffer` copies it at once. */
   readonly #block = new Float32Array(BACKGROUND_FRAME_BYTES / FLOAT_BYTES);
   /** The dynamic offset of the draw being recorded, kept so that a draw allocates nothing. */
@@ -155,21 +161,43 @@ export class BackgroundPass {
     uniforms: UniformRing,
     id: BackgroundId,
   ) {
+    this.#device = device;
     this.#pipelines = pipelines;
     this.#uniforms = uniforms;
     this.#id = id;
-    const steady = device.createBuffer({
+    this.#steady = device.createBuffer({
       label: 'prismdeck background steady',
       size: BACKGROUND_STEADY_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    device.queue.writeBuffer(steady, 0, steadyBlock());
-    this.#group = device.createBindGroup({
+    device.queue.writeBuffer(this.#steady, 0, steadyBlock());
+    this.#group = this.#groupOf(id);
+  }
+
+  /** The background that `draw` draws. */
+  get id(): BackgroundId {
+    return this.#id;
+  }
+
+  /**
+   * Draws background `id` from the next draw on. Makes its bind group, so it is called outside
+   * a frame; its pipeline is built by the caller, and `draw` draws nothing until it is.
+   */
+  use(id: BackgroundId): void {
+    if (id !== this.#id) {
+      this.#group = this.#groupOf(id);
+      this.#id = id;
+    }
+  }
+
+  /** The bind group of background `id`, for the layout of its program. */
+  #groupOf(id: BackgroundId): GPUBindGroup {
+    return this.#device.createBindGroup({
       label: `prismdeck background ${id}`,
-      layout: pipelines.bindGroupLayout(BACKGROUND_PROGRAMS[id], 0),
+      layout: this.#pipelines.bindGroupLayout(BACKGROUND_PROGRAMS[id], 0),
       entries: [
-        { binding: 0, resource: { buffer: uniforms.buffer, size: BACKGROUND_FRAME_BYTES } },
-        { binding: 1, resource: { buffer: steady } },
+        { binding: 0, resource: { buffer: this.#uniforms.buffer, size: BACKGROUND_FRAME_BYTES } },
+        { binding: 1, resource: { buffer: this.#steady } },
       ],
     });
   }

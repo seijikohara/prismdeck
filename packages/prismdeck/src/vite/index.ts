@@ -62,7 +62,7 @@ type Page = 'audience' | 'presenter';
 /** The names of the build inputs, which name their chunks. */
 const INPUT_NAMES: Readonly<Record<Page, string>> = { audience: 'index', presenter: 'presenter' };
 
-/** The dev server paths that answer with a page. */
+/** The dev server paths, below the public base, that answer with a page. */
 const DEV_PAGES: Readonly<Record<string, Page>> = {
   '/': 'audience',
   [`/${AUDIENCE_PAGE}`]: 'audience',
@@ -70,8 +70,17 @@ const DEV_PAGES: Readonly<Record<string, Page>> = {
   [`/${PRESENTER_PAGE}`]: 'presenter',
 };
 
+/**
+ * The dev server path, below the public base, that redirects to the presenter page. The page
+ * finds the audience page and the deck's base path relative to its own directory, which a URL
+ * without the trailing slash does not name, so it is served only with the slash.
+ */
+const PRESENTER_WITHOUT_SLASH = `/${PRESENTER_DIRECTORY}`;
+
 const HTML_CONTENT_TYPE = 'text/html; charset=utf-8';
 const HTTP_OK = 200;
+/** A temporary redirect, as Vite answers a request outside the public base. */
+const HTTP_FOUND = 302;
 const URL_QUERY_OR_FRAGMENT = /[?#]/;
 
 const NOTES_LEFT_OUT =
@@ -90,6 +99,14 @@ function requestPath(url: string): string {
   return url.split(URL_QUERY_OR_FRAGMENT)[0] ?? url;
 }
 
+/**
+ * `path` below the public base `base`, which starts and ends with `/`, from the `/` that ends
+ * the base; null for a path outside the base.
+ */
+function pathBelowBase(path: string, base: string): string | null {
+  return path.startsWith(base) ? path.slice(base.length - 1) : null;
+}
+
 /** The deck source: its absolute path, and its name in messages. */
 interface EntryFile {
   readonly path: string;
@@ -97,7 +114,7 @@ interface EntryFile {
 }
 
 /**
- * Compiles `slides.md` and keeps the last deck that compiled, so a compile error during
+ * Compiles `slides.md` and keeps the newest deck that compiled, so a compile error during
  * development leaves the deck on screen.
  */
 class DeckSource {
@@ -106,8 +123,10 @@ class DeckSource {
   /** The public directory of the resolved configuration; null when the site has none. */
   private readonly publicDir: () => string | null;
   private lastGood: CompiledDeck | null = null;
+  /** The generation of `lastGood`; 0 before a deck compiles. */
+  private lastGoodGeneration = 0;
   private latest: Promise<CompiledDeck> | null = null;
-  /** The number of compilations started; a result older than the latest one is not kept. */
+  /** The number of compilations started, which numbers each one's generation. */
   private started = 0;
 
   constructor(entry: () => EntryFile, config: PrismdeckConfig, publicDir: () => string | null) {
@@ -147,8 +166,11 @@ class DeckSource {
     for (const warning of compiled.warnings) {
       warn(formatWarning(warning));
     }
-    if (generation === this.started) {
+    // A compilation that finishes after a later one is kept when it is newer than the kept
+    // deck: the later one may still run, or may have failed.
+    if (generation > this.lastGoodGeneration) {
       this.lastGood = compiled;
+      this.lastGoodGeneration = generation;
     }
     return compiled;
   }
@@ -254,16 +276,36 @@ export function prismdeck(options: PrismdeckPluginOptions = {}): Plugin[] {
     }
   }
 
+  /**
+   * Answers the pages below the public base, and redirects `presenter` without its trailing
+   * slash to the presenter page with the same query. Vite's middleware that takes the base off
+   * the URL runs after this one, so this one reads the URL with the base.
+   */
   function serveDevPages(server: ViteDevServer): void {
     server.middlewares.use((request, response, next) => {
       const url = request.url ?? '';
-      const page = DEV_PAGES[requestPath(url)];
+      const path = requestPath(url);
+      // The query with its `?`, or the empty string.
+      const query = url.slice(path.length);
+      const { base } = server.config;
+      const below = pathBelowBase(path, base);
+      if (below === null) {
+        next();
+        return;
+      }
+      if (below === PRESENTER_WITHOUT_SLASH) {
+        response.statusCode = HTTP_FOUND;
+        response.setHeader('Location', `${base}${PRESENTER_DIRECTORY}/${query}`);
+        response.end();
+        return;
+      }
+      const page = DEV_PAGES[below];
       if (page === undefined) {
         next();
         return;
       }
       devPageHtml(page)
-        .then((html) => server.transformIndexHtml(url, html, request.originalUrl))
+        .then((html) => server.transformIndexHtml(`${below}${query}`, html, request.originalUrl))
         .then((html) => {
           response.statusCode = HTTP_OK;
           response.setHeader('Content-Type', HTML_CONTENT_TYPE);

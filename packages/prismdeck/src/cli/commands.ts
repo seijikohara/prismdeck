@@ -287,8 +287,9 @@ function listeningPort(server: ViteDevServer, fallback: number | undefined): num
 
 /**
  * Starts the dev server and starts it again with the new configuration when `deck.config.ts`
- * or a file it imports changes. A burst of changes restarts the server once. A configuration
- * that fails to load leaves the running server in place and prints the error.
+ * or a file it imports changes. A burst of changes restarts the server once, and a change
+ * during a restart restarts it once more. A configuration that fails to load leaves the
+ * running server in place and prints the error.
  */
 async function runDev(options: CliOptions): Promise<void> {
   const { root } = deckPaths(options.entry);

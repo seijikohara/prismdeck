@@ -472,10 +472,17 @@ export class CanvasRenderer implements Renderer {
   readonly #flights: FlightController;
   readonly #background = new BackgroundMotion();
   /**
-   * The background the backend draws, decided once per renderer: the backend keeps it when it
-   * restores a lost device, so the background never changes during a page load.
+   * The seed of the page load: `?seed=`, else the deck's `seed`, else a random value. A deck
+   * update keeps it, so `background: random` keeps its pick.
    */
-  readonly #backgroundId: BackgroundId;
+  readonly #seed: number;
+  /** The seeded source of the page moves' picks and seeds, which a new picker continues. */
+  readonly #random: () => number;
+  /**
+   * The background the backend draws, decided before the backend is made and again by a deck
+   * update; the backend keeps it when it restores a lost device.
+   */
+  #backgroundId: BackgroundId;
   readonly #cardTargets = new CardTargets();
   /** The targets of a screen-space move's two views, read at one texel per pixel. */
   readonly #viewTargets = new CardTargets({ mipmaps: false });
@@ -520,8 +527,11 @@ export class CanvasRenderer implements Renderer {
   #lastPaintChanges = 0;
   /** Whether a slide has shown; the first one waits for the web fonts. */
   #revealed = false;
-  /** Whether the deck's font subsets have loaded, so thumbnails may be captured. */
-  #fontsPrefetched = false;
+  /**
+   * The number of font prefetches started, which numbers each one's generation: only the
+   * latest prefetch lets the thumbnails be captured once it ends.
+   */
+  #fontPrefetches = 0;
   /** Upload every drawable on the next `paint` (the backing store changed, a device came back). */
   #uploadAll = false;
   #geometryVersion = 0;
@@ -563,13 +573,12 @@ export class CanvasRenderer implements Renderer {
     this.#reportFailure = args.fail;
     this.#deck = args.deck;
     this.#gradients = args.deck.slides.map(slideGradient);
-    const seed = args.params.seed ?? initialSeed(args.deck.settings, args.view.crypto);
-    const random = mulberry32(seed);
-    this.#backgroundId =
-      args.params.background ?? resolveBackground(args.deck.settings.background, seed);
+    this.#seed = args.params.seed ?? initialSeed(args.deck.settings, args.view.crypto);
+    this.#random = mulberry32(this.#seed);
+    this.#backgroundId = this.#backgroundOf(args.deck);
     this.#flights = new FlightController({
-      picker: createPicker(args.deck.settings.effects, random),
-      random,
+      picker: createPicker(args.deck.settings.effects, this.#random),
+      random: this.#random,
       params: args.params,
       overview: () => this.#deckSpace().overview,
     });
@@ -716,12 +725,20 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * Replaces the deck and shows `view` of it at once: the slide shown, its thumbnails and the
-   * deck's space belong to the old deck. The thumbnails' targets are freed.
+   * deck's space belong to the old deck. The thumbnails' targets are freed. The random page
+   * moves pick from the new deck's `effects`, and the backend draws the background of the new
+   * deck's `background` unless `?bg=` names one.
    */
   async updateDeck(deck: DeckData, view: ViewState): Promise<void> {
     this.#flights.finish();
     this.#cancelIncoming();
     this.#deck = deck;
+    this.#flights.replacePicker(createPicker(deck.settings.effects, this.#random));
+    const background = this.#backgroundOf(deck);
+    if (background !== this.#backgroundId) {
+      this.#backgroundId = background;
+      this.#backend?.setBackground(background);
+    }
     this.#gradients = deck.slides.map(slideGradient);
     this.#space = null;
     this.#thumbnailBox = null;
@@ -731,9 +748,9 @@ export class CanvasRenderer implements Renderer {
     if (canvas !== null) {
       this.#thumbnails.attach(canvas, this.#view);
     }
-    if (this.#fontsPrefetched) {
-      // The new deck may use characters the old one did not.
-      this.#fontsPrefetched = false;
+    if (this.#fontPrefetches > 0) {
+      // The new deck may use characters the old one did not, also while the prefetch of the
+      // old deck runs. A prefetch not started yet reads the new deck when it starts.
       this.#view.setTimeout(this.#prefetchFonts, 0);
     }
     this.#overview = false;
@@ -784,6 +801,11 @@ export class CanvasRenderer implements Renderer {
   }
 
   // ---------- Setup ----------
+
+  /** The background of `deck`: `?bg=` when set, else the one its setting picks with the seed. */
+  #backgroundOf(deck: DeckData): BackgroundId {
+    return this.#params.background ?? resolveBackground(deck.settings.background, this.#seed);
+  }
 
   #createThumbnails(): Thumbnails {
     return new Thumbnails({
@@ -1070,16 +1092,18 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * Loads the font subsets of every character of the deck, so a slide shown later does not
-   * wait for its own, then lets the thumbnails be captured in the faces they show. A failure
-   * is reported; slides still show once their fonts load on demand.
+   * wait for its own, then lets the thumbnails be captured in the faces they show. A prefetch
+   * that a later one replaced, after a deck update, lets nothing be captured. A failure is
+   * reported; slides still show once their fonts load on demand.
    */
   readonly #prefetchFonts = (): void => {
     if (this.#disposed) {
       return;
     }
+    this.#fontPrefetches += 1;
+    const generation = this.#fontPrefetches;
     const start = (): void => {
-      if (!this.#disposed) {
-        this.#fontsPrefetched = true;
+      if (!this.#disposed && generation === this.#fontPrefetches) {
         this.#thumbnails.start();
       }
     };

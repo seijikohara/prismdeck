@@ -156,9 +156,10 @@ test('mounts the presenter with the deck and the notes from the presenter entry'
   expect(code).toContain(`import notes from "${VIRTUAL_IDS.notes}";`);
   expect(code).toContain(`import "${VIRTUAL_IDS.theme}";`);
   expect(code).toContain(`import.meta.hot.accept(["${VIRTUAL_IDS.deck}", "${VIRTUAL_IDS.notes}"]`);
-  // A remount starts at the position of the presenter it replaces, which the runtime clamps.
+  // A remount starts at the latest position that the presenter it replaces was asked for,
+  // which the runtime clamps to the new deck.
   expect(code).toContain(
-    'handle = mountPresenter({ ...current, root, position: handle.position });',
+    'handle = mountPresenter({ ...current, root, position: handle.requestedPosition });',
   );
 });
 

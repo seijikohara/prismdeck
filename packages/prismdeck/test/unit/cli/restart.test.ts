@@ -80,6 +80,93 @@ test('starts one more server for a change after the restart completes', async ()
   expect(controller.current).toEqual({ id: 2 });
 });
 
+/**
+ * Steps whose `load` waits for the test: each call takes the next configuration of
+ * `configs`, once `release` lets the call return it.
+ */
+function heldLoads(configs: readonly string[]) {
+  const loading: (() => void)[] = [];
+  let loads = 0;
+  const harness = fakeSteps({
+    load: async () => {
+      const config = configs[loads] ?? 'unexpected';
+      loads += 1;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      loading.push(resolve);
+      await promise;
+      return config;
+    },
+  });
+  const configsStarted: string[] = [];
+  const steps: RestartSteps<FakeServer, string> = {
+    ...harness.steps,
+    start: async (config, previous) => {
+      configsStarted.push(config);
+      return harness.steps.start(config, previous);
+    },
+  };
+  return {
+    ...harness,
+    steps,
+    configsStarted,
+    /** Waits for a load to start, then lets it return. */
+    release: async (): Promise<void> => {
+      await vi.waitFor(() => {
+        expect(loading, 'the loads in progress').not.toHaveLength(0);
+      });
+      loading.shift()?.();
+    },
+    get loads(): number {
+      return loads;
+    },
+  };
+}
+
+test('restarts once more for changes that arrive while a restart runs', async () => {
+  const held = heldLoads(['saved first', 'saved later']);
+  const controller = new RestartController(INITIAL, held.steps);
+  controller.request(INITIAL);
+  await vi.waitFor(() => {
+    expect(held.loads).toBe(1);
+  });
+  // A save after the restart may have read the file: the restart cannot tell.
+  controller.request(INITIAL);
+  controller.request(INITIAL);
+  await held.release();
+  await held.release();
+  await controller.idle();
+
+  expect(held.configsStarted).toEqual(['saved first', 'saved later']);
+  expect(held.closed).toEqual([INITIAL, { id: 1 }]);
+  expect(controller.current).toEqual({ id: 2 });
+});
+
+test('restarts once more for a change that arrives while the server it replaces closes', async () => {
+  const closing = Promise.withResolvers<void>();
+  const held = heldLoads(['saved first', 'saved later']);
+  const controller = new RestartController(INITIAL, {
+    ...held.steps,
+    close: async (server) => {
+      await held.steps.close(server);
+      if (server === INITIAL) {
+        await closing.promise;
+      }
+    },
+  });
+  controller.request(INITIAL);
+  await held.release();
+  await vi.waitFor(() => {
+    expect(held.closed).toEqual([INITIAL]);
+  });
+  controller.request(INITIAL);
+  closing.resolve();
+  await held.release();
+  await controller.idle();
+
+  expect(held.configsStarted).toEqual(['saved first', 'saved later']);
+  expect(controller.current).toEqual({ id: 2 });
+});
+
 test('keeps the server and accepts the next change when the configuration fails to load', async () => {
   let failures = 1;
   const { steps, started, closed, reports } = fakeSteps({
