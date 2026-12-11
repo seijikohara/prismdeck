@@ -9,8 +9,12 @@ import {
   UNSUPPORTED_README_URL,
 } from '../detect.ts';
 
-/** Replaces the content of `root` with the unsupported notice and the README link. */
+/**
+ * Replaces the content of `root` with the unsupported notice and the README link, made with
+ * the elements of `root`'s document.
+ */
 export function showNotice(root: HTMLElement): void {
+  const document = root.ownerDocument;
   const text = document.createElement('p');
   text.textContent = UNSUPPORTED_NOTICE;
   const link = document.createElement('a');

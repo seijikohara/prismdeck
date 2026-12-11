@@ -4,7 +4,8 @@
  * mount, reports that it can no longer draw, or asks for the switch with `FallbackRequested`.
  * The navigator holds this one renderer, so the switch needs no rewiring. The fallback mounts
  * at the latest view requested from this renderer, and a request that the primary was running
- * when it failed resolves once the fallback shows.
+ * when it failed resolves once the fallback shows. `onFailOver` listeners hear of the switch
+ * then, so the caller can leave what the fallback lacks, such as the overview.
  */
 import type { DeckData } from '../../deck-data.ts';
 import { report } from '../report.ts';
@@ -53,6 +54,7 @@ export class FailoverRenderer implements Renderer {
   /** Resolves once the fallback is in place and, after `mount`, shows. */
   readonly #switched: Promise<void>;
   #finishSwitch: () => void = () => undefined;
+  readonly #failOverListeners = new Set<() => void>();
 
   /**
    * Creates the primary renderer. When its factory throws, or calls `fail` before it
@@ -123,6 +125,17 @@ export class FailoverRenderer implements Renderer {
   }
 
   /**
+   * Calls `listener` once the fallback shows after the switch; a switch that happened before
+   * this call is not told again. Returns the unsubscribe call.
+   */
+  onFailOver(listener: () => void): () => void {
+    this.#failOverListeners.add(listener);
+    return () => {
+      this.#failOverListeners.delete(listener);
+    };
+  }
+
+  /**
    * Runs `call` on the renderer in use. A switch in progress completes first. A call that
    * the primary is running when it fails resolves once the fallback shows, and its error,
    * if any, is dropped: the failure has been handled by the switch.
@@ -159,6 +172,17 @@ export class FailoverRenderer implements Renderer {
       report(mountError);
     } finally {
       this.#finishSwitch();
+      this.#tellFailOver();
+    }
+  }
+
+  #tellFailOver(): void {
+    for (const listener of this.#failOverListeners) {
+      try {
+        listener();
+      } catch (error) {
+        report(error);
+      }
     }
   }
 }

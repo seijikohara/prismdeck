@@ -393,6 +393,38 @@ function setupWithIds(ids: readonly string[], initial: ViewState = INITIAL) {
   return { renderer, changes, navigator };
 }
 
+test('adopt takes a view that the stage shows already, without a renderer call', async () => {
+  const { renderer, changes, navigator } = setup();
+  expect(navigator.adopt(at(2))).toBe(true);
+  expect(navigator.current).toEqual(at(2));
+  expect(navigator.target).toEqual(at(2));
+  expect(navigator.adopt(at(2))).toBe(false);
+  expect(renderer.shows).toEqual([]);
+  expect(changes).toEqual([]);
+
+  // A request after it moves from the adopted view.
+  navigator.request(at(3), 'page');
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(changes).toEqual([at(3)]);
+  expect(() => navigator.adopt(at(4))).toThrow(RangeError);
+});
+
+test('adopt does nothing while a change runs or waits, or in the overview', async () => {
+  const { renderer, navigator } = setup();
+  navigator.request(at(1), 'page');
+  expect(navigator.adopt(at(2))).toBe(false);
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(navigator.current).toEqual(at(1));
+
+  navigator.toggleOverview();
+  renderer.overviewCall(0).resolve();
+  await flush();
+  expect(navigator.adopt(at(2))).toBe(false);
+  expect(navigator.current).toEqual(at(1));
+});
+
 test('replaceDeck shows the slide with the same id in the new deck', async () => {
   const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c'], at(1));
   const updated = deckOf(['a', 'x', 'b', 'c']);

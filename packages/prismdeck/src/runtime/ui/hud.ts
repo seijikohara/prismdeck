@@ -43,10 +43,11 @@ export function formatElapsed(ms: number): string {
 }
 
 /**
- * Builds the HUD, hidden, at the end of `header`. `clock` returns milliseconds on a
- * monotonic clock, such as `performance.now()`.
+ * Builds the HUD, hidden, at the end of `header`, with the elements of `header`'s document.
+ * `clock` returns milliseconds on a monotonic clock, such as `performance.now()`.
  */
 export function mountHud(header: HTMLElement, clock: () => number): Hud {
+  const document = header.ownerDocument;
   const element = document.createElement('div');
   element.className = HUD_CLASS;
   element.hidden = true;

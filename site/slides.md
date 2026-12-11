@@ -389,11 +389,11 @@ A page move carries the deck from one slide to the next. Press → for how a mov
 <!-- step -->
 
 - `particles` flies the camera. The other six are screen-space transitions: the camera holds, and a WGSL shader mixes the departing and the arriving views.
-- A move between neighbors uses the `effect` of the later slide in both directions. A jump uses the `effect` of its destination.
+- → and ← between neighbors use the `effect` of the later slide in both directions. A jump uses the `effect` of its destination.
 - The next seven slides each set `effect` to the move they explain. Press ← and → to watch a move again.
 
 <!--
-A jump is a move between slides that are not neighbors: Home, End, a change of the hash, or a pick from the presenter's slide list.
+A jump is a move by Home, End, a change of the hash, or a pick from the presenter's slide list, to a neighbor too.
 -->
 
 ---

@@ -11,6 +11,8 @@ import { mountDeck, type CanvasRendererFactory, type DeckHandle } from '../../sr
 import { FallbackRequested } from '../../src/runtime/stage/failover-renderer.ts';
 import type { Renderer, TransitionKind, ViewState } from '../../src/runtime/stage/types.ts';
 import { deckOf, makeDeck } from './deck/decks.ts';
+import { stubIntersectionObserver } from './fallback/fake-intersection-observer.ts';
+import { openOtherWindow } from './other-window.ts';
 
 /**
  * The default canvas renderer factory: happy-dom has no WebGPU, so it asks for the static
@@ -217,6 +219,32 @@ test('Home and End go to the first and the last slide', async () => {
   expect(mounted().view).toMatchObject(at(0));
 });
 
+test('Home, End and a hash change move as jumps, also to a neighbor; arrows do not', async () => {
+  history.replaceState(null, '', '/#/2');
+  const { factory, made } = canvasFactory();
+  mount({}, { createCanvasRenderer: factory });
+  await settle();
+  press('Home');
+  await settle();
+  press('ArrowRight');
+  await settle();
+  location.hash = '#/3';
+  await settle();
+  press('End');
+  await settle();
+  press('ArrowLeft');
+  await settle();
+  expect(
+    made.renderer?.calls.filter(([name]) => name === 'show').map(([, view, kind]) => [view, kind]),
+  ).toEqual([
+    [{ slide: 0, step: 0, variant: 'keynote' }, 'jump'],
+    [{ slide: 1, step: 0, variant: 'keynote' }, 'page'],
+    [{ slide: 2, step: 0, variant: 'keynote' }, 'jump'],
+    [{ slide: 3, step: 0, variant: 'keynote' }, 'jump'],
+    [{ slide: 2, step: 0, variant: 'keynote' }, 'page'],
+  ]);
+});
+
 test('Enter on a focused button does not advance', async () => {
   const shown = mount();
   const button = shown.querySelector('button');
@@ -233,6 +261,23 @@ test('Enter on a focused button does not advance', async () => {
   press('Enter');
   await settle();
   expect(mounted().view).toMatchObject(at(1));
+});
+
+test('leaves every key to a text field on a slide', async () => {
+  const shown = mount();
+  await settle();
+  const field = document.createElement('input');
+  const step = shown.querySelector('.page .step');
+  if (step === null) {
+    throw new Error('the deck shows no step card');
+  }
+  step.append(field);
+  field.focus();
+  const events = ['l', 'ArrowRight', 'End', '?'].map((key) => press(key, field));
+  await settle();
+  expect(events.map((event) => event.defaultPrevented)).toEqual([false, false, false, false]);
+  expect(mounted().view).toEqual({ slide: 0, step: 0, variant: 'keynote' });
+  expect(shown.querySelector('dialog')?.open).toBe(false);
 });
 
 test('leaves keys held with a modifier to the browser', async () => {
@@ -438,6 +483,49 @@ test('a failing canvas renderer gives way to the static display at the latest re
   expect(mounted().view).toMatchObject(at(2));
 });
 
+test('a switch to the static display leaves the overview, so → steps again', async () => {
+  history.replaceState(null, '', '/#/2');
+  const { factory, made } = canvasFactory();
+  mount({}, { createCanvasRenderer: factory });
+  await settle();
+  press('o');
+  await settle();
+  made.args?.fail(new FallbackRequested('the viewport is below 1024x640'));
+  await settle();
+  expect(root.querySelector('.static-display')).not.toBeNull();
+
+  // In the overview, → would leave it for slide 3; out of it, → shows step 2 of slide 2.
+  press('ArrowRight');
+  await settle();
+  expect(mounted().view).toMatchObject(at(1, 1));
+  expect(location.hash).toBe('#/2/2');
+});
+
+test('O pressed while the canvas renderer mounts leaves no overview after a failed mount', async () => {
+  history.replaceState(null, '', '/#/2');
+  const reported: unknown[] = [];
+  vi.stubGlobal('reportError', (error: unknown) => reported.push(error));
+  const failure = new Error('no adapter');
+  mount(
+    {},
+    {
+      createCanvasRenderer: () => {
+        const renderer = new FakeCanvasRenderer();
+        renderer.mount = () => Promise.reject(failure);
+        return renderer;
+      },
+    },
+  );
+  press('o');
+  await settle();
+  expect(root.querySelector('.static-display')).not.toBeNull();
+  expect(reported).toEqual([failure]);
+
+  press('ArrowRight');
+  await settle();
+  expect(mounted().view).toMatchObject(at(1, 1));
+});
+
 /** Records the elements scrolled into view; the static display scrolls to the card shown. */
 function recordScrolls(): Element[] {
   const scrolled: Element[] = [];
@@ -508,6 +596,68 @@ test('a canvas renderer factory that throws gives way to the static display', as
   expect(mounted().view).toMatchObject(at(1, 1));
   expect(scrolled.at(-1)).toBe(card(2, 2));
   expect(location.hash).toBe('#/2/2');
+});
+
+test('the static display follows a scroll with the view and the hash, and moves nothing back', async () => {
+  const observer = stubIntersectionObserver();
+  const shown = mount({ reducedMotion: true });
+  await settle();
+  observer().cross(card(1, 1));
+  const scrolled = recordScrolls();
+  const views: ViewState[] = [];
+  mounted().onViewChange((view) => views.push(view));
+  const entries = history.length;
+
+  observer().cross(card(2, 2));
+  await settle();
+  expect(mounted().view).toEqual({ slide: 1, step: 1, variant: 'keynote' });
+  expect(views).toEqual([{ slide: 1, step: 1, variant: 'keynote' }]);
+  expect(location.hash).toBe('#/2/2');
+  expect(history.length).toBe(entries);
+  expect(
+    [...shown.querySelectorAll('.indicator li')].map((item) => item.hasAttribute('aria-current')),
+  ).toEqual([false, true, false, false]);
+  expect(scrolled).toEqual([]);
+
+  // The next key moves on from the card scrolled to.
+  press('ArrowRight');
+  await settle();
+  expect(mounted().view).toMatchObject(at(2));
+  expect(scrolled).toEqual([card(3, 1)]);
+});
+
+test('a deck mounted into another document builds its elements there and returns focus there', async () => {
+  const other = openOtherWindow(location.href);
+  const otherView = other.view;
+  try {
+    const otherRoot = otherView.document.createElement('div');
+    otherView.document.body.append(otherRoot);
+    const created = vi.spyOn(document, 'createElement');
+    handle = mountDeck({
+      deck,
+      root: otherRoot,
+      view: otherView,
+      environment: { ...CANVAS_ENVIRONMENT, reducedMotion: true },
+    });
+    await settle();
+    expect(
+      otherRoot.querySelectorAll('.deck-header, .hud, dialog, .static-display .page'),
+    ).toHaveLength(3 + deck.slides.length);
+    expect(created).not.toHaveBeenCalled();
+
+    const opener = otherRoot.querySelector<HTMLButtonElement>('.variant-switch button');
+    opener?.focus();
+    press('?', opener ?? otherView.document.body);
+    const dialog = otherRoot.querySelector('dialog');
+    expect(dialog?.open).toBe(true);
+    press('Escape', dialog ?? otherView.document.body);
+    expect(dialog?.open).toBe(false);
+    expect(otherView.document.activeElement).toBe(opener);
+  } finally {
+    handle?.dispose();
+    handle = null;
+    await other.close();
+  }
 });
 
 test('go moves to a position, clamped to the deck', async () => {

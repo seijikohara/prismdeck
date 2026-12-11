@@ -5,7 +5,8 @@
  * them into the stage through HTML in Canvas.
  *
  * Step HTML and the slab HTML come from the compiler and are inserted as HTML: authors are
- * trusted. Titles and glyphs are inserted as text.
+ * trusted. Titles and glyphs are inserted as text. Every element is made by the document the
+ * caller names, such as the document of the element that will hold the slide.
  */
 import {
   type DeckData,
@@ -15,6 +16,7 @@ import {
   stepCount,
 } from '../../deck-data.ts';
 import { spectrumGradient } from '../theme.ts';
+import { isHtmlElement } from './nodes.ts';
 
 type Child = Node | string;
 
@@ -38,6 +40,7 @@ const SLAB_SHORT_MAX_CHARS = 30;
 const SLAB_MEDIUM_MAX_CHARS = 64;
 
 function h<K extends keyof HTMLElementTagNameMap>(
+  document: Document,
   tag: K,
   className: string,
   children: readonly Child[] = [],
@@ -50,11 +53,12 @@ function h<K extends keyof HTMLElementTagNameMap>(
 
 /** An element of `tag` whose content is `html`. */
 function withHtml<K extends keyof HTMLElementTagNameMap>(
+  document: Document,
   tag: K,
   className: string,
   html: string,
 ): HTMLElementTagNameMap[K] {
-  const element = h(tag, className);
+  const element = h(document, tag, className);
   element.innerHTML = html;
   return element;
 }
@@ -65,30 +69,35 @@ function setAccent(element: HTMLElement, slide: SlideData): void {
 }
 
 /** The first heading of the slide's first step, or null when it has none. */
-function firstHeading(slide: SlideData): Element | null {
+function firstHeading(document: Document, slide: SlideData): Element | null {
   const template = document.createElement('template');
   template.innerHTML = slide.steps[0] ?? '';
   return template.content.querySelector(HEADING_SELECTOR);
 }
 
 /** The kicker: the slide title above the content. */
-function pageName(slide: SlideData): HTMLElement {
-  return h('p', 'page-name', [slide.title]);
+function pageName(document: Document, slide: SlideData): HTMLElement {
+  return h(document, 'p', 'page-name', [slide.title]);
 }
 
 /**
  * A full-step layer for a decoration that bleeds off the card edge. The layer clips the
  * decoration, so the card itself never clips and overflowing content stays visible.
  */
-function decor(decoration: Element): HTMLElement {
-  const layer = h('div', 'decor', [decoration]);
+function decor(document: Document, decoration: Element): HTMLElement {
+  const layer = h(document, 'div', 'decor', [decoration]);
   layer.setAttribute('aria-hidden', 'true');
   return layer;
 }
 
 /** A step card; `number` is one-based. */
-function stepCard(kind: 'hero' | 'body', number: number, children: readonly Child[]): HTMLElement {
-  const element = h('div', `step step-${kind}`, children);
+function stepCard(
+  document: Document,
+  kind: 'hero' | 'body',
+  number: number,
+  children: readonly Child[],
+): HTMLElement {
+  const element = h(document, 'div', `step step-${kind}`, children);
   element.dataset.step = String(number);
   return element;
 }
@@ -101,13 +110,13 @@ function slabSize(text: string): string {
 }
 
 /** Keynote hero: the slab text on a tilted slab with a glowing gradient rim. */
-function slab(html: string): HTMLElement {
-  const text = withHtml('p', 'slab-text', html);
-  const panel = h('div', 'slab', [text]);
+function slab(document: Document, html: string): HTMLElement {
+  const text = withHtml(document, 'p', 'slab-text', html);
+  const panel = h(document, 'div', 'slab', [text]);
   panel.dataset.size = slabSize(text.textContent ?? '');
-  const glow = h('div', 'slab-glow');
+  const glow = h(document, 'div', 'slab-glow');
   glow.setAttribute('aria-hidden', 'true');
-  return h('div', 'slab-stage', [h('div', 'slab-frame', [glow, panel])]);
+  return h(document, 'div', 'slab-stage', [h(document, 'div', 'slab-frame', [glow, panel])]);
 }
 
 /**
@@ -115,89 +124,116 @@ function slab(html: string): HTMLElement {
  * Canvas does not draw SVG references; the canvas turns it into a neon tube and the static
  * display styles it with CSS.
  */
-function glyph(character: string, className: 'glyph' | 'glyph-echo'): HTMLElement {
-  return h('div', className, [character]);
+function glyph(
+  document: Document,
+  character: string,
+  className: 'glyph' | 'glyph-echo',
+): HTMLElement {
+  return h(document, 'div', className, [character]);
 }
 
 /** The hero element of a `default` slide in `variant`, or null when the slide lacks its key. */
-function heroDecoration(slide: SlideData, variant: Variant): HTMLElement | null {
+function heroDecoration(
+  document: Document,
+  slide: SlideData,
+  variant: Variant,
+): HTMLElement | null {
   if (variant === 'keynote') {
-    return slide.slabHtml === null ? null : slab(slide.slabHtml);
+    return slide.slabHtml === null ? null : slab(document, slide.slabHtml);
   }
-  return slide.glyph === null ? null : decor(glyph(slide.glyph, 'glyph'));
+  return slide.glyph === null ? null : decor(document, glyph(document, slide.glyph, 'glyph'));
 }
 
 /** End hero: a neon ring in the full spectrum, a blurred glow under a sharp tube. */
-function ring(): HTMLElement {
-  return h('div', 'ring', [h('div', 'ring-glow'), h('div', 'ring-tube')]);
+function ring(document: Document): HTMLElement {
+  return h(document, 'div', 'ring', [
+    h(document, 'div', 'ring-glow'),
+    h(document, 'div', 'ring-tube'),
+  ]);
 }
 
-function bodyHeading(slide: SlideData): HTMLElement {
-  const heading = firstHeading(slide);
-  const children: Child[] = [pageName(slide)];
+function bodyHeading(document: Document, slide: SlideData): HTMLElement {
+  const heading = firstHeading(document, slide);
+  const children: Child[] = [pageName(document, slide)];
   if (heading !== null) {
-    children.push(withHtml('p', 'body-title', heading.innerHTML));
+    children.push(withHtml(document, 'p', 'body-title', heading.innerHTML));
   }
-  return h('div', 'body-heading', children);
+  return h(document, 'div', 'body-heading', children);
 }
 
 /** A body card: the heading column, then `content`, the `.body-content` element. */
 function bodyStep(
+  document: Document,
   slide: SlideData,
   variant: Variant,
   number: number,
   content: HTMLElement,
 ): HTMLElement {
-  const children: Child[] = [h('div', 'body-grid', [bodyHeading(slide), content])];
+  const children: Child[] = [
+    h(document, 'div', 'body-grid', [bodyHeading(document, slide), content]),
+  ];
   if (slide.layout === 'default' && variant === 'monolith' && slide.glyph !== null) {
-    children.unshift(decor(glyph(slide.glyph, 'glyph-echo')));
+    children.unshift(decor(document, glyph(document, slide.glyph, 'glyph-echo')));
   }
-  return stepCard('body', number, children);
+  return stepCard(document, 'body', number, children);
 }
 
-function heroStep(slide: SlideData, variant: Variant): HTMLElement {
+function heroStep(document: Document, slide: SlideData, variant: Variant): HTMLElement {
   const html = slide.steps[0] ?? '';
   if (slide.layout === 'cover') {
-    const title = withHtml('div', 'cover-title', html);
-    const wordmark = h('p', 'wordmark', [slide.title]);
+    const title = withHtml(document, 'div', 'cover-title', html);
+    const wordmark = h(document, 'p', 'wordmark', [slide.title]);
     // The glow behind the wordmark repeats the text through `attr(data-text)`.
     wordmark.dataset.text = slide.title;
     title.prepend(wordmark);
-    return stepCard('hero', 1, [title]);
+    return stepCard(document, 'hero', 1, [title]);
   }
   if (slide.layout === 'end') {
-    return stepCard('hero', 1, [withHtml('div', 'hero-text', html), decor(ring())]);
+    return stepCard(document, 'hero', 1, [
+      withHtml(document, 'div', 'hero-text', html),
+      decor(document, ring(document)),
+    ]);
   }
-  const text = withHtml('div', 'hero-text', html);
-  text.prepend(pageName(slide));
-  const decoration = heroDecoration(slide, variant);
-  return stepCard('hero', 1, decoration === null ? [text] : [text, decoration]);
+  const text = withHtml(document, 'div', 'hero-text', html);
+  text.prepend(pageName(document, slide));
+  const decoration = heroDecoration(document, slide, variant);
+  return stepCard(document, 'hero', 1, decoration === null ? [text] : [text, decoration]);
 }
 
-function recapTile(slide: SlideData): HTMLElement {
-  const children: Child[] = [h('span', 'recap-name', [slide.title])];
-  const heading = firstHeading(slide);
+function recapTile(document: Document, slide: SlideData): HTMLElement {
+  const children: Child[] = [h(document, 'span', 'recap-name', [slide.title])];
+  const heading = firstHeading(document, slide);
   if (heading !== null) {
-    children.push(h('span', 'recap-copy', [heading.textContent ?? '']));
+    children.push(h(document, 'span', 'recap-copy', [heading.textContent ?? '']));
   }
-  const link = h('a', 'recap-tile', children);
+  const link = h(document, 'a', 'recap-tile', children);
   link.href = `${SLIDE_LINK_PREFIX}${slide.index + 1}`;
   setAccent(link, slide);
-  return h('li', '', [link]);
+  return h(document, 'li', '', [link]);
 }
 
 /** A list with one link tile per `default` slide of the deck. */
-function recap(deck: DeckData): HTMLElement {
+function recap(document: Document, deck: DeckData): HTMLElement {
   const slides = deck.slides.filter((candidate) => candidate.layout === 'default');
-  return h('ul', 'recap', slides.map(recapTile));
+  return h(
+    document,
+    'ul',
+    'recap',
+    slides.map((slide) => recapTile(document, slide)),
+  );
 }
 
 /**
- * Builds the root element of `slide` in `variant`, showing its first step. Each call builds
- * a new element tree.
+ * Builds the root element of `slide` in `variant` with the elements of `document`, showing its
+ * first step. Each call builds a new element tree.
  */
-export function renderSlide(slide: SlideData, deck: DeckData, variant: Variant): HTMLElement {
-  const root = h('section', 'page');
+export function renderSlide(
+  slide: SlideData,
+  deck: DeckData,
+  variant: Variant,
+  document: Document,
+): HTMLElement {
+  const root = h(document, 'section', 'page');
   root.lang = deck.lang;
   root.dataset.slide = String(slide.index + 1);
   root.dataset.kind = KIND_OF_LAYOUT[slide.layout];
@@ -206,16 +242,16 @@ export function renderSlide(slide: SlideData, deck: DeckData, variant: Variant):
   if (slide.spectrum) {
     root.style.setProperty('--spectrum', spectrumGradient());
   }
-  root.append(heroStep(slide, variant));
+  root.append(heroStep(document, slide, variant));
   slide.steps.slice(1).forEach((html, offset) => {
     // Step 1 is the hero card; the body cards are steps 2 and later.
-    root.append(bodyStep(slide, variant, offset + 2, withHtml('div', 'body-content', html)));
+    const content = withHtml(document, 'div', 'body-content', html);
+    root.append(bodyStep(document, slide, variant, offset + 2, content));
   });
   if (slide.layout === 'end' && slide.recap) {
     // The recap card is the last of the slide's step cards (stepCount).
-    root.append(
-      bodyStep(slide, variant, stepCount(slide), h('div', 'body-content', [recap(deck)])),
-    );
+    const content = h(document, 'div', 'body-content', [recap(document, deck)]);
+    root.append(bodyStep(document, slide, variant, stepCount(slide), content));
   }
   setStep(root, 0);
   return root;
@@ -224,8 +260,7 @@ export function renderSlide(slide: SlideData, deck: DeckData, variant: Variant):
 /** The step cards of a slide root made by {@link renderSlide}, in order. */
 export function stepElements(root: HTMLElement): readonly HTMLElement[] {
   return [...root.children].filter(
-    (child): child is HTMLElement =>
-      child instanceof HTMLElement && child.classList.contains('step'),
+    (child): child is HTMLElement => isHtmlElement(child) && child.classList.contains('step'),
   );
 }
 

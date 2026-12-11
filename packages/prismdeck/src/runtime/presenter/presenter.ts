@@ -11,8 +11,9 @@
  * The views are the slides' static DOM, laid out at the fixed stage size and scaled with a CSS
  * transform to the width of their box; the presenter uses no WebGPU. Keys and picks from the
  * slide list and the strip move the presenter at once and post the new position on the deck's
- * channel; the presenter follows the positions and variants that other windows post, including
- * the answers to its own `hello`, and answers `hello` with its position and variant. The
+ * channel, as a jump for Home, End, a hash change and a pick; the presenter follows the
+ * positions and variants that other windows post, including the answers to its own `hello`,
+ * and answers `hello` with its position and variant. The
  * position also lives in the presenter page's URL hash, so a reload keeps it, and a change of
  * the hash, such as an edit in the address bar, moves the presenter and posts the position as
  * a key does; a development remount passes the position of the presenter it replaces, clamped
@@ -239,7 +240,7 @@ function showView(
     box.replaceChildren();
     return;
   }
-  const page = renderSlide(slide, deck, variant);
+  const page = renderSlide(slide, deck, variant, box.ownerDocument);
   setStep(page, position.step);
   const stage = h(box.ownerDocument, 'div', 'presenter-stage', [page]);
   stage.style.width = `${FIXED_STAGE_SIZE.width}px`;
@@ -303,7 +304,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     const button = h(document, 'button', className, children);
     button.type = 'button';
     button.addEventListener('click', (event) => {
-      move(destination);
+      move(destination, true);
       // A pointer click would leave focus here and give Space and Enter to the button.
       if (event.detail > 0) {
         button.blur();
@@ -490,13 +491,16 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     renderClock();
   }
 
-  /** Moves to `destination` on this window's input and posts it to the other windows. */
-  function move(destination: Position | null): void {
+  /**
+   * Moves to `destination` on this window's input and posts it to the other windows, with
+   * `jump` for Home, End, a hash change and a pick from the slide list or the strip.
+   */
+  function move(destination: Position | null, jump: boolean): void {
     if (destination === null || disposed) {
       return;
     }
     show(destination);
-    channel?.post({ type: 'position', position });
+    channel?.post({ type: 'position', position, jump });
   }
 
   function applyVariant(chosen: Variant): void {
@@ -507,10 +511,10 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   }
 
   const commands: Readonly<Partial<Record<Command, () => void>>> = {
-    next: () => move(next(position, deck)),
-    prev: () => move(prev(position, deck)),
-    first: () => move({ slide: 0, step: 0 }),
-    last: () => move({ slide: deck.slides.length - 1, step: 0 }),
+    next: () => move(next(position, deck), false),
+    prev: () => move(prev(position, deck), false),
+    first: () => move({ slide: 0, step: 0 }, true),
+    last: () => move({ slide: deck.slides.length - 1, step: 0 }, true),
     toggleVariant: () => {
       applyVariant(otherVariant(variant));
       saveVariant(variant, storage);
@@ -538,7 +542,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   function onHashChange(): void {
     const destination = parseHash(view.location.hash, deck);
     if (!samePosition(destination, position)) {
-      move(destination);
+      move(destination, true);
     }
   }
 
@@ -551,7 +555,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
         applyVariant(message.variant);
         break;
       case 'hello':
-        channel?.post({ type: 'position', position });
+        channel?.post({ type: 'position', position, jump: false });
         channel?.post({ type: 'variant', variant });
         break;
     }

@@ -7,8 +7,9 @@
  * In the canvas and static modes the deck joins its presenter channel (spec §8): it posts
  * `hello` when it opens, posts the position or the variant that its own input requests,
  * answers the `hello` of another window with its position and variant, and follows the
- * positions and variants that other windows post with its usual moves. The audience window
- * that the presenter opens also asks for full screen.
+ * positions and variants that other windows post with its usual moves. Home, End, a hash
+ * change and a posted jump move as jumps, with the destination slide's effect. The audience
+ * window that the presenter opens also asks for full screen.
  */
 import type { DeckData, Variant } from '../deck-data.ts';
 import { commandForKey, leavesKeyToTarget, type Command } from './deck/keys.ts';
@@ -40,7 +41,7 @@ import { AUDIENCE_WINDOW_NAME, mountFullscreenPrompt } from './presenter/screens
 import { report } from './report.ts';
 import { createCanvasRenderer } from './stage/canvas-renderer.ts';
 import { FailoverRenderer } from './stage/failover-renderer.ts';
-import type { CanvasRendererFactory, Renderer, ViewState } from './stage/types.ts';
+import type { CanvasRendererFactory, Renderer, TransitionKind, ViewState } from './stage/types.ts';
 import { toggleFullscreen } from './ui/fullscreen.ts';
 import { mountHeader, type Header } from './ui/header.ts';
 import { mountHelp } from './ui/help.ts';
@@ -101,6 +102,14 @@ const OVERVIEW_COMMANDS: ReadonlySet<Command> = new Set<Command>([
 ]);
 
 const STAGE_CLASS = 'deck-stage';
+
+/** The kind of the move from `from` to `to`: a step within a slide, else a jump or a page move. */
+function moveKind(from: Position, to: Position, jump: boolean): TransitionKind {
+  if (from.slide === to.slide) {
+    return 'step';
+  }
+  return jump ? 'jump' : 'page';
+}
 
 /**
  * `renderer` with every move held until `mounted` settles, so the navigator never starts a
@@ -166,20 +175,21 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
   }
 
   root.replaceChildren();
-  const stage = document.createElement('div');
+  const stage = root.ownerDocument.createElement('div');
   stage.className = STAGE_CLASS;
   root.append(stage);
 
-  const staticDisplay = (): Renderer => new StaticDisplay(stage, deck);
+  const staticDisplay = (): Renderer => new StaticDisplay(stage, deck, { onScroll: followScroll });
   const factory = options.createCanvasRenderer ?? createCanvasRenderer;
-  const renderer: Renderer =
+  const failover =
     mode === 'canvas'
       ? new FailoverRenderer({
           primary: (fail) =>
             factory({ deck, root: stage, view, params: parseDevParams(params), fail }),
           fallback: staticDisplay,
         })
-      : staticDisplay();
+      : null;
+  const renderer: Renderer = failover ?? staticDisplay();
 
   const listeners = new Set<(view: ViewState) => void>();
   let disposed = false;
@@ -205,15 +215,44 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
       }
       updateHeader(changed);
       hud.startAt(changed);
-      for (const listener of listeners) {
-        try {
-          listener(changed);
-        } catch (error) {
-          report(error);
-        }
-      }
+      notify(changed);
     },
   });
+  // The static display has no overview, and O and Escape act only in the canvas mode: the
+  // switch to it leaves the overview, or the request to enter it that runs or waits.
+  failover?.onFailOver(() => {
+    navigator.leaveOverview();
+  });
+
+  /** Calls the view listeners with `changed`. */
+  function notify(changed: ViewState): void {
+    for (const listener of listeners) {
+      try {
+        listener(changed);
+      } catch (error) {
+        report(error);
+      }
+    }
+  }
+
+  /**
+   * Takes the card that the static display scrolled to, by the reader or the browser, as the
+   * view: the header, the HUD and the listeners follow, and the hash is rewritten in place, so
+   * the scroll adds no history entry, fires no `hashchange` and moves nothing back. Other
+   * windows of the deck keep their position. Ignored while a move runs or waits.
+   */
+  function followScroll(position: Position): void {
+    if (disposed) {
+      return;
+    }
+    const changed: ViewState = { ...position, variant: navigator.current.variant };
+    if (navigator.adopt(changed)) {
+      replaceHash(changed);
+      updateHeader(changed);
+      hud.startAt(changed);
+      notify(changed);
+    }
+  }
 
   /** Shows `shown` in the header with the latest requested variant, which may be pending. */
   function updateHeader(shown: ViewState): void {
@@ -236,28 +275,29 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
     }
   }
 
-  function goTo(position: Position | null): void {
+  /**
+   * Requests `position` in the latest requested variant; `jump` marks Home, End, a hash
+   * change and a pick from the presenter, which take the destination slide's effect.
+   */
+  function goTo(position: Position | null, jump: boolean): void {
     if (position === null) {
       return;
     }
     const target = navigator.target;
-    navigator.request(
-      { ...position, variant: target.variant },
-      position.slide === target.slide ? 'step' : 'page',
-    );
+    navigator.request({ ...position, variant: target.variant }, moveKind(target, position, jump));
   }
 
   /** Posts the latest requested position, so the other windows of the deck follow it. */
-  function sharePosition(): void {
+  function sharePosition(jump: boolean): void {
     const { slide, step } = navigator.target;
-    channel?.post({ type: 'position', position: { slide, step } });
+    channel?.post({ type: 'position', position: { slide, step }, jump });
   }
 
   /** Moves to `position` on this window's input and posts it to the other windows. */
-  function moveAndShare(position: Position | null): void {
+  function moveAndShare(position: Position | null, jump: boolean): void {
     if (position !== null) {
-      goTo(position);
-      sharePosition();
+      goTo(position, jump);
+      sharePosition(jump);
     }
   }
 
@@ -265,9 +305,9 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
   function stepBy(command: 'next' | 'prev'): void {
     const target = navigator.target;
     if (navigator.overview) {
-      moveAndShare(overviewTarget(command, target, deck));
+      moveAndShare(overviewTarget(command, target, deck), false);
     } else {
-      moveAndShare(command === 'next' ? next(target, deck) : prev(target, deck));
+      moveAndShare(command === 'next' ? next(target, deck) : prev(target, deck), false);
     }
   }
 
@@ -298,15 +338,15 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
     const destination = parseHash(view.location.hash, deck);
     replaceHash(destination);
     if (!samePosition(destination, navigator.target)) {
-      moveAndShare(destination);
+      moveAndShare(destination, true);
     }
   }
 
   const commands: Readonly<Record<Command, () => void>> = {
     next: () => stepBy('next'),
     prev: () => stepBy('prev'),
-    first: () => moveAndShare({ slide: 0, step: 0 }),
-    last: () => moveAndShare({ slide: deck.slides.length - 1, step: 0 }),
+    first: () => moveAndShare({ slide: 0, step: 0 }, true),
+    last: () => moveAndShare({ slide: deck.slides.length - 1, step: 0 }, true),
     toggleVariant: () => chooseVariant(otherVariant(navigator.target.variant)),
     toggleHud: () => hud.toggle(),
     toggleHelp: () => help.toggle(),
@@ -351,13 +391,13 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
   function follow(message: SyncMessage): void {
     switch (message.type) {
       case 'position':
-        goTo(clampPosition(message.position, deck));
+        goTo(clampPosition(message.position, deck), message.jump);
         break;
       case 'variant':
         requestVariant(message.variant);
         break;
       case 'hello':
-        sharePosition();
+        sharePosition(false);
         channel?.post({ type: 'variant', variant: navigator.target.variant });
         break;
     }
@@ -394,7 +434,7 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
     },
     go(position: Position): void {
       if (!disposed) {
-        goTo(clampPosition(position, deck));
+        goTo(clampPosition(position, deck), false);
       }
     },
     setVariant,
@@ -421,7 +461,7 @@ export function mountDeck(options: MountDeckOptions): DeckHandle {
       }
       // `target` is already the position in the new deck, even while a move of the old
       // deck still runs.
-      sharePosition();
+      sharePosition(false);
     },
     dispose(): void {
       if (disposed) {

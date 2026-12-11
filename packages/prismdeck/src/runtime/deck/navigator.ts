@@ -6,7 +6,8 @@
  * entered from; a request for a view leaves it straight to that view. `onChange` runs after
  * each completed change of view, so the caller writes the URL hash and the presenter sync
  * from it. A deck update waits for the running change, replaces the pending request, and
- * shows the new deck at the view that follows the latest requested one.
+ * shows the new deck at the view that follows the latest requested one. `adopt` takes a view
+ * that the stage reached by itself, such as a card the reader scrolled to.
  */
 import { type DeckData, stepCount } from '../../deck-data.ts';
 import { report } from '../report.ts';
@@ -109,6 +110,26 @@ export class Navigator {
     if (latest.overview) {
       this.#aim({ view: latest.view, overview: false, kind: this.#pendingKind() });
     }
+  }
+
+  /**
+   * Takes `view` as reached without a renderer call, because the stage shows it already, as
+   * the static display does after the page scrolls; `onChange` is not called. Returns whether
+   * the view changed. Does nothing while a change runs or waits, or in the overview. Throws a
+   * RangeError for a view outside the deck.
+   */
+  adopt(view: ViewState): boolean {
+    this.#assertValid(view);
+    if (
+      this.#running !== null ||
+      this.#pending !== null ||
+      this.#overview ||
+      sameView(view, this.#current)
+    ) {
+      return false;
+    }
+    this.#current = view;
+    return true;
   }
 
   /**

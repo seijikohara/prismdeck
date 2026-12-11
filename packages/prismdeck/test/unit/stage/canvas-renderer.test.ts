@@ -21,6 +21,7 @@ import { type DevParams, parseDevParams } from '../../../src/runtime/deck/params
 import { DRAWABLE } from '../../../src/runtime/detect.ts';
 import { toneWeight } from '../../../src/runtime/effects/matter/schedule.ts';
 import type { ScreenTransitionId } from '../../../src/runtime/effects/transitions/transition.ts';
+import { BackgroundMotion } from '../../../src/runtime/stage/background-motion.ts';
 import { resolveBackground } from '../../../src/runtime/stage/background-variant.ts';
 import { stepElements } from '../../../src/runtime/dom/slide-dom.ts';
 import type {
@@ -621,6 +622,18 @@ test('a step change flies step-descend; a variant change flies card-flip; a move
   expect(lastFrameView(backend)).toEqual(view(2, 0, 'monolith'));
 });
 
+test('a jump to a neighbor slide uses the destination slide effect; ← and → use the later slide effect', async () => {
+  const deck = makeDeck([{ effect: 'neon-burn' }, { effect: 'page-curl' }, {}]);
+  const { renderer, canvas } = await mounted({ deck, at: view(1) });
+
+  await renderer.show(view(0), 'jump');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('neon-burn');
+  await renderer.show(view(1), 'page');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('page-curl');
+  await renderer.show(view(0), 'page');
+  expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('page-curl');
+});
+
 test('leaving the overview toward a neighbor slide flies overview-leave to that card', async () => {
   const { renderer, canvas, backend } = await mounted({ at: view(2) });
 
@@ -632,6 +645,61 @@ test('leaving the overview toward a neighbor slide flies overview-leave to that 
   expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('overview-leave');
   expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
   expect(lastFrameView(backend)).toEqual(view(3));
+});
+
+/** The pointer input that moves over or hovers an element. */
+const HOVER_EVENTS = ['pointermove', 'pointerover', 'mouseover', 'mousemove'] as const;
+
+/** A link on the first step card of the slide shown, and the hover events that reach it. */
+function hoverProbe(canvas: HTMLCanvasElement) {
+  const step = canvas.querySelector('section.page .step');
+  if (step === null) {
+    throw new Error('the slide shows no step card');
+  }
+  const link = canvas.ownerDocument.createElement('a');
+  link.href = '#/1';
+  step.append(link);
+  const reached: string[] = [];
+  for (const type of HOVER_EVENTS) {
+    link.addEventListener(type, () => reached.push(type));
+  }
+  /** Moves the pointer over the link to `(clientX, clientY)`. */
+  const hover = (clientX: number, clientY: number): void => {
+    for (const type of HOVER_EVENTS) {
+      const init = { bubbles: true, cancelable: true, clientX, clientY };
+      link.dispatchEvent(
+        type.startsWith('pointer') ? new PointerEvent(type, init) : new MouseEvent(type, init),
+      );
+    }
+  };
+  return { reached, hover };
+}
+
+test('pointer moves and hovers reach no slide in the overview or during a move; the background follows the pointer', async () => {
+  const { renderer, canvas } = await mounted();
+  const pointTo = vi.spyOn(BackgroundMotion.prototype, 'pointTo');
+  const probe = hoverProbe(canvas);
+  probe.hover(0, 0);
+  expect(probe.reached).toEqual([...HOVER_EVENTS]);
+
+  await renderer.setOverview(true);
+  probe.reached.length = 0;
+  probe.hover(window.innerWidth / 4, window.innerHeight / 2);
+  expect(probe.reached).toEqual([]);
+  expect(pointTo).toHaveBeenLastCalledWith({ x: 0.25, y: 0.5 });
+  await renderer.setOverview(false);
+
+  // The pointer moves as the next move starts.
+  const started = new MutationObserver(() => {
+    if (canvas.hasAttribute(TRANSITION_ATTRIBUTE)) {
+      started.disconnect();
+      probe.hover(window.innerWidth / 2, window.innerHeight / 4);
+    }
+  });
+  started.observe(canvas, { attributes: true, attributeFilter: [TRANSITION_ATTRIBUTE] });
+  await renderer.show(view(1), 'page');
+  expect(pointTo).toHaveBeenLastCalledWith({ x: 0.5, y: 0.25 });
+  expect(probe.reached).toEqual([]);
 });
 
 test('a move whose pipeline is not built flies the swoop camera instead', async () => {

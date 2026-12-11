@@ -26,7 +26,7 @@ const VARIANT_LABELS: Readonly<Record<Variant, string>> = {
 const SWITCH_LABEL = 'Variant';
 const INDICATOR_LABEL = 'Slides';
 
-function indicatorItem(slide: SlideData): HTMLLIElement {
+function indicatorItem(document: Document, slide: SlideData): HTMLLIElement {
   const item = document.createElement('li');
   item.style.setProperty(
     '--dot',
@@ -39,7 +39,11 @@ function indicatorItem(slide: SlideData): HTMLLIElement {
   return item;
 }
 
-function variantButton(variant: Variant, onVariant: (variant: Variant) => void): HTMLButtonElement {
+function variantButton(
+  document: Document,
+  variant: Variant,
+  onVariant: (variant: Variant) => void,
+): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.dataset.variant = variant;
@@ -58,8 +62,9 @@ function variantButton(variant: Variant, onVariant: (variant: Variant) => void):
   return button;
 }
 
-/** Builds the header as the first child of `root`. */
+/** Builds the header as the first child of `root`, with the elements of `root`'s document. */
 export function mountHeader(root: HTMLElement, options: HeaderOptions): Header {
+  const document = root.ownerDocument;
   const element = document.createElement('header');
   element.className = 'deck-header';
   // The wordmark sits outside every slide, so the header declares the full spectrum itself.
@@ -72,14 +77,14 @@ export function mountHeader(root: HTMLElement, options: HeaderOptions): Header {
   const indicator = document.createElement('ol');
   indicator.className = 'indicator';
   indicator.setAttribute('aria-label', INDICATOR_LABEL);
-  const items = options.deck.slides.map(indicatorItem);
+  const items = options.deck.slides.map((slide) => indicatorItem(document, slide));
   indicator.append(...items);
 
   const variantSwitch = document.createElement('div');
   variantSwitch.className = 'variant-switch';
   variantSwitch.setAttribute('role', 'group');
   variantSwitch.setAttribute('aria-label', SWITCH_LABEL);
-  const buttons = VARIANTS.map((variant) => variantButton(variant, options.onVariant));
+  const buttons = VARIANTS.map((variant) => variantButton(document, variant, options.onVariant));
   variantSwitch.append(...buttons);
 
   element.append(wordmark, indicator, variantSwitch);

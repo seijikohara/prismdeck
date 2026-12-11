@@ -72,7 +72,7 @@ test('ignores its own messages', async () => {
   const seen: SyncMessage[] = [];
   a.onMessage((message) => seen.push(message));
 
-  a.post({ type: 'position', position: { slide: 1, step: 0 } });
+  a.post({ type: 'position', position: { slide: 1, step: 0 }, jump: false });
   // A second channel object with the same id, such as a copy of the window's state, is
   // still the same window.
   bus.rawPost(name, { type: 'hello', from: a.id });
@@ -87,7 +87,7 @@ test('ignores messages from another deck channel and malformed messages', async 
   const seen: SyncMessage[] = [];
   a.onMessage((message) => seen.push(message));
 
-  b.post({ type: 'position', position: { slide: 2, step: 0 } });
+  b.post({ type: 'position', position: { slide: 2, step: 0 }, jump: false });
   bus.rawPost(channelName('Deck A', '/'), { type: 'position', from: 'x', position: 'x' });
   bus.rawPost(channelName('Deck A', '/'), 'hello');
   await settle();
@@ -119,7 +119,10 @@ test('parses the three message types and rejects anything else', () => {
   expect(parseSyncMessage({ type: 'hello', from: 'a' })).toEqual({ type: 'hello', from: 'a' });
   expect(
     parseSyncMessage({ type: 'position', from: 'a', position: { slide: 3, step: 1 }, extra: 1 }),
-  ).toEqual({ type: 'position', from: 'a', position: { slide: 3, step: 1 } });
+  ).toEqual({ type: 'position', from: 'a', position: { slide: 3, step: 1 }, jump: false });
+  expect(
+    parseSyncMessage({ type: 'position', from: 'a', position: { slide: 3, step: 1 }, jump: true }),
+  ).toEqual({ type: 'position', from: 'a', position: { slide: 3, step: 1 }, jump: true });
   expect(parseSyncMessage({ type: 'variant', from: 'a', variant: 'keynote' })).toEqual({
     type: 'variant',
     from: 'a',
@@ -137,6 +140,7 @@ test('parses the three message types and rejects anything else', () => {
     { type: 'position', from: 'a', position: { slide: -1, step: 0 } },
     { type: 'position', from: 'a', position: { slide: 1.5, step: 0 } },
     { type: 'position', from: 'a', position: { slide: 1, step: '0' } },
+    { type: 'position', from: 'a', position: { slide: 1, step: 0 }, jump: 'yes' },
     { type: 'variant', from: 'a', variant: 'neon' },
   ]) {
     expect(parseSyncMessage(data)).toBeNull();

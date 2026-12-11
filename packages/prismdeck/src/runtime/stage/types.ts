@@ -5,8 +5,12 @@
 import type { DeckData, Variant } from '../../deck-data.ts';
 import type { DevParams } from '../deck/params.ts';
 
-/** What changes between two views: the slide, the step within a slide, or the variant. */
-export type TransitionKind = 'page' | 'step' | 'variant';
+/**
+ * What changes between two views: the slide (`page`, by → or ←, or by a request that names no
+ * kind), the slide by a jump (`jump`: Home, End, a hash change, or a pick from the presenter's
+ * slide list or step strip), the step within a slide, or the variant.
+ */
+export type TransitionKind = 'page' | 'jump' | 'step' | 'variant';
 
 /** Everything that decides what the stage shows outside the overview. */
 export interface ViewState {
