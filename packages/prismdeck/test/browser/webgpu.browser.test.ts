@@ -426,6 +426,8 @@ const EFFECT_BUILD_TIMEOUT_MS = 10_000;
 const CANVAS_MODE_VIEWPORT = { width: 1280, height: 800 };
 /** The stage canvas of the canvas-mode part of the cards test, in CSS px. */
 const CANVAS_MODE_STAGE = { width: 480, height: 270 };
+/** The accent blocks a move's background draws in: its two ends and the mix between them. */
+const MOVE_ACCENT_BLOCKS = 3;
 /** Frames of each state of the canvas mode that are checked at rest. */
 const FRAMES_AT_REST = 30;
 /** Longest wait for the thumbnails of the canvas-mode deck. */
@@ -455,6 +457,8 @@ interface FrameRecord {
   readonly keys: readonly PipelineKey[];
   /** The descriptors of the frame's render passes, whose clear colors the checks read too. */
   readonly passes: readonly GPURenderPassDescriptor[];
+  /** The accent blocks the frame drew its background in. */
+  readonly accents: readonly AccentUniforms[];
 }
 
 /**
@@ -468,12 +472,14 @@ function recordFrames(canvas: () => HTMLCanvasElement | null): FrameRecord[] {
   const draws = vi.spyOn(CardsPass.prototype, 'draw');
   const keys = vi.spyOn(PipelineCache.prototype, 'get');
   const passes = vi.spyOn(GPUCommandEncoder.prototype, 'beginRenderPass');
+  const backgrounds = vi.spyOn(BackgroundPass.prototype, 'draw');
   const request = window.requestAnimationFrame.bind(window);
   const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
     request((time) => {
       const moving = canvas()?.hasAttribute('data-transition') ?? false;
       const before = [made(), draws.mock.calls.length, keys.mock.calls.length];
       const passesBefore = passes.mock.calls.length;
+      const backgroundsBefore = backgrounds.mock.calls.length;
       callback(time);
       records.push({
         made: made() - (before[0] ?? 0),
@@ -481,12 +487,13 @@ function recordFrames(canvas: () => HTMLCanvasElement | null): FrameRecord[] {
         draws: draws.mock.calls.slice(before[1]).map((call) => call[2]),
         keys: keys.mock.calls.slice(before[2]).map(([key]) => key),
         passes: passes.mock.calls.slice(passesBefore).map(([descriptor]) => descriptor),
+        accents: backgrounds.mock.calls.slice(backgroundsBefore).map((call) => call[4]),
       });
     }),
   );
   onTestFinished(() => {
     frames.mockRestore();
-    for (const spy of [...makers, draws, keys, passes]) {
+    for (const spy of [...makers, draws, keys, passes, backgrounds]) {
       spy.mockRestore();
     }
   });
@@ -669,8 +676,9 @@ test('the stage backend fades a card target across its bleed, draws faces and ba
 
   // The canvas mode of a deck whose first slide carries the keynote slab, frame by frame: at
   // rest, through a particles move, into the overview and at rest there, no animation frame
-  // makes a GPU object, and each state's frames draw with the draws arrays, the pipeline keys
-  // and the pass descriptors of its first frame.
+  // makes a GPU object, each state's frames draw with the draws arrays, the pipeline keys and
+  // the pass descriptors of its first frame, and the move's background mixes its accents into
+  // one kept block.
   await canvasModeFrames();
 });
 
@@ -742,6 +750,11 @@ async function canvasModeFrames(): Promise<void> {
   const move = records.slice(start).filter(({ moving }) => moving);
   expect(move.some(({ draws }) => draws.length > 0)).toBe(true);
   expectNothingMade(move);
+  // The background of a move between two slides mixes their accents into one block the stage
+  // keeps: the frames draw in that block and the two ends, never in a block of their own.
+  const accents = move.flatMap(({ accents: drawn }) => drawn);
+  expect(accents.length).toBeGreaterThan(MOVE_ACCENT_BLOCKS);
+  expect(new Set(accents).size).toBeLessThanOrEqual(MOVE_ACCENT_BLOCKS);
 
   start = records.length;
   await renderer.setOverview(true);

@@ -102,6 +102,17 @@ export class GpuTimer {
   readonly #frames: readonly TimedFrame[];
   /** The timestamp writes of each timed pass of each slot, by slot, then by pass. */
   readonly #writes: readonly (readonly GPURenderPassTimestampWrites[])[];
+  /** When each slot's frame was submitted (`performance.now()`), set by `read`. */
+  readonly #submittedAt: number[];
+  /**
+   * The timestamps of the readback being reported, copied out of its mapped range: one slot's
+   * worth, shared by the slots, as the callback that copies a readback in reads it before it
+   * returns.
+   */
+  readonly #timestamps = new BigUint64Array(QUERIES_PER_SLOT);
+  /** The callbacks of each slot's readback, made once so that a frame makes none. */
+  readonly #onMapped: readonly (() => void)[];
+  readonly #onFailed: readonly (() => void)[];
 
   constructor(device: GPUDevice) {
     this.#querySet = device.createQuerySet({
@@ -134,6 +145,13 @@ export class GpuTimer {
         return { querySet, beginningOfPassWriteIndex: base, endOfPassWriteIndex: base + 1 };
       }),
     );
+    this.#submittedAt = Array.from({ length: SLOTS }, () => 0);
+    this.#onMapped = Array.from({ length: SLOTS }, (_, slot) => () => {
+      this.#report(slot);
+    });
+    this.#onFailed = Array.from({ length: SLOTS }, (_, slot) => () => {
+      this.#busy[slot] = false;
+    });
   }
 
   /**
@@ -190,30 +208,50 @@ export class GpuTimer {
    * After the submit at `submittedAt` (`performance.now()`): reads `frame` back and reports its
    * time as GPU_FRAME_MEASURE. A frame without a pass, one that does not reach the canvas, one
    * whose readback fails (a lost device), or one whose timestamps are invalid reports nothing.
+   * The readback's callbacks are its slot's, made once.
    */
   read(frame: TimedFrame, submittedAt: number): void {
     const read = this.#read[frame.slot];
-    if (!readsBack(frame) || read === undefined) {
+    const onMapped = this.#onMapped[frame.slot];
+    const onFailed = this.#onFailed[frame.slot];
+    if (
+      !readsBack(frame) ||
+      read === undefined ||
+      onMapped === undefined ||
+      onFailed === undefined
+    ) {
       this.cancel(frame);
       return;
     }
+    this.#submittedAt[frame.slot] = submittedAt;
+    read
+      .mapAsync(GPUMapMode.READ, 0, QUERIES_PER_PASS * frame.passes * TIMESTAMP_BYTES)
+      .then(onMapped, onFailed);
+  }
+
+  /**
+   * Copies the mapped timestamps of `slot`'s frame into the kept array, frees the slot and
+   * reports the frame's time.
+   */
+  #report(slot: number): void {
+    const frame = this.#frames[slot];
+    const read = this.#read[slot];
+    if (frame === undefined || read === undefined) {
+      return;
+    }
     const passes = frame.passes;
-    const bytes = QUERIES_PER_PASS * passes * TIMESTAMP_BYTES;
-    read.mapAsync(GPUMapMode.READ, 0, bytes).then(
-      () => {
-        const timestamps = new BigUint64Array(read.getMappedRange(0, bytes).slice(0));
-        read.unmap();
-        this.cancel(frame);
-        const time = frameGpuTime(timestamps, passes);
-        if (time !== null) {
-          performance.clearMeasures(GPU_FRAME_MEASURE);
-          performance.measure(GPU_FRAME_MEASURE, { start: submittedAt, duration: time.ms });
-        }
-      },
-      () => {
-        this.cancel(frame);
-      },
-    );
+    const count = QUERIES_PER_PASS * passes;
+    this.#timestamps.set(new BigUint64Array(read.getMappedRange(0, count * TIMESTAMP_BYTES)));
+    read.unmap();
+    this.cancel(frame);
+    const time = frameGpuTime(this.#timestamps, passes);
+    if (time !== null) {
+      performance.clearMeasures(GPU_FRAME_MEASURE);
+      performance.measure(GPU_FRAME_MEASURE, {
+        start: this.#submittedAt[slot] ?? 0,
+        duration: time.ms,
+      });
+    }
   }
 
   /** Frees `frame`'s slot: it was not submitted, or its readback is done. */

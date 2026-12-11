@@ -1003,6 +1003,49 @@ test('the first slide shows while the cards’ pipelines build; the first move a
   );
 });
 
+/** How long the stage waits for the cards' pipelines before it moves without them. */
+const CARD_PIPELINES_TIMEOUT_MS = 5000;
+/** Turns of FRAME_MS of fake time that the move into the overview takes at most. */
+const ENTER_TURNS = 50;
+
+/** The passes of `frames` that composed a card into a target: a slide drawn off the canvas. */
+function cardCompositions(frames: readonly RecordedFrame[]): RecordedPass[] {
+  return frames.flatMap((frame) =>
+    frame.passes.filter((pass) => pass.target !== 'canvas' && passView(pass) !== null),
+  );
+}
+
+test('the overview composes its card again once the cards’ pipelines are built after the wait ran out', async () => {
+  const build = Promise.withResolvers<void>();
+  cardsBuild = build;
+  const { renderer, backend } = await mounted();
+  vi.useFakeTimers();
+  let entered = false;
+  void renderer.setOverview(true).then(() => {
+    entered = true;
+  });
+  await vi.advanceTimersByTimeAsync(CARD_PIPELINES_TIMEOUT_MS);
+  for (let turn = 0; turn < ENTER_TURNS; turn += 1) {
+    if (entered) {
+      break;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- each turn runs the frames of FRAME_MS
+    await vi.advanceTimersByTimeAsync(FRAME_MS);
+  }
+  expect(entered).toBe(true);
+  // At rest in the overview, the card composed in the first frame is kept.
+  const atRest = backend.frames.length;
+  await vi.advanceTimersByTimeAsync(10 * FRAME_MS);
+  expect(backend.frames.length).toBeGreaterThan(atRest);
+  expect(cardCompositions(backend.frames.slice(atRest))).toEqual([]);
+
+  cardsBuild = null;
+  build.resolve();
+  const built = backend.frames.length;
+  await vi.advanceTimersByTimeAsync(10 * FRAME_MS);
+  expect(cardCompositions(backend.frames.slice(built))).toHaveLength(1);
+});
+
 /**
  * Replaces ResizeObserver with one whose callbacks the test calls, and returns what reports a
  * device-pixel content box of `ratio` times the stage's CSS size to every observer, as Chrome

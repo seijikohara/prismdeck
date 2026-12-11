@@ -83,7 +83,12 @@ import {
 } from '../effects/transitions/transition.ts';
 import { toneWeight } from '../effects/matter/schedule.ts';
 import { report } from '../report.ts';
-import { type AccentUniforms, accentUniforms, mixAccentUniforms } from './accent-uniforms.ts';
+import {
+  type AccentUniforms,
+  accentUniforms,
+  accentUniformsBlock,
+  mixAccentUniforms,
+} from './accent-uniforms.ts';
 import type {
   Box,
   CssSize,
@@ -632,6 +637,8 @@ export class CanvasRenderer implements Renderer {
   #frameTone: number | null = null;
   #frameGlyphLevel = FULL_GLYPH_LEVEL;
   #frameAccent: AccentUniforms | null = null;
+  /** The accent a move's frame mixes its ends into, written again each frame. */
+  readonly #moveAccent = accentUniformsBlock();
   /** The end of a screen-space move whose view the pass being recorded draws. */
   #frameView: MoveEnd | null = null;
   /** The transition the canvas pass of a screen-space move draws, and its uniform block. */
@@ -961,9 +968,14 @@ export class CanvasRenderer implements Renderer {
       : this.#viewOf(current);
   };
 
-  /** Lets the thumbnails be captured once the cards' pipelines are built (#restingView). */
+  /**
+   * Lets the thumbnails be captured once the cards' pipelines are built (#restingView), and
+   * drops the card kept for the overview (#overviewCard), which a frame may have composed
+   * before then without fading its bleed, so the next frame composes it again.
+   */
   readonly #onCardsBuilt = (): void => {
     if (!this.#disposed && !this.#failed) {
+      this.#overviewCard = null;
       this.#thumbnails.wake();
     }
   };
@@ -2117,7 +2129,7 @@ export class CanvasRenderer implements Renderer {
     const accent =
       move.accents === null
         ? this.#background.accentAt(this.#frameNow)
-        : mixAccentUniforms(move.accents.from, move.accents.to, travel);
+        : mixAccentUniforms(move.accents.from, move.accents.to, travel, this.#moveAccent);
     this.#frameTone = effect ? toneWeight(t) : null;
     this.#recordCanvas(frame, backend, accent, this.#drawsOf(cards));
     this.#frameTone = null;

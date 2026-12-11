@@ -20,6 +20,18 @@ export interface AccentUniforms {
   readonly spectrumMix: number;
 }
 
+/** AccentUniforms whose colors and mix mixAccentUniforms writes in place. */
+export interface WritableAccentUniforms extends AccentUniforms {
+  readonly colorA: [number, number, number];
+  readonly colorB: [number, number, number];
+  spectrumMix: number;
+}
+
+/** A block for mixAccentUniforms to write into, kept across frames. */
+export function accentUniformsBlock(): WritableAccentUniforms {
+  return { colorA: [0, 0, 0], colorB: [0, 0, 0], spectrumMix: 0 };
+}
+
 function lerp(from: number, to: number, t: number): number {
   return from + (to - from) * t;
 }
@@ -43,15 +55,24 @@ export function accentUniforms(accent: AccentPair, spectrum: boolean): AccentUni
   };
 }
 
+/** Writes `from` to `to` at `t` into `out`, channel by channel. */
+function lerpVec3Into(from: Vec3, to: Vec3, t: number, out: [number, number, number]): void {
+  out[0] = lerp(from[0], to[0], t);
+  out[1] = lerp(from[1], to[1], t);
+  out[2] = lerp(from[2], to[2], t);
+}
+
 /**
  * The uniforms `t` of the way from `from` to `to`, `t` clamped to 0..1; the ends are returned
- * as they are. Colors at unit luminance stay at unit luminance, as luminance is linear in
- * linear RGB.
+ * as they are. Between them, the uniforms are written into `into` and returned when it is
+ * given, else into a new block. Colors at unit luminance stay at unit luminance, as luminance
+ * is linear in linear RGB.
  */
 export function mixAccentUniforms(
   from: AccentUniforms,
   to: AccentUniforms,
   t: number,
+  into?: WritableAccentUniforms,
 ): AccentUniforms {
   const amount = clamp01(t);
   if (amount === 0) {
@@ -60,11 +81,17 @@ export function mixAccentUniforms(
   if (amount === 1) {
     return to;
   }
-  return {
-    colorA: lerpVec3(from.colorA, to.colorA, amount),
-    colorB: lerpVec3(from.colorB, to.colorB, amount),
-    spectrumMix: lerp(from.spectrumMix, to.spectrumMix, amount),
-  };
+  if (into === undefined) {
+    return {
+      colorA: lerpVec3(from.colorA, to.colorA, amount),
+      colorB: lerpVec3(from.colorB, to.colorB, amount),
+      spectrumMix: lerp(from.spectrumMix, to.spectrumMix, amount),
+    };
+  }
+  lerpVec3Into(from.colorA, to.colorA, amount, into.colorA);
+  lerpVec3Into(from.colorB, to.colorB, amount, into.colorB);
+  into.spectrumMix = lerp(from.spectrumMix, to.spectrumMix, amount);
+  return into;
 }
 
 /** The spectrum colors of the `neon` preset in order, at unit luminance. */

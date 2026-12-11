@@ -158,10 +158,15 @@ export function cardFrame(stage: CssSize, density: number): CardFrame {
   };
 }
 
+/** A DeckCamera whose fields deckCamera writes again each frame. */
+type WritableDeckCamera = { -readonly [Key in keyof DeckCamera]: DeckCamera[Key] };
+
 /** What a camera made every frame writes into, so that a frame allocates no matrix. */
 export interface DeckCameraStorage {
   readonly projection: Mat4;
   readonly view: CameraView;
+  /** The camera deckCamera writes and returns, holding `projection`, `view` and `matrices`. */
+  readonly camera: WritableDeckCamera;
   /** The matrices that viewCard writes the cards of one frame into, reused frame after frame. */
   readonly matrices: {
     /** Frees every matrix for the next frame: the views of the frame before are void then. */
@@ -173,24 +178,35 @@ export interface DeckCameraStorage {
 
 /** Storage for deckCamera, kept by a renderer across frames. */
 export function deckCameraStorage(): DeckCameraStorage {
-  const matrices: Mat4[] = [];
+  const kept: Mat4[] = [];
   let used = 0;
+  const projection = new Float32Array(MAT4_FLOATS);
+  const view = cameraView(ORIGIN);
+  const matrices: DeckCameraStorage['matrices'] = {
+    reset() {
+      used = 0;
+    },
+    next() {
+      let matrix = kept[used];
+      if (matrix === undefined) {
+        matrix = new Float32Array(MAT4_FLOATS);
+        kept.push(matrix);
+      }
+      used += 1;
+      return matrix;
+    },
+  };
   return {
-    projection: new Float32Array(MAT4_FLOATS),
-    view: cameraView(ORIGIN),
-    matrices: {
-      reset() {
-        used = 0;
-      },
-      next() {
-        let matrix = matrices[used];
-        if (matrix === undefined) {
-          matrix = new Float32Array(MAT4_FLOATS);
-          matrices.push(matrix);
-        }
-        used += 1;
-        return matrix;
-      },
+    projection,
+    view,
+    matrices,
+    camera: {
+      pose: ORIGIN,
+      stage: { width: 0, height: 0 },
+      perspectivePx: 0,
+      projection,
+      view,
+      matrices,
     },
   };
 }
@@ -213,9 +229,9 @@ export interface DeckCamera {
 }
 
 /**
- * The camera at `pose` on `stage`. With `storage`, the camera writes its projection and view
- * into it and hands viewCard its matrices, freed for this frame: the camera and the card views
- * of the frame before are void then.
+ * The camera at `pose` on `stage`. With `storage`, the camera is `storage.camera`, written
+ * again: it writes its projection and view into `storage` and hands viewCard its matrices,
+ * freed for this frame; the camera and the card views of the frame before are void then.
  */
 export function deckCamera(pose: Pose, stage: CssSize, storage?: DeckCameraStorage): DeckCamera {
   const perspectivePx = deckPerspectivePx(stage);
@@ -229,14 +245,13 @@ export function deckCamera(pose: Pose, stage: CssSize, storage?: DeckCameraStora
     };
   }
   storage.matrices.reset();
-  return {
-    pose,
-    stage,
-    perspectivePx,
-    projection: screenProjection(stage, perspectivePx, storage.projection),
-    view: cameraView(pose, storage.view),
-    matrices: storage.matrices,
-  };
+  screenProjection(stage, perspectivePx, storage.projection);
+  cameraView(pose, storage.view);
+  const camera = storage.camera;
+  camera.pose = pose;
+  camera.stage = stage;
+  camera.perspectivePx = perspectivePx;
+  return camera;
 }
 
 /** A card as a camera sees it. */

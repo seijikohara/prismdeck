@@ -458,6 +458,21 @@ describe('Thumbnails', () => {
     expect(h.thumbnails.texture(0, 1)).toBeNull();
   });
 
+  test('looks a thumbnail up by slide and step, through no keyed map, null outside the deck', () => {
+    const h = harness();
+    h.thumbnails.start();
+    captureAll(h);
+    const get = vi.spyOn(Map.prototype, 'get');
+    for (const card of EVERY_CARD) {
+      expect(h.thumbnails.texture(card.slide, card.step)).not.toBeNull();
+    }
+    expect(get).not.toHaveBeenCalled();
+    get.mockRestore();
+    expect(h.thumbnails.texture(-1, 0)).toBeNull();
+    expect(h.thumbnails.texture(EVERY_CARD.length, 0)).toBeNull();
+    expect(h.thumbnails.texture(MIDDLE, 99)).toBeNull();
+  });
+
   test('composes each card into a target of the thumbnail frame, with the step it shows', () => {
     const h = harness();
     h.thumbnails.start();
