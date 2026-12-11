@@ -137,6 +137,18 @@ describe('FlightController', () => {
     expect(controller.running).toBe(true);
   });
 
+  test('replacePicker picks from the new pool and still excludes the previous page move', () => {
+    const { controller } = controllerOf();
+    expect(controller.pickPage('neon-burn').move).toBe('neon-burn');
+    controller.replacePicker(createPicker(['neon-burn', 'page-curl'], mulberry32(SEED)));
+    expect(Array.from({ length: 4 }, () => controller.pickPage('random').move)).toEqual([
+      'page-curl',
+      'neon-burn',
+      'page-curl',
+      'neon-burn',
+    ]);
+  });
+
   test('?transition= forces the page move but never the fixed moves', () => {
     const { controller, calls } = controllerOf({ transition: 'glitch-slit' });
     expect(controller.pickPage('random').move).toBe('glitch-slit');

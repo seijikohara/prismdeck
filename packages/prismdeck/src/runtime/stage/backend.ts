@@ -12,6 +12,7 @@
  *
  * Textures and targets hold their top in row 0. Colors are premultiplied by alpha.
  */
+import type { BackgroundId } from '../../deck-data.ts';
 import type { MatterEffectId } from '../effects/matter/effect.ts';
 import type { ScreenTransitionId } from '../effects/transitions/transition.ts';
 import type { AccentUniforms } from './accent-uniforms.ts';
@@ -147,6 +148,13 @@ export interface StageBackend {
   deleteTarget(target: Target): void;
   /** Records one frame into one command encoder and submits it once; draws nothing while lost. */
   frame(record: (frame: FrameRecorder) => void): void;
+  /**
+   * Draws `background` in place of the background the backend was made with, as a deck update
+   * asks: `PassRecorder.background` keeps drawing the previous one until the new pipeline is
+   * built, and a restored device builds and draws the new one. A failed build goes to
+   * `onError`.
+   */
+  setBackground(background: BackgroundId): void;
   /**
    * Whether the pipeline of screen-space transition `id` is built, so that a move can draw it
    * (`PassRecorder.transition`). The pipelines build after the still frame's; false until then

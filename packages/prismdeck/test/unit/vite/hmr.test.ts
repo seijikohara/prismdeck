@@ -45,8 +45,14 @@ function prismdeckPlugin(): Plugin {
   return plugin;
 }
 
-/** Runs the plugin's `handleHotUpdate` for a change of `file`, as Vite does. */
-async function hotUpdate(file: string): Promise<ModuleNode[] | void> {
+/**
+ * Runs the plugin's `handleHotUpdate` for a change of `file`, as Vite does; `read` gives the
+ * changed text, the text of `file` by default.
+ */
+async function hotUpdate(
+  file: string,
+  read: () => Promise<string> = () => readFile(file, 'utf8'),
+): Promise<ModuleNode[] | void> {
   const hook = prismdeckPlugin().handleHotUpdate;
   const handler = typeof hook === 'function' ? hook : hook?.handler;
   if (handler === undefined) {
@@ -56,7 +62,7 @@ async function hotUpdate(file: string): Promise<ModuleNode[] | void> {
     file,
     timestamp: Date.now(),
     modules: [],
-    read: () => readFile(file, 'utf8'),
+    read,
     server,
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the hook ignores `this`.
@@ -125,4 +131,23 @@ test('keeps the last good deck and reports a compile error', async () => {
   );
   expect(await deckCode()).toContain(OLD_TITLE);
   expect(await deckCode()).not.toContain(NEW_TITLE);
+});
+
+test('keeps a deck that compiles after a later change failed to compile', async () => {
+  expect(await deckCode()).toContain(OLD_TITLE);
+  const file = join(root, ENTRY);
+  const source = await entrySource();
+  // The earlier change reads its text only after the later change has failed.
+  const earlierRead = Promise.withResolvers<string>();
+  const earlier = hotUpdate(file, () => earlierRead.promise);
+  const later = await hotUpdate(file, async () =>
+    source.replace('layout: end', 'layot: end').replace(OLD_TITLE, 'Shipping broken'),
+  );
+  expect(later).toEqual([]);
+
+  earlierRead.resolve(source.replace(OLD_TITLE, NEW_TITLE));
+  const modules = await earlier;
+
+  expect((modules ?? []).map((module) => module.id)).toContain(RESOLVED_IDS.deck);
+  expect(await deckCode()).toContain(NEW_TITLE);
 });

@@ -198,8 +198,9 @@ export function audienceModule(options: EntryModuleOptions): string {
 
 /**
  * The module `virtual:prismdeck/presenter`: mounts the presenter with the deck and the notes
- * and, in development, mounts it again with each new deck or notes, at the position of the
- * presenter it replaces, which the runtime clamps to the new deck.
+ * and, in development, mounts it again with each new deck or notes, at the latest position
+ * that the presenter it replaces was asked for, which the runtime clamps to the new deck only.
+ * The audience can get the new deck first and post a slide past the end of the old deck.
  */
 export function presenterModule(options: EntryModuleOptions): string {
   const deck = JSON.stringify(VIRTUAL_IDS.deck);
@@ -218,7 +219,7 @@ export function presenterModule(options: EntryModuleOptions): string {
     '      notes: notesModule === undefined ? current.notes : notesModule.default,',
     '    };',
     '    handle.dispose();',
-    '    handle = mountPresenter({ ...current, root, position: handle.position });',
+    '    handle = mountPresenter({ ...current, root, position: handle.requestedPosition });',
     '  });',
     '}',
     '',

@@ -510,8 +510,42 @@ test('replaceDeck during a move follows the latest request and runs after the mo
   expect(renderer.updateCall(0).view).toEqual(at(0));
   renderer.updateCall(0).resolve();
   await flush();
-  expect(changes).toEqual([at(1), at(0)]);
+  // The move reached slide 1 of the old deck, which `onChange` does not hear of.
+  expect(changes).toEqual([at(0)]);
   expect(navigator.current).toEqual(at(0));
+});
+
+test('a move whose deck an update replaced reports no view of the old deck', async () => {
+  const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c', 'd']);
+  navigator.request(at(3), 'page');
+  // Slide d moves to index 0; index 3 is past the end of the new deck.
+  navigator.replaceDeck(deckOf(['d', 'a']));
+
+  renderer.showCall(0).resolve();
+  await flush();
+  expect(changes).toEqual([]);
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(changes).toEqual([at(0)]);
+  expect(navigator.current).toEqual(at(0));
+});
+
+test('leaving the overview for a view whose deck an update replaced reports no view of the old deck', async () => {
+  const { renderer, changes, navigator } = setupWithIds(['a', 'b', 'c']);
+  navigator.toggleOverview();
+  renderer.overviewCall(0).resolve();
+  await flush();
+  navigator.request(at(2), 'page');
+  expect(renderer.overviewCall(1).args).toEqual([false, at(2)]);
+  navigator.replaceDeck(deckOf(['c', 'a']));
+
+  renderer.overviewCall(1).resolve();
+  await flush();
+  expect(renderer.shows).toHaveLength(0);
+  expect(changes).toEqual([]);
+  renderer.updateCall(0).resolve();
+  await flush();
+  expect(changes).toEqual([at(0)]);
 });
 
 test('a request after replaceDeck uses the new deck and runs after the update', async () => {

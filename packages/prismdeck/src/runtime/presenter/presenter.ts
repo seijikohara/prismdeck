@@ -16,8 +16,9 @@
  * and answers `hello` with its position and variant. The
  * position also lives in the presenter page's URL hash, so a reload keeps it, and a change of
  * the hash, such as an edit in the address bar, moves the presenter and posts the position as
- * a key does; a development remount passes the position of the presenter it replaces, clamped
- * to the new deck.
+ * a key does. A development remount passes the latest position that the presenter it replaces
+ * was asked for, which another window of the new deck may have posted past the end of the old
+ * deck, clamped only to the new deck.
  */
 import {
   stepCount,
@@ -63,8 +64,9 @@ export interface MountPresenterOptions {
   readonly channelFactory?: ChannelFactory;
   /**
    * The position to show first, clamped to the deck; the position of the URL hash by default.
-   * A development remount passes the position of the presenter it replaces, so a deck that
-   * lost its last slides shows its new last slide, as the audience does.
+   * A development remount passes the requested position of the presenter it replaces
+   * (`PresenterHandle.requestedPosition`), so a deck that lost its last slides shows its new
+   * last slide, as the audience does.
    */
   readonly position?: Position;
 }
@@ -73,6 +75,14 @@ export interface MountPresenterOptions {
 export interface PresenterHandle {
   /** The position that the presenter shows. */
   readonly position: Position;
+  /**
+   * The latest position that a key, a pick, the URL hash or another window asked for, before
+   * the presenter clamped it to its deck. A window that got a newer deck first, such as the
+   * audience after a hot update, can post a slide past the last slide of this deck; a
+   * development remount with the new deck passes this position, so the new presenter shows
+   * the slide that the talk is on.
+   */
+  readonly requestedPosition: Position;
   /** Removes the presenter from its root, leaves the channel and stops listening to the page. */
   dispose(): void;
 }
@@ -266,6 +276,8 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     options.position === undefined
       ? parseHash(view.location.hash, deck)
       : clampPosition(options.position, deck);
+  /** The latest position asked for, not clamped to the deck (`PresenterHandle`). */
+  let requested: Position = position;
   let variant: Variant = loadVariant(deck.settings.variant, storage);
   // A presenter that mounts after the first slide, such as on a reload mid-talk, counts from
   // the mount.
@@ -499,6 +511,7 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
     if (destination === null || disposed) {
       return;
     }
+    requested = destination;
     show(destination);
     channel?.post({ type: 'position', position, jump });
   }
@@ -549,6 +562,8 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   function follow(message: SyncMessage): void {
     switch (message.type) {
       case 'position':
+        // Kept as posted: a window of a newer deck can post a slide that this deck lacks.
+        requested = message.position;
         show(clampPosition(message.position, deck));
         break;
       case 'variant':
@@ -588,6 +603,9 @@ export function mountPresenter(options: MountPresenterOptions): PresenterHandle 
   return {
     get position(): Position {
       return position;
+    },
+    get requestedPosition(): Position {
+      return requested;
     },
     dispose(): void {
       if (disposed) {

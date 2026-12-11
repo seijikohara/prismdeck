@@ -14,6 +14,7 @@ import {
   RANDOM_CHOICE,
   VARIANTS,
   type BackgroundChoice,
+  type BackgroundId,
   type DeckData,
   type Variant,
 } from '../../../src/deck-data.ts';
@@ -45,6 +46,7 @@ import {
 import { FallbackRequested } from '../../../src/runtime/stage/failover-renderer.ts';
 import { type CardGlow, slideGradient } from '../../../src/runtime/stage/space/card-pass.ts';
 import { moveEnergy } from '../../../src/runtime/stage/space/flights.ts';
+import { Thumbnails } from '../../../src/runtime/stage/space/thumbnails.ts';
 import { textureExtent } from '../../../src/runtime/stage/texels.ts';
 import type { ViewState } from '../../../src/runtime/stage/types.ts';
 import type { WebgpuBackendOptions } from '../../../src/runtime/stage/webgpu/backend.ts';
@@ -187,6 +189,32 @@ function installFonts(loading: boolean): FakeFonts {
   };
   Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
   return fonts;
+}
+
+/** A load of the deck's font subsets that the test settles. */
+interface PrefetchLoad {
+  readonly text: string;
+  readonly settle: () => void;
+}
+
+/** `document.fonts` with web fonts loaded, whose prefetch loads wait for the test. */
+function installPrefetchFonts(): PrefetchLoad[] {
+  const loads: PrefetchLoad[] = [];
+  const fonts: Pick<FontFaceSet, 'status' | 'load'> & {
+    readonly ready: Promise<void>;
+  } & Iterable<Pick<FontFace, 'family' | 'style' | 'weight'>> = {
+    status: 'loaded',
+    ready: Promise.resolve(),
+    load: (_font, text = '') =>
+      new Promise((resolve) => {
+        loads.push({ text, settle: () => resolve([]) });
+      }),
+    *[Symbol.iterator]() {
+      yield { family: 'Test Sans', style: 'normal', weight: '400' };
+    },
+  };
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  return loads;
 }
 
 // ---------- Stage backend ----------
@@ -339,6 +367,7 @@ function fakeBackend() {
         ({ texture: { label: 'target' } as unknown as GPUTexture, ...size }),
     ),
     deleteTarget: vi.fn<(target: Target) => void>(),
+    setBackground: vi.fn<(background: BackgroundId) => void>(),
     transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
     prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
     /** Notes the frames recorded so far as it readies `faces`. */
@@ -466,6 +495,14 @@ async function tasks(count: number): Promise<void> {
   for (let turn = 0; turn < count; turn += 1) {
     // oxlint-disable-next-line no-await-in-loop -- each turn lets one round of tasks run
     await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+/** Lets `count` rounds of microtasks run, and no task. */
+async function microtasks(count: number): Promise<void> {
+  for (let turn = 0; turn < count; turn += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each turn lets one round of microtasks run
+    await Promise.resolve();
   }
 }
 
@@ -1024,6 +1061,90 @@ test('a random background leaves the page moves of the same seed unchanged', asy
   });
   expect(named).not.toContain(null);
   expect(drawn).toEqual(named);
+});
+
+test('a deck update applies a new effects pool to the next random page moves', async () => {
+  // PARAMS sets ?seed=1; every slide picks its page move at random.
+  const deck = makeDeck([{}, {}, {}, {}]);
+  const { renderer, canvas } = await mounted({ deck });
+  await renderer.updateDeck(
+    { ...deck, settings: { ...deck.settings, effects: ['page-curl'] } },
+    view(0),
+  );
+
+  for (const slide of [1, 2, 3]) {
+    // oxlint-disable-next-line no-await-in-loop -- each move starts after the previous one
+    await renderer.show(view(slide), 'page');
+    expect(canvas.getAttribute(LAST_TRANSITION_ATTRIBUTE)).toBe('page-curl');
+  }
+});
+
+test('a deck update passes a changed background to the backend, unless ?bg= names one', async () => {
+  const { renderer, backend } = await mounted({ deck: deckWith('aurora') });
+  const { setBackground } = backend.backend;
+  await renderer.updateDeck(deckWith('bokeh'), view(0));
+  expect(setBackground.mock.calls).toEqual([['bokeh']]);
+  await renderer.updateDeck(deckWith('bokeh'), view(1));
+  expect(setBackground.mock.calls).toEqual([['bokeh']]);
+  // PARAMS sets ?seed=1: `random` draws from the seed of the page load.
+  await renderer.updateDeck(deckWith(RANDOM_CHOICE), view(0));
+  expect(setBackground.mock.calls).toEqual([['bokeh'], [resolveBackground(RANDOM_CHOICE, 1)]]);
+
+  const named = await mounted({ deck: deckWith('aurora'), params: { background: 'nebula' } });
+  await named.renderer.updateDeck(deckWith('bokeh'), view(0));
+  expect(named.backend.backend.setBackground).not.toHaveBeenCalled();
+});
+
+test('a deck update during the font prefetch prefetches the new deck, then captures thumbnails', async () => {
+  const loads = installPrefetchFonts();
+  const start = vi.spyOn(Thumbnails.prototype, 'start');
+  const { renderer } = await mounted();
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(1);
+  });
+  // `Q` and `z` are in no text of DECK.
+  expect(loads[0]?.text).not.toMatch(/[Qz]/);
+
+  await renderer.updateDeck({ ...DECK, title: 'Quiz deck' }, view(0));
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(2);
+  });
+  expect(loads[1]?.text).toMatch(/Q.*z/);
+
+  // The prefetch of the old deck ends: the new deck's subsets are still on their way.
+  loads[0]?.settle();
+  await tasks(2);
+  expect(start).not.toHaveBeenCalled();
+  loads[1]?.settle();
+  await vi.waitFor(() => {
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+});
+
+test("a font prefetch that ends before the update's prefetch starts captures no thumbnails", async () => {
+  const loads = installPrefetchFonts();
+  const start = vi.spyOn(Thumbnails.prototype, 'start');
+  const { renderer } = await mounted();
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(1);
+  });
+
+  // The update schedules the prefetch of the new deck in a task; the old one ends before it.
+  const updating = renderer.updateDeck({ ...DECK, title: 'Quiz deck' }, view(0));
+  loads[0]?.settle();
+  await microtasks(20);
+  expect(loads, 'the prefetch of the new deck has not started').toHaveLength(1);
+  expect(start).not.toHaveBeenCalled();
+
+  await updating;
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(2);
+  });
+  expect(start).not.toHaveBeenCalled();
+  loads[1]?.settle();
+  await vi.waitFor(() => {
+    expect(start).toHaveBeenCalledTimes(1);
+  });
 });
 
 test('a restored device makes no new backend', async () => {

@@ -7,8 +7,9 @@
  * entered from; a request for a view leaves it straight to that view. `onChange` runs after
  * each completed change of view, so the caller writes the URL hash and the presenter sync
  * from it. A deck update waits for the running change, replaces the pending request, and
- * shows the new deck at the view that follows the latest requested one. `adopt` takes a view
- * that the stage reached by itself, such as a card the reader scrolled to.
+ * shows the new deck at the view that follows the latest requested one; the running change
+ * then completes without `onChange`, because its view holds indices of the old deck. `adopt`
+ * takes a view that the stage reached by itself, such as a card the reader scrolled to.
  */
 import { type DeckData, stepCount } from '../../deck-data.ts';
 import { report } from '../report.ts';
@@ -19,7 +20,10 @@ export interface NavigatorOptions {
   readonly renderer: Renderer;
   readonly deck: DeckData;
   readonly initial: ViewState;
-  /** Called with the new view after each completed change of view. */
+  /**
+   * Called with the new view after each completed change of view, except a change whose deck
+   * a deck update replaced while it ran.
+   */
   readonly onChange: (view: ViewState) => void;
 }
 
@@ -221,7 +225,7 @@ export class Navigator {
       this.#overview = false;
     }
     await this.#attempt(() => this.#renderer.updateDeck(update.deck, update.view));
-    this.#commit(update.view);
+    this.#commit(update.view, update.deck);
   }
 
   /**
@@ -231,6 +235,8 @@ export class Navigator {
    * requests stay consistent.
    */
   async #reach(goal: Goal): Promise<void> {
+    /** The deck of the goal's view: a deck update during the change replaces it. */
+    const deck = this.#deck;
     const moving = !sameView(this.#current, goal.view);
     if (this.#overview && (moving || !goal.overview)) {
       await this.#attempt(() =>
@@ -238,12 +244,12 @@ export class Navigator {
       );
       this.#overview = false;
       if (moving) {
-        this.#commit(goal.view);
+        this.#commit(goal.view, deck);
       }
     }
     if (!sameView(this.#current, goal.view)) {
       await this.#attempt(() => this.#renderer.show(goal.view, goal.kind));
-      this.#commit(goal.view);
+      this.#commit(goal.view, deck);
     }
     if (goal.overview && !this.#overview) {
       await this.#attempt(() => this.#renderer.setOverview(true));
@@ -259,8 +265,16 @@ export class Navigator {
     }
   }
 
-  #commit(view: ViewState): void {
+  /**
+   * Takes `view`, a view of `deck`, as reached, and calls `onChange` with it unless a deck
+   * update has replaced `deck` since the change began: the view's indices belong to the old
+   * deck, and the queued update reports the view of the new deck.
+   */
+  #commit(view: ViewState, deck: DeckData): void {
     this.#current = view;
+    if (deck !== this.#deck) {
+      return;
+    }
     try {
       this.#onChange(view);
     } catch (error) {

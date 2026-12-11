@@ -2,7 +2,7 @@
  * Loads `deck.config.ts` (spec §4) with Vite's `bundle` config loader, which resolves
  * extension-less imports and reports the files the configuration depends on.
  */
-import { access, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +19,31 @@ export interface LoadedConfig {
   readonly file: string | null;
   /** The files that the configuration consists of; a change of one reloads it. */
   readonly dependencies: readonly string[];
+}
+
+/** The modification time (`mtimeMs`) of each file, or `null` for a file that does not exist. */
+export type FileTimes = ReadonlyMap<string, number | null>;
+
+/** The modification time of `file`, or `null` when it cannot be read. */
+async function modifiedAt(file: string): Promise<number | null> {
+  try {
+    return (await stat(file)).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the modification times of `files`, as the configuration was read from them. */
+export async function readFileTimes(files: Iterable<string>): Promise<FileTimes> {
+  const list = [...files];
+  const times = await Promise.all(list.map((file) => modifiedAt(file)));
+  return new Map(list.map((file, index) => [file, times[index] ?? null]));
+}
+
+/** Whether a file of `times` was saved, created or removed since its time was read. */
+export async function filesChangedSince(times: FileTimes): Promise<boolean> {
+  const now = await readFileTimes(times.keys());
+  return [...times].some(([file, time]) => now.get(file) !== time);
 }
 
 /** The key under which the wrapper module exports the module namespace of the configuration. */

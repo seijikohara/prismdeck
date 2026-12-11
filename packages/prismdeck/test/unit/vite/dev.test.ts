@@ -14,41 +14,73 @@ import {
 } from './fixture.ts';
 import { removeTempDirectories } from '../temp-directories.ts';
 
-let vite: ViteDevServer;
-let http: Server;
-let origin: string;
+/** A dev server of a copy of the basic fixture, behind an HTTP server on a free port. */
+interface DevServer {
+  readonly vite: ViteDevServer;
+  readonly http: Server;
+  readonly origin: string;
+}
 
-beforeAll(async () => {
-  vite = await createServer({
+/** The dev servers started so far; `afterAll` closes them. */
+const servers: DevServer[] = [];
+
+/** Starts a dev server with the public base `base`, Vite's default when undefined. */
+async function startServer(base?: string): Promise<DevServer> {
+  const vite = await createServer({
     root: await copyFixture('basic'),
+    ...(base === undefined ? {} : { base }),
     configFile: false,
     logLevel: 'silent',
     server: { middlewareMode: true, ws: false, watch: null },
     plugins: [prismdeck({ runtime: STUB_RUNTIME })],
   });
-  http = createHttpServer(vite.middlewares);
+  const http = createHttpServer(vite.middlewares);
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
   const address = http.address();
   if (address === null || typeof address === 'string') {
     throw new Error('the test server has no TCP address');
   }
-  origin = `http://127.0.0.1:${address.port}`;
+  const server = { vite, http, origin: `http://127.0.0.1:${address.port}` };
+  servers.push(server);
+  return server;
+}
+
+let origin: string;
+
+beforeAll(async () => {
+  ({ origin } = await startServer());
 });
 
 afterAll(async () => {
-  http.close();
-  await vite.close();
+  for (const server of servers.splice(0)) {
+    server.http.close();
+    // oxlint-disable-next-line no-await-in-loop -- each server closes before the next
+    await server.vite.close();
+  }
   await removeTempDirectories();
 });
 
-async function fetchText(path: string): Promise<{ status: number; type: string; text: string }> {
-  const response = await fetch(`${origin}${path}`);
+async function fetchText(
+  path: string,
+  from: string = origin,
+): Promise<{ status: number; type: string; text: string }> {
+  const response = await fetch(`${from}${path}`);
   return {
     status: response.status,
     type: response.headers.get('content-type') ?? '',
     text: await response.text(),
   };
+}
+
+/** The status and the `Location` header of the answer to `path`, without following it. */
+async function fetchRedirect(
+  path: string,
+  from: string = origin,
+): Promise<{ status: number; location: string | null }> {
+  const response = await fetch(`${from}${path}`, { redirect: 'manual' });
+  await response.body?.cancel();
+  return { status: response.status, location: response.headers.get('location') };
 }
 
 test('serves the audience page at / with the Vite client', async () => {
@@ -64,6 +96,28 @@ test('serves the presenter page at /presenter/ in development', async () => {
   const page = await fetchText('/presenter/');
   expect(page.status).toBe(200);
   expect(page.text).toContain(`src="${PUBLIC_PATHS.presenter}"`);
+});
+
+test('redirects /presenter to /presenter/ and keeps the query', async () => {
+  expect(await fetchRedirect('/presenter')).toEqual({ status: 302, location: '/presenter/' });
+  expect(await fetchRedirect('/presenter?seed=7&bg=nebula')).toEqual({
+    status: 302,
+    location: '/presenter/?seed=7&bg=nebula',
+  });
+});
+
+test('serves the pages and the presenter redirect under the configured base', async () => {
+  const based = await startServer('/talk/');
+  expect(await fetchRedirect('/talk/presenter?seed=7', based.origin)).toEqual({
+    status: 302,
+    location: '/talk/presenter/?seed=7',
+  });
+  const audience = await fetchText('/talk/', based.origin);
+  expect(audience.status).toBe(200);
+  expect(audience.text).toContain('<title>Shipping small</title>');
+  const presenter = await fetchText('/talk/presenter/', based.origin);
+  expect(presenter.status).toBe(200);
+  expect(presenter.text).toContain(`src="/talk${PUBLIC_PATHS.presenter}"`);
 });
 
 test('serves the entry modules and the notes from their public paths', async () => {
