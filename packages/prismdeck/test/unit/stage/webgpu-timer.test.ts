@@ -61,6 +61,46 @@ describe('GpuTimer', () => {
     expect(measure?.duration).toBe(2);
   });
 
+  test('reads each frame of a slot back with the same callbacks into the same array', async () => {
+    const { gpu } = fakeGpu({
+      timestamps: true,
+      readBack: new BigUint64Array([MS, 3n * MS]).buffer,
+    });
+    // Every readback maps through one promise, whose `then` notes the callbacks it is given.
+    const mapped = Promise.resolve();
+    const then = vi.spyOn(mapped, 'then');
+    const createBuffer = gpu.device.createBuffer.bind(gpu.device);
+    vi.spyOn(gpu.device, 'createBuffer').mockImplementation((descriptor) => {
+      const buffer = createBuffer(descriptor);
+      Reflect.set(buffer, 'mapAsync', () => mapped);
+      return buffer;
+    });
+    const timer = new GpuTimer(gpu.device);
+    const encoder = gpu.device.createCommandEncoder();
+    const copy = vi.spyOn(BigUint64Array.prototype, 'set');
+    for (const submittedAt of [100, 200]) {
+      const frame = timer.begin();
+      if (frame === null) {
+        throw new Error('the slot is free again after its readback');
+      }
+      expect(frame.slot).toBe(0);
+      timer.passWrites(frame, 'canvas');
+      timer.end(encoder, frame);
+      timer.read(frame, submittedAt);
+      // oxlint-disable-next-line no-await-in-loop -- the slot is free once its readback is reported
+      await vi.waitFor(() => {
+        expect(performance.getEntriesByName(GPU_FRAME_MEASURE)[0]?.startTime).toBe(submittedAt);
+      });
+    }
+    const [first, second] = then.mock.calls;
+    expect(then).toHaveBeenCalledTimes(2);
+    expect(second?.[0]).toBe(first?.[0]);
+    expect(second?.[1]).toBe(first?.[1]);
+    expect(copy).toHaveBeenCalledTimes(2);
+    expect(copy.mock.contexts[1]).toBe(copy.mock.contexts[0]);
+    copy.mockRestore();
+  });
+
   test('neither resolves nor reports a frame that does not reach the canvas, and frees its slot', () => {
     const { timer, encoder, calls } = timerReading(new BigUint64Array([MS, 3n * MS]));
     const frame = timer.begin();

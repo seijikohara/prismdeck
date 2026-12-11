@@ -3,6 +3,7 @@ import type { AccentPair } from '../../../src/deck-data.ts';
 import {
   SPECTRUM_COLORS,
   accentUniforms,
+  accentUniformsBlock,
   mixAccentUniforms,
   unitLuminance,
 } from '../../../src/runtime/stage/accent-uniforms.ts';
@@ -63,6 +64,19 @@ test('the mix returns its ends at 0 and 1 and clamps beyond them', () => {
   expect(mixAccentUniforms(from, to, 1)).toBe(to);
   expect(mixAccentUniforms(from, to, -1)).toBe(from);
   expect(mixAccentUniforms(from, to, 2)).toBe(to);
+});
+
+test('the mix writes between its ends into the block it is given, frame after frame', () => {
+  const from = accentUniforms(accentAt(2), false);
+  const to = accentUniforms(accentAt(7), true);
+  const block = accentUniformsBlock();
+  for (const t of [0.25, 0.5, 0.75]) {
+    const mixed = mixAccentUniforms(from, to, t, block);
+    expect(mixed).toBe(block);
+    expect(mixed).toEqual(mixAccentUniforms(from, to, t));
+  }
+  expect(mixAccentUniforms(from, to, 0, block)).toBe(from);
+  expect(mixAccentUniforms(from, to, 1, block)).toBe(to);
 });
 
 test('the spectrum colors are the neon spectrum in order, at unit luminance', () => {

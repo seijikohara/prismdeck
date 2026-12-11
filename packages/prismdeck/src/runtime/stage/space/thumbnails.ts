@@ -306,7 +306,11 @@ interface Shelf {
 export class Thumbnails implements ThumbnailSet {
   readonly total: number;
   readonly #options: ThumbnailsOptions;
-  readonly #cards = new Map<string, Thumbnail>();
+  /**
+   * The captured cards by slide, then by step; null where none is captured. Made once for the
+   * deck, so a frame looks a card up without building a key.
+   */
+  readonly #cards: (Thumbnail | null)[][];
   #canvas: HTMLCanvasElement | null = null;
   #timers: Timers | null = null;
   #shelf: Shelf | null = null;
@@ -323,20 +327,25 @@ export class Thumbnails implements ThumbnailSet {
   constructor(options: ThumbnailsOptions) {
     this.#options = options;
     this.total = options.deck.slides.reduce((count, slide) => count + stepCount(slide), 0);
+    this.#cards = options.deck.slides.map((slide) =>
+      Array.from({ length: stepCount(slide) }, () => null),
+    );
   }
 
   get done(): number {
     let done = 0;
-    for (const card of this.#cards.values()) {
-      if (card.variant === this.#variant) {
-        done += 1;
+    for (const stack of this.#cards) {
+      for (const card of stack) {
+        if (card !== null && card.variant === this.#variant) {
+          done += 1;
+        }
       }
     }
     return done;
   }
 
   texture(slide: number, step: number): GPUTexture | null {
-    return this.#cards.get(cardKey({ slide, step }))?.target.texture ?? null;
+    return this.#cards[slide]?.[step]?.target.texture ?? null;
   }
 
   /** Shelves slides in `canvas` and spaces the captures with `timers`. */
@@ -424,11 +433,10 @@ export class Thumbnails implements ThumbnailSet {
       return false;
     }
     const { card } = shelf;
-    const key = cardKey(card);
     const captured = studio.upload(shelf.layer).has(card.step);
     if (captured) {
       const frame = thumbnailFrame(this.#options.stage(), this.total);
-      let target = this.#cards.get(key)?.target;
+      let target = this.#card(card)?.target;
       if (
         target === undefined ||
         target.width !== frame.target.width ||
@@ -440,13 +448,13 @@ export class Thumbnails implements ThumbnailSet {
         target = studio.createTarget(frame.target);
       }
       // Kept before composing, so a failing composition still frees the target later.
-      this.#cards.set(key, { target, variant: shelf.variant });
+      this.#setCard(card, { target, variant: shelf.variant });
       const { layer } = shelf;
       studio.compose(target, frame, (pass) => {
         this.#options.compose(pass, layer, card.step, frame);
       });
     } else {
-      this.#missed.add(key);
+      this.#missed.add(cardKey(card));
     }
     this.#dropShelf(studio);
     this.#publish();
@@ -459,11 +467,15 @@ export class Thumbnails implements ThumbnailSet {
     this.hold();
     const studio = this.#options.studio();
     if (studio !== null) {
-      for (const card of this.#cards.values()) {
-        studio.deleteTarget(card.target);
+      for (const stack of this.#cards) {
+        for (const card of stack) {
+          if (card !== null) {
+            studio.deleteTarget(card.target);
+          }
+        }
       }
     }
-    this.#cards.clear();
+    this.#clearCards();
     this.#publish();
   }
 
@@ -471,7 +483,7 @@ export class Thumbnails implements ThumbnailSet {
   lose(): void {
     this.#clearTimer();
     this.#dropShelf(null);
-    this.#cards.clear();
+    this.#clearCards();
     this.#missed.clear();
     this.#publish();
   }
@@ -523,8 +535,7 @@ export class Thumbnails implements ThumbnailSet {
       return null;
     }
     for (const card of captureOrder(space, from)) {
-      const key = cardKey(card);
-      if (this.#cards.get(key)?.variant !== view.variant && !this.#missed.has(key)) {
+      if (this.#card(card)?.variant !== view.variant && !this.#missed.has(cardKey(card))) {
         return card;
       }
     }
@@ -565,6 +576,25 @@ export class Thumbnails implements ThumbnailSet {
       studio.release(shelf.layer);
     }
     shelf.element.remove();
+  }
+
+  /** The captured card at `card`; null when none is. */
+  #card({ slide, step }: Position): Thumbnail | null {
+    return this.#cards[slide]?.[step] ?? null;
+  }
+
+  #setCard({ slide, step }: Position, thumbnail: Thumbnail): void {
+    const stack = this.#cards[slide];
+    if (stack !== undefined) {
+      stack[step] = thumbnail;
+    }
+  }
+
+  /** Forgets every captured card, keeping the arrays. */
+  #clearCards(): void {
+    for (const stack of this.#cards) {
+      stack.fill(null);
+    }
   }
 
   #clearTimer(): void {

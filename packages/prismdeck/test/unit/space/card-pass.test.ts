@@ -197,13 +197,19 @@ describe('viewCard', () => {
     const near = viewCard(first, seen([0, 0, 0]));
     const far = viewCard(first, seen([300, 0, -2 * PERSPECTIVE_PX]));
     const fresh = deckCamera(CAMERA, STAGE);
+    expect(first.perspectivePx).toBe(fresh.perspectivePx);
+    expect(first.stage).toBe(STAGE);
     // The views of one frame keep matrices of their own, equal to a fresh camera's.
     expect(near?.transform).not.toBe(far?.transform);
     expect([...(near?.transform ?? [])]).toEqual([
       ...(viewCard(fresh, seen([0, 0, 0]))?.transform ?? []),
     ]);
 
-    const second = deckCamera(seen([50, 0, 0]), STAGE, storage);
+    const secondPose = seen([50, 0, 0]);
+    const second = deckCamera(secondPose, STAGE, storage);
+    // The next frame's camera is the same object, written again.
+    expect(second).toBe(first);
+    expect(second.pose).toBe(secondPose);
     expect(second.projection).toBe(first.projection);
     expect(second.view).toBe(first.view);
     // The next frame starts over with the first matrix.
