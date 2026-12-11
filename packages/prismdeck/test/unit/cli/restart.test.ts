@@ -44,7 +44,7 @@ function fakeSteps(overrides: Partial<RestartSteps<FakeServer, string>> = {}): {
 
 const INITIAL: FakeServer = { id: 0 };
 
-test('starts one new server for a burst of changes', async () => {
+test('starts one new server for changes reported in one task', async () => {
   const { steps, started, closed } = fakeSteps();
   const controller = new RestartController(INITIAL, steps);
   controller.request(INITIAL);
@@ -165,6 +165,65 @@ test('restarts once more for a change that arrives while the server it replaces 
 
   expect(held.configsStarted).toEqual(['saved first', 'saved later']);
   expect(controller.current).toEqual({ id: 2 });
+});
+
+test('restarts once more when a file of the configuration changed before the new server watched it', async () => {
+  const configs = ['saved first', 'saved later'];
+  const checked: string[] = [];
+  const held = heldLoads(configs);
+  const controller = new RestartController(INITIAL, {
+    ...held.steps,
+    // No watcher reported the save that landed while the restart closed and started servers.
+    changedSince: async (config) => {
+      checked.push(config);
+      return config === 'saved first';
+    },
+  });
+  controller.request(INITIAL);
+  await held.release();
+  await held.release();
+  await controller.idle();
+
+  expect(held.configsStarted).toEqual(configs);
+  expect(checked).toEqual(configs);
+  expect(held.closed).toEqual([INITIAL, { id: 1 }]);
+  expect(controller.current).toEqual({ id: 2 });
+});
+
+test('checks the files only after a server started', async () => {
+  const checked: string[] = [];
+  const { steps, reports } = fakeSteps({
+    start: async () => {
+      throw new Error('port in use');
+    },
+    changedSince: async (config) => {
+      checked.push(config);
+      return true;
+    },
+  });
+  const controller = new RestartController(INITIAL, steps);
+  controller.request(INITIAL);
+  await controller.idle();
+  expect(checked).toEqual([]);
+  expect(reports).toEqual([{ phase: 'start', message: 'port in use' }]);
+});
+
+test('reports a failed check and keeps the server it started', async () => {
+  const { steps, started, reports } = fakeSteps({
+    changedSince: async () => {
+      throw new Error('stat failed');
+    },
+  });
+  const controller = new RestartController(INITIAL, steps);
+  controller.request(INITIAL);
+  await controller.idle();
+  expect(reports).toEqual([{ phase: 'check', message: 'stat failed' }]);
+  expect(started).toEqual([{ id: 1 }]);
+  expect(controller.current).toEqual({ id: 1 });
+
+  controller.request(controller.current);
+  await controller.idle();
+  expect(started).toEqual([{ id: 1 }, { id: 2 }]);
 });
 
 test('keeps the server and accepts the next change when the configuration fails to load', async () => {

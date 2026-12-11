@@ -528,8 +528,9 @@ export class CanvasRenderer implements Renderer {
   /** Whether a slide has shown; the first one waits for the web fonts. */
   #revealed = false;
   /**
-   * The number of font prefetches started, which numbers each one's generation: only the
-   * latest prefetch lets the thumbnails be captured once it ends.
+   * The generation of the font prefetch. It advances when a prefetch starts and when a deck
+   * update schedules one, and stays 0 until the first prefetch starts: only a prefetch of the
+   * latest generation lets the thumbnails be captured once it ends.
    */
   #fontPrefetches = 0;
   /** Upload every drawable on the next `paint` (the backing store changed, a device came back). */
@@ -750,7 +751,10 @@ export class CanvasRenderer implements Renderer {
     }
     if (this.#fontPrefetches > 0) {
       // The new deck may use characters the old one did not, also while the prefetch of the
-      // old deck runs. A prefetch not started yet reads the new deck when it starts.
+      // old deck runs. A prefetch not started yet reads the new deck when it starts. The
+      // generation advances now, so a prefetch of the old deck that ends before the next one
+      // starts lets nothing be captured.
+      this.#fontPrefetches += 1;
       this.#view.setTimeout(this.#prefetchFonts, 0);
     }
     this.#overview = false;

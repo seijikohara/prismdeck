@@ -498,6 +498,14 @@ async function tasks(count: number): Promise<void> {
   }
 }
 
+/** Lets `count` rounds of microtasks run, and no task. */
+async function microtasks(count: number): Promise<void> {
+  for (let turn = 0; turn < count; turn += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each turn lets one round of microtasks run
+    await Promise.resolve();
+  }
+}
+
 /** Resolves with `promise`, or rejects after `ms`. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -1106,6 +1114,32 @@ test('a deck update during the font prefetch prefetches the new deck, then captu
   // The prefetch of the old deck ends: the new deck's subsets are still on their way.
   loads[0]?.settle();
   await tasks(2);
+  expect(start).not.toHaveBeenCalled();
+  loads[1]?.settle();
+  await vi.waitFor(() => {
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+});
+
+test("a font prefetch that ends before the update's prefetch starts captures no thumbnails", async () => {
+  const loads = installPrefetchFonts();
+  const start = vi.spyOn(Thumbnails.prototype, 'start');
+  const { renderer } = await mounted();
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(1);
+  });
+
+  // The update schedules the prefetch of the new deck in a task; the old one ends before it.
+  const updating = renderer.updateDeck({ ...DECK, title: 'Quiz deck' }, view(0));
+  loads[0]?.settle();
+  await microtasks(20);
+  expect(loads, 'the prefetch of the new deck has not started').toHaveLength(1);
+  expect(start).not.toHaveBeenCalled();
+
+  await updating;
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(2);
+  });
   expect(start).not.toHaveBeenCalled();
   loads[1]?.settle();
   await vi.waitFor(() => {

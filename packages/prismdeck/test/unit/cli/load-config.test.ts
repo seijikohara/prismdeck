@@ -1,9 +1,9 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { normalizePath } from 'vite';
 
-import { loadDeckConfig } from '../../../src/cli/load-config.ts';
+import { filesChangedSince, loadDeckConfig, readFileTimes } from '../../../src/cli/load-config.ts';
 import { ConfigError } from '../../../src/config/index.ts';
 import { removeTempDirectories, tempDirectory } from '../temp-directories.ts';
 
@@ -117,3 +117,40 @@ test(
   },
   LOAD_TIMEOUT_MS,
 );
+
+describe('file times', () => {
+  /** A modification time that differs from the time of a file written now. */
+  const EARLIER = new Date('2026-01-01T00:00:00Z');
+
+  test('report no change while the files stay as they were read', async () => {
+    const root = await deckDirectory({ 'deck.config.ts': 'export default {};\n' });
+    const file = join(root, 'deck.config.ts');
+    const missing = join(root, 'missing.ts');
+    const times = await readFileTimes([file, missing]);
+    expect(times.get(file)).toBeTypeOf('number');
+    expect(times.get(missing)).toBeNull();
+    expect(await filesChangedSince(times)).toBe(false);
+  });
+
+  test('report a file saved after they were read', async () => {
+    const root = await deckDirectory({ 'deck.config.ts': 'export default {};\n' });
+    const file = join(root, 'deck.config.ts');
+    await utimes(file, EARLIER, EARLIER);
+    const times = await readFileTimes([file]);
+    await writeFile(file, 'export default { seed: 2 };\n');
+    expect(await filesChangedSince(times)).toBe(true);
+  });
+
+  test('report a file created or removed after they were read', async () => {
+    const root = await deckDirectory({ 'colors.ts': 'export {};\n' });
+    const created = join(root, 'deck.config.ts');
+    const removed = join(root, 'colors.ts');
+    const before = await readFileTimes([created, removed]);
+    await writeFile(created, 'export default {};\n');
+    expect(await filesChangedSince(before)).toBe(true);
+
+    const again = await readFileTimes([created, removed]);
+    await rm(removed);
+    expect(await filesChangedSince(again)).toBe(true);
+  });
+});
