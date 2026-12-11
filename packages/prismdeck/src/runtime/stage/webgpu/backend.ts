@@ -4,20 +4,27 @@
  * 'canvas'), cleared or kept, and each draw takes the pipeline of its blend and the pass's
  * format from the device's PipelineCache. The still frame's pipelines are built before `ready`
  * resolves: the deck's background into rgba8unorm targets; compositing, the hero slab and the
- * hero glyph into the canvas and into rgba8unorm targets; the glyph's distance field; the
- * rgba8unorm mip chains; and the cards' faces and backs into the canvas and the fade of their
- * rgba8unorm targets across the bleed (`cards.ts`). The screen-space transitions' pipelines
- * (`effects/transitions/transition.ts`) build once the still frame's are built, so no slide
- * waits for them. A draw or a mip chain whose pipeline is still building (a target format the
- * still frame does not use, right after `createTarget`; a transition) is left out of its frame.
- * A glyph's distance field, built once per upload, goes in a command buffer of its own,
- * submitted before the frame's. Targets hold their top in row 0, like the element snapshots,
- * so a composite reads both alike. The views and bind groups a frame reads a texture through
- * are made outside the frames: a mipmapped target's chain as the target is made, a snapshot's
- * composite group as it is copied, a card face's group by `prepareCards`. `setBackground`
- * builds the pipeline of another background and draws it once built, as a deck update asks.
- * The uniform ring (`uniforms.ts`) holds what a frame of the deck's cards pushes
- * (frameUniformBlocks); `setCardCount` grows it for a deck update that adds cards.
+ * hero glyph into the canvas and into rgba8unorm targets; the glyph's distance field; and the
+ * rgba8unorm mip chains. The cards' pipelines (`cards.ts`: faces and backs into the canvas,
+ * the fade of their rgba8unorm targets across the bleed), the screen-space transitions'
+ * (`effects/transitions/transition.ts`) and the effects' build once the still frame's are
+ * built, so the first slide waits for none of them; `cardsReady` and `cardsBuilt` tell the
+ * stage when the cards' are built. A draw or a mip chain whose pipeline is still building (a
+ * target format the still frame does not use, right after `createTarget`; a card; a
+ * transition) is left out of its frame. A glyph's distance field, built once per upload, goes
+ * in a command buffer of its own, submitted before the frame's. Targets hold their top in row
+ * 0, like the element snapshots, so a composite reads both alike. The views and bind groups a
+ * frame reads a texture through are made outside the frames: a mipmapped target's chain as the
+ * target is made, a snapshot's composite and slab groups as it is copied, a card face's group
+ * by `prepareCards`. `setBackground` builds the pipeline of another background and draws it
+ * once built, as a deck update asks. The uniform ring (`uniforms.ts`) holds what a frame of
+ * the deck's cards pushes (frameUniformBlocks); `setCardCount` grows it for a deck update that
+ * adds cards.
+ *
+ * A frame allocates no recorder: the backend hands the same FrameRecorder to every frame and
+ * the same PassRecorder to every pass, which read the frame and the pass being recorded from
+ * the backend, and it writes each pass's descriptor, its clear color included, into objects it
+ * keeps (PassDescriptors).
  *
  * A lost device (`device.lost`, unless the backend destroyed it) takes the pipelines, the
  * targets and the element textures with it: drawing stops and `onLost` callbacks run.
@@ -36,6 +43,7 @@ import {
   type ElementTextureStore,
   type FrameRecorder,
   type PassRecorder,
+  type Rgba,
   SelfCompositeError,
   type StageBackend,
   type Target,
@@ -47,7 +55,7 @@ import { type ScreenTransitionId, TransitionPass } from '../../effects/transitio
 import { PassGuard } from '../pass-guard.ts';
 import type { TexelSize } from '../texels.ts';
 import { BackgroundPass, backgroundKey } from './background.ts';
-import { CardsPass, cardKeys } from './cards.ts';
+import { type CardLayer, CardsPass, cardKeys } from './cards.ts';
 import { CompositePass, compositeKey } from './composite.ts';
 import { type Gpu, Retirement, requestGpu } from './device.ts';
 import { GLYPH_FIELD_KEY, HeroPass, glyphKey, slabKey } from './hero.ts';
@@ -158,8 +166,8 @@ function createState(gpu: Gpu, inputs: StateInputs): DeviceState {
 }
 
 /**
- * The pipelines a still frame draws with, for the deck's `background`, and the cards'
- * pipelines, so that the first move waits for none.
+ * The pipelines a still frame draws with, for the deck's `background`. The cards' pipelines
+ * (cardKeys) are not among them: they build after these, so the first slide waits for none.
  */
 export function stillFrameKeys(
   canvasFormat: GPUTextureFormat,
@@ -172,7 +180,6 @@ export function stillFrameKeys(
     backgroundKey(background, LDR_FORMAT),
     ...formats.flatMap((format) => [slabKey(format), glyphKey(format)]),
     GLYPH_FIELD_KEY,
-    ...cardKeys(canvasFormat),
   ];
 }
 
@@ -184,6 +191,99 @@ async function buildStillFrame(state: DeviceState, background: BackgroundId): Pr
 
 function isTarget(source: GPUTexture | Target): source is Target {
   return 'texture' in source;
+}
+
+function noop(): void {}
+
+const FRAME_ENCODER: GPUCommandEncoderDescriptor = { label: 'prismdeck frame' };
+const CANVAS_PASS_LABEL = 'prismdeck canvas';
+const TARGET_PASS_LABEL = 'prismdeck target';
+const BLEED_PASS_LABEL = 'prismdeck card bleed';
+
+/** The color attachment of a pass, written pass after pass. */
+interface ColorAttachment {
+  view: GPUTextureView;
+  loadOp: GPULoadOp;
+  readonly storeOp: GPUStoreOp;
+  /** Read only when `loadOp` is 'clear': WebGPU ignores it for a pass that keeps its target. */
+  readonly clearValue: number[];
+}
+
+/** A pass's descriptor, written pass after pass. */
+interface PassDescriptor {
+  label: string;
+  readonly colorAttachments: [ColorAttachment];
+}
+
+/** A timed pass's descriptor, written pass after pass. */
+interface TimedPassDescriptor extends PassDescriptor {
+  timestampWrites: GPURenderPassTimestampWrites;
+}
+
+/**
+ * The descriptors of the frames' render passes, made on the first pass and written in place
+ * for each pass after it, so a pass allocates no descriptor and no clear color. WebGPU reads a
+ * descriptor as the pass begins, so one object serves every pass.
+ */
+class PassDescriptors {
+  readonly #clearValue = [0, 0, 0, 0];
+  #untimed: PassDescriptor | null = null;
+  #timed: TimedPassDescriptor | null = null;
+
+  /**
+   * The descriptor of a pass labeled `label` into `view`, cleared to `clear`, or kept when it
+   * is null, timed by `timestampWrites` when given.
+   */
+  of(
+    label: string,
+    view: GPUTextureView,
+    clear: Rgba | null,
+    timestampWrites: GPURenderPassTimestampWrites | undefined,
+  ): GPURenderPassDescriptor {
+    const loadOp: GPULoadOp = clear === null ? 'load' : 'clear';
+    if (clear !== null) {
+      const clearValue = this.#clearValue;
+      clearValue[0] = clear[0];
+      clearValue[1] = clear[1];
+      clearValue[2] = clear[2];
+      clearValue[3] = clear[3];
+    }
+    if (timestampWrites === undefined) {
+      const untimed = (this.#untimed ??= this.#descriptor(label, view, loadOp));
+      write(untimed, label, view, loadOp);
+      return untimed;
+    }
+    const timed = (this.#timed ??= { ...this.#descriptor(label, view, loadOp), timestampWrites });
+    write(timed, label, view, loadOp);
+    timed.timestampWrites = timestampWrites;
+    return timed;
+  }
+
+  #descriptor(label: string, view: GPUTextureView, loadOp: GPULoadOp): PassDescriptor {
+    return {
+      label,
+      colorAttachments: [{ view, loadOp, storeOp: 'store', clearValue: this.#clearValue }],
+    };
+  }
+}
+
+/** Writes the label, the view and the load of a pass into `descriptor`. */
+function write(
+  descriptor: PassDescriptor,
+  label: string,
+  view: GPUTextureView,
+  loadOp: GPULoadOp,
+): void {
+  descriptor.label = label;
+  const attachment = descriptor.colorAttachments[0];
+  attachment.view = view;
+  attachment.loadOp = loadOp;
+}
+
+/** The draws of a frame's cards behind its effect layer and before it (PassRecorder.effect). */
+interface EffectLayers {
+  readonly behind: CardLayer;
+  readonly front: CardLayer;
 }
 
 /**
@@ -229,6 +329,26 @@ class WebgpuBackend implements StageBackend {
   /** Whether `frame()` records now: retired objects wait for its submit. */
   #recording = false;
   #disposed = false;
+  /** Settles once the cards' pipelines of the device drawn with now are built (cardsBuilt). */
+  #cardsBuilt: Promise<void>;
+  /**
+   * The frame being recorded: its device's objects, its encoder, its timing and the effect it
+   * recorded (FrameRecorder.effect). The state is null outside `frame()`.
+   */
+  #frameState: DeviceState | null = null;
+  #encoder: GPUCommandEncoder | null = null;
+  #timed: TimedFrame | null = null;
+  #effect: EffectFrame | null = null;
+  /** The pass being recorded (null outside a pass), its target, its format and its size. */
+  #pass: GPURenderPassEncoder | null = null;
+  #passTarget: Target | 'canvas' = 'canvas';
+  #passFormat: GPUTextureFormat = LDR_FORMAT;
+  #passSize: TexelSize = { width: 0, height: 0 };
+  readonly #descriptors = new PassDescriptors();
+  /** The command buffer of the frame being submitted, in an array that every submit reuses. */
+  readonly #commands: GPUCommandBuffer[] = [];
+  /** The draws of the cards among each effect frame's layer, made once per frame of a move. */
+  readonly #layers = new WeakMap<EffectFrame, EffectLayers>();
 
   /** Throws when the device's objects cannot be made; the device is destroyed then. */
   constructor(canvas: HTMLCanvasElement, gpu: Gpu, options: WebgpuBackendOptions) {
@@ -263,12 +383,7 @@ class WebgpuBackend implements StageBackend {
       this.#destroyNow(state.gpu.device);
       throw error;
     });
-    this.ready.then(
-      () => {
-        this.#buildTransitions(state);
-      },
-      () => undefined,
-    );
+    this.#cardsBuilt = this.ready.then(() => this.#buildAfterStillFrame(state), noop);
   }
 
   readonly effects: EffectHost = {
@@ -414,6 +529,23 @@ class WebgpuBackend implements StageBackend {
     state.cards.prepareFaces(faces.map(({ texture }) => texture));
   }
 
+  cardsReady(): boolean {
+    const state = this.#state;
+    if (state === null) {
+      return false;
+    }
+    for (const key of cardKeys(state.gpu.format)) {
+      if (state.pipelines.get(key) === null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  cardsBuilt(): Promise<void> {
+    return this.#cardsBuilt;
+  }
+
   setBackground(background: BackgroundId): void {
     this.#background = background;
     const state = this.#state;
@@ -454,21 +586,41 @@ class WebgpuBackend implements StageBackend {
       return;
     }
     const { device } = state.gpu;
-    const encoder = device.createCommandEncoder({ label: 'prismdeck frame' });
+    const encoder = device.createCommandEncoder(FRAME_ENCODER);
     state.uniforms.begin();
     const timer = state.timer;
     const timed = timer?.begin() ?? null;
     let submittedAt: number | null = null;
+    // A frame recorded inside another one's `record` gives the recorder back to it after.
+    const outer = this.#frameState;
+    const outerEncoder = this.#encoder;
+    const outerTimed = this.#timed;
+    const outerEffect = this.#effect;
+    const outerRecording = this.#recording;
     this.#recording = true;
+    this.#frameState = state;
+    this.#encoder = encoder;
+    this.#timed = timed;
+    this.#effect = null;
     try {
-      record(this.#frameRecorder(state, encoder, timed));
+      record(this.#frameRecorder);
       if (timer !== null && timed !== null) {
         timer.end(encoder, timed);
       }
-      device.queue.submit([encoder.finish()]);
+      const commands = this.#commands;
+      commands[0] = encoder.finish();
+      try {
+        device.queue.submit(commands);
+      } finally {
+        commands.length = 0;
+      }
       submittedAt = performance.now();
     } finally {
-      this.#recording = false;
+      this.#recording = outerRecording;
+      this.#frameState = outer;
+      this.#encoder = outerEncoder;
+      this.#timed = outerTimed;
+      this.#effect = outerEffect;
       this.#retirement.flush();
       if (timer !== null && timed !== null) {
         if (submittedAt === null) {
@@ -481,15 +633,18 @@ class WebgpuBackend implements StageBackend {
   }
 
   /**
-   * Builds the screen-space transitions' and the effects' pipelines of `state`, after its still
-   * frame's. A failed build goes to `onError`, as any pipeline the stage asked for.
+   * Builds the cards', the screen-space transitions' and the effects' pipelines of `state`,
+   * after its still frame's. A failed build goes to `onError`, as any pipeline the stage asked
+   * for. Returns what settles once the cards' are built or one of them failed.
    */
-  #buildTransitions(state: DeviceState): void {
-    for (const build of [state.transitions.build(), state.effects.build()]) {
+  #buildAfterStillFrame(state: DeviceState): Promise<void> {
+    const cards = Promise.all(cardKeys(state.gpu.format).map((key) => state.pipelines.build(key)));
+    for (const build of [cards, state.transitions.build(), state.effects.build()]) {
       build.catch((error: unknown) => {
         this.#reportFrom(state.gpu.device, error);
       });
     }
+    return cards.then(noop, noop);
   }
 
   /** What every device's passes share. */
@@ -538,15 +693,16 @@ class WebgpuBackend implements StageBackend {
   };
 
   /**
-   * Readies an element snapshot just copied for the frames that read it: makes the bind group a
-   * composite reads it through, and fills its mip chain, if it has one, in a command buffer of
-   * its own, submitted at once. Uploads run in `paint` events, outside any frame, and the queue
-   * runs the copy, this submit and the next frame's in that order, so no pass reads a chain half
-   * filled.
+   * Readies an element snapshot just copied for the frames that read it: makes the bind groups
+   * a composite and the slab read it through, and fills its mip chain, if it has one, in a
+   * command buffer of its own, submitted at once. Uploads run in `paint` events, outside any
+   * frame, and the queue runs the copy, this submit and the next frame's in that order, so no
+   * pass reads a chain half filled.
    */
   #readySnapshot(texture: GPUTexture): void {
-    const { gpu, mips, composite } = this.#current();
+    const { gpu, mips, composite, hero } = this.#current();
     composite.prepare(texture);
+    hero.prepare(texture);
     if (texture.mipLevelCount <= 1) {
       return;
     }
@@ -650,7 +806,7 @@ class WebgpuBackend implements StageBackend {
         // `setBackground` ran while the still frame of the old background was built.
         this.#switchBackground(state, this.#background);
       }
-      this.#buildTransitions(state);
+      this.#cardsBuilt = this.#buildAfterStillFrame(state);
       return true;
     } catch (error) {
       this.#discard(gpu);
@@ -658,138 +814,203 @@ class WebgpuBackend implements StageBackend {
     }
   }
 
-  /** The recorder of one frame, recording into `encoder` with the objects of `state`. */
-  #frameRecorder(
-    state: DeviceState,
-    encoder: GPUCommandEncoder,
-    timed: TimedFrame | null,
-  ): FrameRecorder {
-    const guard = this.#passes;
-    /** The effect this frame recorded, whose layer and cells its canvas pass uses. */
-    let effect: EffectFrame | null = null;
-    return {
-      pass: (target, load, draw) => {
-        guard.pass(() => {
-          let view: GPUTextureView;
-          let format: GPUTextureFormat;
-          let size: TexelSize;
-          if (target === 'canvas') {
-            const texture = state.gpu.context.getCurrentTexture();
-            view = texture.createView();
-            format = state.gpu.format;
-            size = texture;
-          } else {
-            ({ view, format } = this.#own(target));
-            size = target;
-          }
-          const timestampWrites =
-            timed === null
-              ? undefined
-              : state.timer?.passWrites(timed, target === 'canvas' ? 'canvas' : 'target');
-          const pass = encoder.beginRenderPass({
-            label: target === 'canvas' ? 'prismdeck canvas' : 'prismdeck target',
-            colorAttachments: [
-              load === 'keep'
-                ? { view, loadOp: 'load', storeOp: 'store' }
-                : { view, loadOp: 'clear', clearValue: [...load.clear], storeOp: 'store' },
-            ],
-            ...(timestampWrites === undefined ? {} : { timestampWrites }),
-          });
-          try {
-            draw(this.#passRecorder(state, pass, target, format, size, effect));
-          } finally {
-            pass.end();
-          }
-        });
-      },
-      generateMips: (target) => {
-        guard.outside('generateMips');
-        this.#own(target);
-        const timer = state.timer;
-        const timestamps =
-          timed === null || timer === null ? undefined : () => timer.passWrites(timed, 'target');
-        state.mips.generate(encoder, target.texture, timestamps);
-      },
-      fadeBleed: (target, card) => {
-        guard.outside('fadeBleed');
-        const { view, format } = this.#own(target);
-        const timestampWrites =
-          timed === null ? undefined : state.timer?.passWrites(timed, 'target');
-        const pass = encoder.beginRenderPass({
-          label: 'prismdeck card bleed',
-          colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }],
-          ...(timestampWrites === undefined ? {} : { timestampWrites }),
-        });
-        try {
-          state.cards.fadeBleed(pass, format, card);
-        } finally {
-          pass.end();
-        }
-      },
-      effect: (t) => {
-        guard.outside('effect');
-        effect = state.effects.record(encoder, t);
-      },
-    };
+  /** The device's objects of the frame being recorded; throws outside `frame()`. */
+  #frameStateFor(name: string): DeviceState {
+    const state = this.#frameState;
+    if (state === null) {
+      throw new Error(`FrameRecorder.${name}() was called outside the frame it was handed to`);
+    }
+    return state;
+  }
+
+  /** The encoder of the frame being recorded; throws outside `frame()`. */
+  #frameEncoderFor(name: string): GPUCommandEncoder {
+    const encoder = this.#encoder;
+    if (encoder === null) {
+      throw new Error(`FrameRecorder.${name}() was called outside the frame it was handed to`);
+    }
+    return encoder;
+  }
+
+  /** The pass being recorded; throws outside a pass. */
+  #passFor(name: string): GPURenderPassEncoder {
+    const pass = this.#pass;
+    if (pass === null) {
+      throw new Error(`PassRecorder.${name}() was called outside the pass it was handed to`);
+    }
+    return pass;
+  }
+
+  /** The timestamp writes of the next pass of the frame into a target; undefined untimed. */
+  readonly #targetPassWrites = (): GPURenderPassTimestampWrites | undefined => {
+    const timed = this.#timed;
+    return timed === null ? undefined : this.#frameState?.timer?.passWrites(timed, 'target');
+  };
+
+  /**
+   * Records one pass of the frame into `target` (a target or the canvas), cleared to
+   * `load.clear` or kept, and `draw` into it through the pass recorder.
+   */
+  #recordPass(
+    target: Target | 'canvas',
+    load: { readonly clear: Rgba } | 'keep',
+    draw: (pass: PassRecorder) => void,
+  ): void {
+    const state = this.#frameStateFor('pass');
+    const encoder = this.#frameEncoderFor('pass');
+    this.#passes.enter();
+    try {
+      let view: GPUTextureView;
+      let format: GPUTextureFormat;
+      let size: TexelSize;
+      if (target === 'canvas') {
+        const texture = state.gpu.context.getCurrentTexture();
+        view = texture.createView();
+        format = state.gpu.format;
+        size = texture;
+      } else {
+        ({ view, format } = this.#own(target));
+        size = target;
+      }
+      const timed = this.#timed;
+      const timestampWrites =
+        timed === null
+          ? undefined
+          : state.timer?.passWrites(timed, target === 'canvas' ? 'canvas' : 'target');
+      const pass = encoder.beginRenderPass(
+        this.#descriptors.of(
+          target === 'canvas' ? CANVAS_PASS_LABEL : TARGET_PASS_LABEL,
+          view,
+          load === 'keep' ? null : load.clear,
+          timestampWrites,
+        ),
+      );
+      this.#pass = pass;
+      this.#passTarget = target;
+      this.#passFormat = format;
+      this.#passSize = size;
+      try {
+        draw(this.#passRecorder);
+      } finally {
+        this.#pass = null;
+        pass.end();
+      }
+    } finally {
+      this.#passes.leave();
+    }
+  }
+
+  /** The draws of the cards behind the layer of `effect` and before it, made once per frame. */
+  #layersOf(effect: EffectFrame): EffectLayers {
+    let layers = this.#layers.get(effect);
+    if (layers === undefined) {
+      layers = {
+        behind: { effect: effect.cards, side: 'behind' },
+        front: { effect: effect.cards, side: 'front' },
+      };
+      this.#layers.set(effect, layers);
+    }
+    return layers;
   }
 
   /**
-   * The recorder of one pass into `target` (a target or the canvas) of `format` and `size`
-   * texels, in a frame that recorded `effect` (FrameRecorder.effect) or none.
+   * The recorder of every frame: it records into the frame being recorded (`frame()`), with
+   * the objects of the device drawn with.
    */
-  #passRecorder(
-    state: DeviceState,
-    pass: GPURenderPassEncoder,
-    target: Target | 'canvas',
-    format: GPUTextureFormat,
-    size: TexelSize,
-    effect: EffectFrame | null,
-  ): PassRecorder {
-    const canvas = target === 'canvas';
-    return {
-      composite: (source, box, uv, css, options = {}) => {
-        if (isTarget(source)) {
-          this.#own(source);
-        }
-        const texture = isTarget(source) ? source.texture : source;
-        if (!canvas && texture === target.texture) {
-          // Recorded, the draw would reach the GPU as a validation error that fails the stage.
-          throw new SelfCompositeError();
-        }
-        state.composite.draw(pass, format, texture, box, uv, css, options);
-      },
-      background: (timeMs, accent, pointer) => {
-        state.background.draw(pass, format, size, timeMs, accent, pointer);
-      },
-      slab: (frame) => {
-        state.hero.slab(pass, format, frame);
-      },
-      glyph: (frame) => {
-        state.hero.glyph(pass, format, frame);
-      },
-      cards: (draws, css) => {
-        state.cards.draw(pass, format, draws, css);
-      },
-      transition: (id, uniforms) => {
-        if (!canvas) {
-          throw new Error('A transition draws into the canvas only');
-        }
-        state.transitions.draw(pass, id, uniforms);
-      },
-      effect: (tone, draws, css) => {
-        if (!canvas) {
-          throw new Error('An effect layer composites into the canvas only');
-        }
-        if (effect === null) {
-          throw new Error(
-            'PassRecorder.effect() needs FrameRecorder.effect() earlier in the frame',
-          );
-        }
-        // Each card twice, a fragment once: behind the layer's particles, then before them.
-        state.cards.draw(pass, format, draws, css, { effect: effect.cards, side: 'behind' });
-        effect.composite(pass, format, size, tone);
-        state.cards.draw(pass, format, draws, css, { effect: effect.cards, side: 'front' });
-      },
-    };
-  }
+  readonly #frameRecorder: FrameRecorder = {
+    pass: (target, load, draw) => {
+      this.#recordPass(target, load, draw);
+    },
+    generateMips: (target) => {
+      this.#passes.outside('generateMips');
+      const state = this.#frameStateFor('generateMips');
+      const encoder = this.#frameEncoderFor('generateMips');
+      this.#own(target);
+      const timestamps =
+        this.#timed === null || state.timer === null ? undefined : this.#targetPassWrites;
+      state.mips.generate(encoder, target.texture, timestamps);
+    },
+    fadeBleed: (target, card) => {
+      this.#passes.outside('fadeBleed');
+      const state = this.#frameStateFor('fadeBleed');
+      const encoder = this.#frameEncoderFor('fadeBleed');
+      const { view, format } = this.#own(target);
+      const pass = encoder.beginRenderPass(
+        this.#descriptors.of(BLEED_PASS_LABEL, view, null, this.#targetPassWrites()),
+      );
+      try {
+        state.cards.fadeBleed(pass, format, card);
+      } finally {
+        pass.end();
+      }
+    },
+    effect: (t) => {
+      this.#passes.outside('effect');
+      const state = this.#frameStateFor('effect');
+      this.#effect = state.effects.record(this.#frameEncoderFor('effect'), t);
+    },
+  };
+
+  /**
+   * The recorder of every pass: it records into the pass being recorded (#recordPass), a pass
+   * into a target or the canvas, in a frame that recorded an effect (FrameRecorder.effect) or
+   * none.
+   */
+  readonly #passRecorder: PassRecorder = {
+    composite: (source, box, uv, css, options) => {
+      const pass = this.#passFor('composite');
+      const state = this.#frameStateFor('composite');
+      const target = this.#passTarget;
+      if (isTarget(source)) {
+        this.#own(source);
+      }
+      const texture = isTarget(source) ? source.texture : source;
+      if (target !== 'canvas' && texture === target.texture) {
+        // Recorded, the draw would reach the GPU as a validation error that fails the stage.
+        throw new SelfCompositeError();
+      }
+      state.composite.draw(pass, this.#passFormat, texture, box, uv, css, options);
+    },
+    background: (timeMs, accent, pointer) => {
+      const pass = this.#passFor('background');
+      const state = this.#frameStateFor('background');
+      state.background.draw(pass, this.#passFormat, this.#passSize, timeMs, accent, pointer);
+    },
+    slab: (frame) => {
+      const pass = this.#passFor('slab');
+      this.#frameStateFor('slab').hero.slab(pass, this.#passFormat, frame);
+    },
+    glyph: (frame) => {
+      const pass = this.#passFor('glyph');
+      this.#frameStateFor('glyph').hero.glyph(pass, this.#passFormat, frame);
+    },
+    cards: (draws, css) => {
+      const pass = this.#passFor('cards');
+      this.#frameStateFor('cards').cards.draw(pass, this.#passFormat, draws, css);
+    },
+    transition: (id, uniforms) => {
+      const pass = this.#passFor('transition');
+      if (this.#passTarget !== 'canvas') {
+        throw new Error('A transition draws into the canvas only');
+      }
+      this.#frameStateFor('transition').transitions.draw(pass, id, uniforms);
+    },
+    effect: (tone, draws, css) => {
+      const pass = this.#passFor('effect');
+      const state = this.#frameStateFor('effect');
+      if (this.#passTarget !== 'canvas') {
+        throw new Error('An effect layer composites into the canvas only');
+      }
+      const effect = this.#effect;
+      if (effect === null) {
+        throw new Error('PassRecorder.effect() needs FrameRecorder.effect() earlier in the frame');
+      }
+      const format = this.#passFormat;
+      const layers = this.#layersOf(effect);
+      // Each card twice, a fragment once: behind the layer's particles, then before them.
+      state.cards.draw(pass, format, draws, css, layers.behind);
+      effect.composite(pass, format, this.#passSize, tone);
+      state.cards.draw(pass, format, draws, css, layers.front);
+    },
+  };
 }

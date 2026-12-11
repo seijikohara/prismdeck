@@ -242,29 +242,25 @@ export const PARTICLES_PROGRAMS: {
  * The pipeline that draws the particles into the effect layer, 'over' its color: sprites that
  * glow add light, so none hides another behind it, and none writes the layer's depth.
  */
-function particlesDrawKey(): PipelineKey {
-  return {
-    program: DRAW_PROGRAM,
-    blend: 'over',
-    format: LAYER_COLOR_FORMAT,
-    depth: LAYER_DEPTH_FORMAT,
-    depthWrite: false,
-  };
-}
+const PARTICLES_DRAW_KEY: PipelineKey = {
+  program: DRAW_PROGRAM,
+  blend: 'over',
+  format: LAYER_COLOR_FORMAT,
+  depth: LAYER_DEPTH_FORMAT,
+  depthWrite: false,
+};
 
 /**
  * The pipeline that places the particles in the effect layer's depth after they are drawn: it
  * writes the depth of the nearest particle whose light shows at a texel and no color.
  */
-function particlesPlaceKey(): PipelineKey {
-  return {
-    program: PLACE_PROGRAM,
-    blend: 'over',
-    format: LAYER_COLOR_FORMAT,
-    depth: LAYER_DEPTH_FORMAT,
-    colorWrite: false,
-  };
-}
+const PARTICLES_PLACE_KEY: PipelineKey = {
+  program: PLACE_PROGRAM,
+  blend: 'over',
+  format: LAYER_COLOR_FORMAT,
+  depth: LAYER_DEPTH_FORMAT,
+  colorWrite: false,
+};
 
 /** What every move uses, whatever its grid: made on the first prepare(). */
 interface SharedBuffers {
@@ -329,8 +325,8 @@ class ParticlesEffect implements MatterEffect {
     this.built = Promise.all([
       ...PREPARE_ENTRIES.map((entry) => pipelines.buildCompute(PREPARE_PROGRAM, entry)),
       pipelines.buildCompute(SIMULATE_PROGRAM, ADVANCE),
-      pipelines.build(particlesDrawKey()),
-      pipelines.build(particlesPlaceKey()),
+      pipelines.build(PARTICLES_DRAW_KEY),
+      pipelines.build(PARTICLES_PLACE_KEY),
     ]).then(() => undefined);
   }
 
@@ -339,8 +335,8 @@ class ParticlesEffect implements MatterEffect {
     return (
       PREPARE_ENTRIES.every((entry) => pipelines.getCompute(PREPARE_PROGRAM, entry) !== null) &&
       pipelines.getCompute(SIMULATE_PROGRAM, ADVANCE) !== null &&
-      pipelines.get(particlesDrawKey()) !== null &&
-      pipelines.get(particlesPlaceKey()) !== null
+      pipelines.get(PARTICLES_DRAW_KEY) !== null &&
+      pipelines.get(PARTICLES_PLACE_KEY) !== null
     );
   }
 
@@ -466,17 +462,21 @@ class ParticlesEffect implements MatterEffect {
 
   draw(pass: GPURenderPassEncoder, _t: number): void {
     const move = this.#prepared();
-    const draw = this.#pipelines.get(particlesDrawKey());
-    const place = this.#pipelines.get(particlesPlaceKey());
+    const draw = this.#pipelines.get(PARTICLES_DRAW_KEY);
+    const place = this.#pipelines.get(PARTICLES_PLACE_KEY);
     if (draw === null || place === null) {
       return;
     }
     // The colors first, tested against the cleared depth alone; then the depth.
-    for (const pipeline of [draw, place]) {
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, move.drawGroup);
-      pass.drawIndirect(move.shared.counts, DRAW_ARGUMENTS_OFFSET);
-    }
+    this.#drawWith(pass, draw, move);
+    this.#drawWith(pass, place, move);
+  }
+
+  /** One indirect draw of every particle of `move` with `pipeline`. */
+  #drawWith(pass: GPURenderPassEncoder, pipeline: GPURenderPipeline, move: PreparedMove): void {
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, move.drawGroup);
+    pass.drawIndirect(move.shared.counts, DRAW_ARGUMENTS_OFFSET);
   }
 
   cellMap(): GPUTexture | null {

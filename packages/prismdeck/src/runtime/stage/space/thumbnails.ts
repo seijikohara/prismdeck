@@ -169,36 +169,51 @@ export interface ThumbnailCard {
   readonly gradient: EffectColors;
 }
 
+/** Whether `live` holds step `step` of slide `slide`. */
+function isLive(live: readonly Position[], slide: number, step: number): boolean {
+  for (const card of live) {
+    if (card.slide === slide && card.step === step) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The cards of `space` that have a thumbnail in `set`, but `live` (a move's live cards), each
- * with its slide's gradient in `gradients` (slideGradient, one per slide).
+ * with its slide's gradient in `gradients` (slideGradient, one per slide). Appended to `into`,
+ * a new array when it is not given, which is returned.
  */
 export function thumbnailCards(
   set: Pick<ThumbnailSet, 'texture'>,
   space: DeckSpace,
   live: readonly Position[],
   gradients: readonly EffectColors[],
+  into: ThumbnailCard[] = [],
 ): ThumbnailCard[] {
-  const cards: ThumbnailCard[] = [];
-  space.cards.forEach((stack, slide) => {
-    stack.forEach((pose, step) => {
-      if (live.some((card) => card.slide === slide && card.step === step)) {
-        return;
+  const stacks = space.cards;
+  for (let slide = 0; slide < stacks.length; slide += 1) {
+    const stack = stacks[slide] ?? [];
+    for (let step = 0; step < stack.length; step += 1) {
+      const pose = stack[step];
+      if (pose === undefined || isLive(live, slide, step)) {
+        continue;
       }
       const texture = set.texture(slide, step);
       const gradient = gradients[slide];
       if (texture !== null && gradient !== undefined) {
-        cards.push({ pose, texture, gradient });
+        into.push({ pose, texture, gradient });
       }
-    });
-  });
-  return cards;
+    }
+  }
+  return into;
 }
 
 /**
  * `cards` as `camera` sees them, drawn over `box` (thumbnailFrame's quad), face and back at
  * `opacity`, the edge of each glowing with its gradient at `energy`, the move's energy; a card
- * out of view is left out.
+ * out of view is left out. Appended to `into`, a new array when it is not given, which is
+ * returned.
  */
 export function thumbnailDraws(
   camera: DeckCamera,
@@ -206,16 +221,16 @@ export function thumbnailDraws(
   box: Box,
   opacity: number,
   energy: number,
+  into: DrawnCard[] = [],
 ): DrawnCard[] {
-  const drawn: DrawnCard[] = [];
   for (const card of cards) {
     const view = viewCard(camera, card.pose, box);
     if (view !== null) {
       const glow = { strength: energy, gradient: card.gradient };
-      drawn.push({ view, face: card.texture, box, opacity, back: opacity, glow });
+      into.push({ view, face: card.texture, box, opacity, back: opacity, glow });
     }
   }
-  return drawn;
+  return into;
 }
 
 /** The GPU side of a capture, on the stage backend (`studio.ts`). */

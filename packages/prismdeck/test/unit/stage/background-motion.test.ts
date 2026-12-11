@@ -25,6 +25,9 @@ test('the buffer is half the device resolution with the ratio capped at 2', () =
   expect(backgroundBufferSize(1512, 982, 2)).toEqual({ width: 1512, height: 982 });
   expect(backgroundBufferSize(1001, 601, 1)).toEqual({ width: 501, height: 301 });
   expect(backgroundBufferSize(0, 0, 1)).toEqual({ width: 1, height: 1 });
+  const kept = { width: 0, height: 0 };
+  expect(backgroundBufferSize(1920, 1080, 1, kept)).toBe(kept);
+  expect(kept).toEqual({ width: 960, height: 540 });
 });
 
 test('an unknown ?bg= value falls back', () => {
@@ -59,6 +62,26 @@ test('the eased pointer follows its target at the rate of its time constant', ()
     CENTER.x + (corner.x - CENTER.x) * (1 - Math.exp(-1)),
     12,
   );
+});
+
+test('the eased pointer is written into the object a frame keeps', () => {
+  const kept = { x: CENTER.x, y: CENTER.y };
+  const moved = followPointer(kept, { x: 1, y: 0 }, 100, 100, kept);
+  expect(moved).toBe(kept);
+  expect(kept).toEqual(followPointer(CENTER, { x: 1, y: 0 }, 100, 100));
+});
+
+test('the motion moves one pointer object frame by frame', () => {
+  const motion = new BackgroundMotion();
+  const pointer = motion.pointer;
+  motion.pointTo({ x: 1, y: 0 });
+  motion.advance(1000);
+  motion.advance(1016);
+  expect(motion.pointer).toBe(pointer);
+  expect(pointer.x).toBeGreaterThan(CENTER.x);
+  motion.hold();
+  expect(motion.pointer).toBe(pointer);
+  expect(pointer).toEqual(CENTER);
 });
 
 test('the motion starts still: still time, centered pointer, no colors', () => {

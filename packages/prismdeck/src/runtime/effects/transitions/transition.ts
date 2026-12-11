@@ -24,7 +24,12 @@ import { hexToSrgb } from '../../stage/color.ts';
 import type { EffectColors } from '../../stage/hero-effects.ts';
 import type { TexelSize } from '../../stage/texels.ts';
 import { FULLSCREEN_VERTICES, linearClampSampler } from '../../stage/webgpu/common.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from '../../stage/webgpu/pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from '../../stage/webgpu/pipelines.ts';
 import FULLSCREEN from '../../stage/webgpu/shaders/fullscreen.wgsl?raw';
 import SHARED from '../../stage/webgpu/shaders/shared.wgsl?raw';
 import type { UniformRing } from '../../stage/webgpu/uniforms.ts';
@@ -197,9 +202,33 @@ export const TRANSITION_PROGRAMS: Readonly<Record<ScreenTransitionId, StageProgr
   'scanline-wipe': transitionProgram('scanline-wipe'),
 };
 
-/** The pipeline of transition `id` onto a target of `format`, replacing what it holds. */
+/** The keys of transition `id`, one per format. */
+function transitionKeys(id: ScreenTransitionId): (format: GPUTextureFormat) => PipelineKey {
+  return keyPerFormat((format) => ({
+    program: TRANSITION_PROGRAMS[id],
+    blend: 'replace',
+    format,
+    depth: null,
+  }));
+}
+
+const TRANSITION_KEYS: Readonly<
+  Record<ScreenTransitionId, (format: GPUTextureFormat) => PipelineKey>
+> = {
+  'neon-burn': transitionKeys('neon-burn'),
+  'pixel-disintegrate': transitionKeys('pixel-disintegrate'),
+  'glitch-slit': transitionKeys('glitch-slit'),
+  'page-curl': transitionKeys('page-curl'),
+  'liquid-ripple': transitionKeys('liquid-ripple'),
+  'scanline-wipe': transitionKeys('scanline-wipe'),
+};
+
+/**
+ * The pipeline of transition `id` onto a target of `format`, replacing what it holds: one key
+ * per pair, so a draw allocates none.
+ */
 function transitionKey(id: ScreenTransitionId, format: GPUTextureFormat): PipelineKey {
-  return { program: TRANSITION_PROGRAMS[id], blend: 'replace', format, depth: null };
+  return TRANSITION_KEYS[id](format);
 }
 
 /**

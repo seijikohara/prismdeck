@@ -503,11 +503,11 @@ describe('slideGradient', () => {
   });
 });
 
-/** A backend that notes the targets it makes and deletes, in order. */
+/** A backend that notes the targets it makes, readies as card faces and deletes, in order. */
 function maker() {
   const calls: string[] = [];
   let made = 0;
-  const backend: Pick<StageBackend, 'createTarget' | 'deleteTarget'> = {
+  const backend: Pick<StageBackend, 'createTarget' | 'deleteTarget' | 'prepareCards'> = {
     createTarget(size: TexelSize, options: TargetOptions = {}): Target {
       made += 1;
       const label = `target ${made}`;
@@ -519,6 +519,9 @@ function maker() {
     deleteTarget(target: Target): void {
       calls.push(`delete ${target.texture.label}`);
     },
+    prepareCards(faces: readonly Target[]): void {
+      calls.push(`ready ${faces.map(({ texture }) => texture.label).join(' and ')}`);
+    },
   };
   return { backend, calls };
 }
@@ -527,7 +530,7 @@ describe('CardTargets', () => {
   const SIZE: TexelSize = { width: 1056, height: 648 };
   const LARGER: TexelSize = { width: 2112, height: 1296 };
 
-  test('makes two mipmapped targets of the size asked for and keeps them for that size', () => {
+  test('makes two mipmapped targets of the size asked for, readies them as faces once, and keeps them for that size', () => {
     const { backend, calls } = maker();
     const targets = new CardTargets();
     const pair = targets.get(backend, SIZE);
@@ -535,6 +538,7 @@ describe('CardTargets', () => {
     expect(calls).toEqual([
       'create target 1 1056×648 mipmaps true',
       'create target 2 1056×648 mipmaps true',
+      'ready target 1 and target 2',
     ]);
   });
 
@@ -550,12 +554,13 @@ describe('CardTargets', () => {
       'delete target 2',
       'create target 3 2112×1296 mipmaps true',
       'create target 4 2112×1296 mipmaps true',
+      'ready target 3 and target 4',
     ]);
   });
 
   test('deletes both targets once on release, and forgets those of a lost device', () => {
     const { backend, calls } = maker();
-    const targets = new CardTargets({ mipmaps: false });
+    const targets = new CardTargets({ mipmaps: false, faces: false });
     targets.get(backend, SIZE);
     targets.release(backend);
     targets.release(backend);
@@ -568,5 +573,7 @@ describe('CardTargets', () => {
     ]);
     expect(calls.filter((call) => call.startsWith('create'))).toHaveLength(6);
     expect(calls.every((call) => !call.includes('mipmaps true'))).toBe(true);
+    // Targets that no card draws as its face are not readied as faces.
+    expect(calls.filter((call) => call.startsWith('ready'))).toEqual([]);
   });
 });

@@ -18,6 +18,12 @@ export interface PointerPosition {
   readonly y: number;
 }
 
+/** A pointer position that an eased pointer writes as it advances (followPointer). */
+export interface MutablePointer {
+  x: number;
+  y: number;
+}
+
 /** The pointer before it first moves, and in every still frame. */
 export const CENTER: PointerPosition = { x: 0.5, y: 0.5 };
 
@@ -27,17 +33,21 @@ const POINTER_SMOOTHING_MS = 900;
 /** The longest animation step of one frame, so the motion does not jump after a stall. */
 export const MAX_FRAME_STEP_MS = 100;
 
-/** The background target's size in texels: half the device resolution, the pixel ratio capped. */
+/**
+ * The background target's size in texels: half the device resolution, the pixel ratio capped.
+ * Written into `out` and returned, so a frame that keeps `out` allocates nothing; a new object
+ * without it.
+ */
 export function backgroundBufferSize(
   cssWidth: number,
   cssHeight: number,
   dpr: number,
+  out: { width: number; height: number } = { width: 0, height: 0 },
 ): { width: number; height: number } {
   const scale = Math.min(dpr, MAX_DEVICE_PIXEL_RATIO) * BACKGROUND_RESOLUTION_SCALE;
-  return {
-    width: Math.max(1, Math.round(cssWidth * scale)),
-    height: Math.max(1, Math.round(cssHeight * scale)),
-  };
+  out.width = Math.max(1, Math.round(cssWidth * scale));
+  out.height = Math.max(1, Math.round(cssHeight * scale));
+  return out;
 }
 
 /** Eased progress (0..1) of an accent blend `elapsedMs` after it started. */
@@ -48,26 +58,30 @@ export function accentMixProgress(elapsedMs: number): number {
 
 /**
  * `current` moved toward `target` for `elapsedMs` with time constant `timeConstantMs`, the
- * same distance at any frame rate.
+ * same distance at any frame rate. Written into `out` and returned; a new object without it.
+ * `out` may be `current` itself, so a pointer advanced frame by frame allocates nothing.
  */
 export function followPointer(
   current: PointerPosition,
   target: PointerPosition,
   elapsedMs: number,
   timeConstantMs: number = POINTER_SMOOTHING_MS,
+  out: MutablePointer = { x: 0, y: 0 },
 ): PointerPosition {
   const amount = 1 - Math.exp(-elapsedMs / timeConstantMs);
-  return {
-    x: current.x + (target.x - current.x) * amount,
-    y: current.y + (target.y - current.y) * amount,
-  };
+  const x = current.x + (target.x - current.x) * amount;
+  const y = current.y + (target.y - current.y) * amount;
+  out.x = x;
+  out.y = y;
+  return out;
 }
 
 /** The clock, the pointer and the colors of the background, advanced frame by frame. */
 export class BackgroundMotion {
   #timeMs = BACKGROUND_STILL_TIME_MS;
   #lastFrameMs: number | null = null;
-  #pointer: PointerPosition = CENTER;
+  /** The eased pointer, written in place as frames advance. */
+  readonly #pointer: MutablePointer = { x: CENTER.x, y: CENTER.y };
   #pointerTarget: PointerPosition = CENTER;
   /** The colors on screen when the current blend started, its target, and its start. */
   #from: AccentUniforms | null = null;
@@ -80,7 +94,7 @@ export class BackgroundMotion {
     return this.#timeMs;
   }
 
-  /** The eased pointer that the parallax follows. */
+  /** The eased pointer that the parallax follows: one object, which each advance moves. */
   get pointer(): PointerPosition {
     return this.#pointer;
   }
@@ -139,7 +153,7 @@ export class BackgroundMotion {
     const step = Math.min(Math.max(now - last, 0), MAX_FRAME_STEP_MS);
     this.#lastFrameMs = now;
     this.#timeMs += step;
-    this.#pointer = followPointer(this.#pointer, this.#pointerTarget, step);
+    followPointer(this.#pointer, this.#pointerTarget, step, POINTER_SMOOTHING_MS, this.#pointer);
     return step;
   }
 
@@ -151,7 +165,8 @@ export class BackgroundMotion {
   /** The still frame: BACKGROUND_STILL_TIME_MS, the centered pointer, the blend finished. */
   hold(): void {
     this.#timeMs = BACKGROUND_STILL_TIME_MS;
-    this.#pointer = CENTER;
+    this.#pointer.x = CENTER.x;
+    this.#pointer.y = CENTER.y;
     this.#from = this.#to;
     this.#lastFrameMs = null;
   }

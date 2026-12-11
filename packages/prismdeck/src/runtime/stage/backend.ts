@@ -153,7 +153,11 @@ export interface StageBackend {
    * a disposed backend, went with its device: deleting it does nothing.
    */
   deleteTarget(target: Target): void;
-  /** Records one frame into one command encoder and submits it once; draws nothing while lost. */
+  /**
+   * Records one frame into one command encoder and submits it once; draws nothing while lost.
+   * `record` gets the frame's recorder, which records only while `record` runs: the backend
+   * hands the same recorder to every frame.
+   */
   frame(record: (frame: FrameRecorder) => void): void;
   /**
    * Draws `background` in place of the background the backend was made with, as a deck update
@@ -190,6 +194,18 @@ export interface StageBackend {
    * while the device is lost and for a target it did not make.
    */
   prepareCards(faces: readonly Target[]): void;
+  /**
+   * Whether the cards' pipelines are built (`PassRecorder.cards`, the cards of
+   * `PassRecorder.effect`, `FrameRecorder.fadeBleed`), so that a frame that draws cards draws
+   * them all. They build after the still frame's, so the first slide waits for none of them;
+   * false until then and while the device is lost.
+   */
+  cardsReady(): boolean;
+  /**
+   * Resolves once the cards' pipelines of the device drawn with now are built, or their build
+   * failed, which goes to `onError`, or the still frame's build failed. Never rejects.
+   */
+  cardsBuilt(): Promise<void>;
   /** The page moves' effects. */
   readonly effects: EffectHost;
   /**
@@ -219,7 +235,8 @@ export interface StageBackend {
 export interface FrameRecorder {
   /**
    * One render pass over all of `target` (the canvas's current texture for 'canvas'), cleared
-   * to `load.clear` or kept. Never nested.
+   * to `load.clear` or kept. Never nested. `draw` gets the pass's recorder, which records only
+   * while `draw` runs: the backend hands the same recorder to every pass.
    */
   pass(
     target: Target | 'canvas',
@@ -289,13 +306,15 @@ export interface PassRecorder {
   background(timeMs: number, accent: AccentUniforms, pointer: PointerPosition): void;
   /**
    * Draws the keynote slab from its element's snapshot, blending over the target. Draws
-   * nothing while the element has no snapshot or the pipeline is not built yet.
+   * nothing while the element has no snapshot or the pipeline is not built yet. Reads `frame`
+   * during the call only: the stage writes one frame object draw after draw.
    */
   slab(frame: SlabFrame): void;
   /**
    * Adds the light of the monolith glyph's neon tube to the target. The glyph's distance field
    * is built from its snapshot once per upload, in a command buffer submitted before the
    * frame's. Draws nothing while the element has no snapshot or a pipeline is not built yet.
+   * Reads `frame` during the call only, as `slab`.
    */
   glyph(frame: GlyphFrame): void;
   /**
@@ -303,7 +322,8 @@ export interface PassRecorder {
    * target holds: the caller sorts them back to front (`byDepth`) and expands each card into
    * its draws (`cardDraws`). The pass's target is `css` CSS px. No face carries a `mask`: a
    * masked face belongs to an effect layer (`effect`). Draws nothing of a kind whose pipeline
-   * is not built yet.
+   * is not built yet. Reads `draws` during the call only: the stage refills one array frame
+   * after frame.
    */
   cards(draws: readonly CardDraw[], css: CssSize): void;
   /**
@@ -321,7 +341,7 @@ export interface PassRecorder {
    * and fades those that no particle carries off it or onto it (`effects/matter/cells.ts`
    * cellOpacity). Only into the canvas: a pass into a target throws, and so does a frame that
    * recorded no effect. Also throws while a pipeline it needs is not built, so the caller draws
-   * it only while `EffectHost.ready` is true.
+   * it only while `EffectHost.ready` is true. Reads `draws` during the call only, as `cards`.
    */
   effect(tone: number, draws: readonly CardDraw[], css: CssSize): void;
 }

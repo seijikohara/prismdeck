@@ -29,7 +29,12 @@ import {
   slabTransform,
 } from '../hero-effects.ts';
 import { FULLSCREEN_VERTICES, QUAD_VERTICES, TRANSPARENT, linearClampSampler } from './common.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from './pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from './pipelines.ts';
 import FULLSCREEN from './shaders/fullscreen.wgsl?raw';
 import FIELD from './shaders/glyph-field.wgsl?raw';
 import GLYPH from './shaders/hero-glyph.wgsl?raw';
@@ -149,15 +154,24 @@ const FIELD_PROGRAM: StageProgram = {
   groups: () => textureGroups(FIELD_UNIFORM_BYTES, fragmentOnly),
 };
 
-/** The pipeline that draws the slab 'over' a target of `format`. */
-export function slabKey(format: GPUTextureFormat): PipelineKey {
-  return { program: SLAB_PROGRAM, blend: 'over', format, depth: null };
-}
+/** The pipeline that draws the slab 'over' a target of `format`: one key per format. */
+export const slabKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: SLAB_PROGRAM,
+  blend: 'over',
+  format,
+  depth: null,
+}));
 
-/** The pipeline that adds the glyph's light to a target of `format`; its alpha is 0. */
-export function glyphKey(format: GPUTextureFormat): PipelineKey {
-  return { program: GLYPH_PROGRAM, blend: 'additive', format, depth: null };
-}
+/**
+ * The pipeline that adds the glyph's light to a target of `format`; its alpha is 0. One key per
+ * format.
+ */
+export const glyphKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: GLYPH_PROGRAM,
+  blend: 'additive',
+  format,
+  depth: null,
+}));
 
 /** The pipeline of both field passes: each writes a whole field texture, unblended. */
 export const GLYPH_FIELD_KEY: PipelineKey = {
@@ -203,7 +217,10 @@ export class HeroPass {
   readonly #samplers: FrameSamplers;
   /** Made again as the ring grows. */
   #groups: FrameGroups;
-  /** A snapshot's group for the slab, made on its first draw and kept as long as it lives. */
+  /**
+   * A snapshot's group for the slab, made as the snapshot is prepared (on its first draw
+   * otherwise) and kept as long as it lives.
+   */
   readonly #snapshotGroups = new WeakMap<GPUTexture, GPUBindGroup>();
   /** The blocks of the draw being recorded; `writeBuffer` copies each at once. */
   readonly #slabBlock = new Float32Array(SLAB_UNIFORM_BYTES / FLOAT_BYTES);
@@ -329,6 +346,15 @@ export class HeroPass {
     pass.setBindGroup(1, field.fieldGroup);
     pass.draw(QUAD_VERTICES);
     return true;
+  }
+
+  /**
+   * Makes the bind group the slab reads the snapshot `texture` through, so no frame that draws
+   * the slab from it makes one. The backend prepares every snapshot as it is copied, whichever
+   * element it shows.
+   */
+  prepare(texture: GPUTexture): void {
+    this.#snapshotGroupOf(texture);
   }
 
   /** The bind groups of the ring's buffer as it is now. */

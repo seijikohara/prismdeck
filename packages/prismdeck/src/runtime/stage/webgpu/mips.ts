@@ -4,7 +4,12 @@
  * pass per level, into the command encoder it is given.
  */
 import { FULLSCREEN_VERTICES, TRANSPARENT, linearClampSampler } from './common.ts';
-import type { PipelineCache, PipelineKey, StageProgram } from './pipelines.ts';
+import {
+  type PipelineCache,
+  type PipelineKey,
+  type StageProgram,
+  keyPerFormat,
+} from './pipelines.ts';
 import FULLSCREEN from './shaders/fullscreen.wgsl?raw';
 import MIPS from './shaders/mips.wgsl?raw';
 
@@ -22,17 +27,38 @@ export const MIPS_PROGRAM: StageProgram = {
   ],
 };
 
-/** The pipeline that draws a level of a texture of `format`; every texel is written, unblended. */
-export function mipsKey(format: GPUTextureFormat): PipelineKey {
-  return { program: MIPS_PROGRAM, blend: 'replace', format, depth: null };
-}
+/**
+ * The pipeline that draws a level of a texture of `format`; every texel is written, unblended.
+ * One key per format.
+ */
+export const mipsKey: (format: GPUTextureFormat) => PipelineKey = keyPerFormat((format) => ({
+  program: MIPS_PROGRAM,
+  blend: 'replace',
+  format,
+  depth: null,
+}));
 
-/** What MipGenerator keeps of a texture: a view of each level, and a group reading each. */
+/**
+ * What MipGenerator keeps of a texture: a view of each level, a group reading each, and the
+ * pass that draws each level, so a chain filled every frame allocates no descriptor.
+ */
 interface Chain {
   readonly levels: readonly GPUTextureView[];
   /** `groups[i]` reads level i, to draw level i + 1. */
   readonly groups: readonly GPUBindGroup[];
+  /** `passes[i]` draws level i + 1. */
+  readonly passes: readonly GPURenderPassDescriptor[];
+  /** `timed[i]` draws level i + 1 timed: made on its first timed pass, its writes set each time. */
+  readonly timed: TimedPass[];
 }
+
+/** A pass that draws a level, timed by the timestamp writes set on it before it begins. */
+interface TimedPass extends GPURenderPassDescriptor {
+  timestampWrites: GPURenderPassTimestampWrites;
+}
+
+/** The label of each pass that draws a level. */
+const LEVEL_PASS_LABEL = 'prismdeck mip level';
 
 /** Fills the mip chain of a texture made with every level, by one pass per level. */
 export class MipGenerator {
@@ -68,17 +94,18 @@ export class MipGenerator {
     }
     const chain = this.#chainOf(texture);
     for (let level = 1; level < texture.mipLevelCount; level += 1) {
-      const view = chain.levels[level];
+      const descriptor = chain.passes[level - 1];
       const group = chain.groups[level - 1];
-      if (view === undefined || group === undefined) {
+      if (descriptor === undefined || group === undefined) {
         throw new RangeError(`${texture.label} has no mip level ${level}`);
       }
       const timestampWrites = timestamps?.();
-      const pass = encoder.beginRenderPass({
-        label: 'prismdeck mip level',
-        colorAttachments: [{ view, loadOp: 'clear', clearValue: TRANSPARENT, storeOp: 'store' }],
-        ...(timestampWrites === undefined ? {} : { timestampWrites }),
-      });
+      let timed: TimedPass | undefined;
+      if (timestampWrites !== undefined) {
+        timed = chain.timed[level - 1] ??= { ...descriptor, timestampWrites };
+        timed.timestampWrites = timestampWrites;
+      }
+      const pass = encoder.beginRenderPass(timed ?? descriptor);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
       pass.draw(FULLSCREEN_VERTICES);
@@ -115,7 +142,11 @@ export class MipGenerator {
         ],
       }),
     );
-    const chain = { levels, groups };
+    const passes = levels.slice(1).map((view): GPURenderPassDescriptor => ({
+      label: LEVEL_PASS_LABEL,
+      colorAttachments: [{ view, loadOp: 'clear', clearValue: TRANSPARENT, storeOp: 'store' }],
+    }));
+    const chain = { levels, groups, passes, timed: [] };
     this.#chains.set(texture, chain);
     return chain;
   }

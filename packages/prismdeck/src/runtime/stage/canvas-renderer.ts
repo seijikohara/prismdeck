@@ -12,7 +12,15 @@
  * which discards the stale per-point hit-test results Chrome 158 keeps. A new slide shows
  * once every drawable of it has been painted and uploaded; the first slide also waits for the
  * web fonts, then requests paints until one reports no changed element. Once the first slide
- * shows, the font subsets of every character of the deck load, then thumbnails are captured.
+ * shows, the font subsets of every character of the deck load, then thumbnails are captured,
+ * once the backend has built the cards' pipelines too. Those build after the first slide
+ * shows, and a move or the overview asked for meanwhile waits for them.
+ *
+ * A frame reuses what it hands on: the arrays of its cards and draws, refilled and sorted in
+ * place, the frames of the hero effects and the eased pointer, written in place, and bound
+ * callbacks for its passes, so the frames' own code allocates no array or callback. The poses
+ * of a move's camera, the cards' views and draws and a blend of colors are still made frame by
+ * frame.
  *
  * Every step card of every slide stands in one 3D space (`space/arrangement.ts`), and a change
  * of view moves the camera from one card to the other (`space/flight-controller.ts`): within a
@@ -90,6 +98,7 @@ import type {
 import {
   BackgroundMotion,
   CENTER,
+  type MutablePointer,
   type PointerPosition,
   backgroundBufferSize,
   followPointer,
@@ -104,7 +113,13 @@ import {
   MAX_DEVICE_PIXEL_RATIO,
 } from './constants.ts';
 import { FallbackRequested } from './failover-renderer.ts';
-import { type EffectColors, neonFlicker, slabPose } from './hero-effects.ts';
+import {
+  type EffectColors,
+  type MutableSlabPose,
+  type SlabPose,
+  neonFlicker,
+  slabPose,
+} from './hero-effects.ts';
 import { PageLayer } from './page-layer.ts';
 import { type DeckSpace, arrange } from './space/arrangement.ts';
 import {
@@ -114,8 +129,11 @@ import {
   CardTargets,
   type DeckCamera,
   type DrawnCard,
+  type LiveFaces,
+  type LiveGradients,
+  type LivePoses,
+  appendCardDraws,
   byDepth,
-  cardDraws,
   cardFrame,
   deckCamera,
   deckCameraStorage,
@@ -136,6 +154,7 @@ import type { Pose } from './space/math.ts';
 import { studioOf } from './space/studio.ts';
 import {
   type CardComposer,
+  type ThumbnailCard,
   type ThumbnailStudio,
   Thumbnails,
   thumbnailCards,
@@ -230,6 +249,11 @@ const NEXT_FRAME_TIMEOUT_MS = 1500;
 const FIRST_REVEAL_FONTS_TIMEOUT_MS = 2500;
 /** Longest wait for web fonts still loading before a move starts. */
 const TRANSITION_FONTS_TIMEOUT_MS = 1000;
+/**
+ * Longest wait of a move or the overview for the cards' pipelines, which build after the first
+ * slide shows; afterwards it goes on, and its cards draw once they are built.
+ */
+const CARD_PIPELINES_TIMEOUT_MS = 5000;
 /** Time constant of the slab's turn toward the pointer: faster than the background's parallax. */
 const SLAB_POINTER_SMOOTHING_MS = 260;
 /**
@@ -362,6 +386,9 @@ interface RunningMove {
   readonly to: MoveEnd | null;
   readonly fromPose: Pose;
   readonly toPose: Pose;
+  /** The poses and the gradients of both live cards of a move between cards; null otherwise. */
+  readonly livePoses: LivePoses | null;
+  readonly liveGradients: LiveGradients | null;
   readonly seed: number;
   /** The deck's overview camera as the move started. */
   readonly overview: Pose;
@@ -405,11 +432,6 @@ function ignitionLevel(t: number, durationMs: number): number {
   return neonFlicker((t - GLYPH_IGNITION_SHARE) * durationMs);
 }
 
-/** The draws of `cards`, back to front (byDepth), each as cardDraws lists it. */
-function drawsOf(cards: readonly DrawnCard[]): CardDraw[] {
-  return cards.toSorted(byDepth).flatMap(cardDraws);
-}
-
 /**
  * The box of the hero element of `layer` in canvas CSS px, and the frame unit, or null without
  * a hero. Measured from the hero's parent, which is not drawable, and the used values of their
@@ -450,14 +472,74 @@ function measureHero(layer: PageLayer, canvas: HTMLCanvasElement, css: CssSize):
   };
 }
 
-/** The pointer's offset from the stage's center, −1..1 per axis, which lights the slab's rim. */
-function lightOf(pointer: PointerPosition): { readonly x: number; readonly y: number } {
-  return { x: (pointer.x - CENTER.x) / CENTER.x, y: (pointer.y - CENTER.y) / CENTER.y };
+/**
+ * Writes into `out` the pointer's offset from the stage's center, −1..1 per axis, which lights
+ * the slab's rim.
+ */
+function writeLight(pointer: PointerPosition, out: MutablePointer): void {
+  out.x = (pointer.x - CENTER.x) / CENTER.x;
+  out.y = (pointer.y - CENTER.y) / CENTER.y;
 }
 
-/** `box` moved by (`dx`, `dy`). */
-function moved(box: Box, dx: number, dy: number): Box {
-  return dx === 0 && dy === 0 ? box : { ...box, x: box.x + dx, y: box.y + dy };
+/** A box that a frame writes in place. */
+interface MutableBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** `box` moved by (`dx`, `dy`): `box` itself when it does not move, else written into `out`. */
+function moved(box: Box, dx: number, dy: number, out: MutableBox): Box {
+  if (dx === 0 && dy === 0) {
+    return box;
+  }
+  out.x = box.x + dx;
+  out.y = box.y + dy;
+  out.width = box.width;
+  out.height = box.height;
+  return out;
+}
+
+/** A step card of the deck, which a frame writes in place. */
+interface MutablePosition {
+  slide: number;
+  step: number;
+}
+
+/** Writes step `step` of slide `slide` into `out`, and returns it. */
+function livePosition(out: MutablePosition, slide: number, step: number): MutablePosition {
+  out.slide = slide;
+  out.step = step;
+  return out;
+}
+
+/** How a move is going, which a frame writes in place (FlightState). */
+interface MutableFlightState {
+  travel: number;
+  energy: number;
+}
+
+/** A frame of the keynote slab, which a draw writes in place (SlabFrame). */
+interface MutableSlabFrame {
+  element: Element;
+  box: Box;
+  unitPx: number;
+  readonly pose: SlabPose;
+  readonly light: PointerPosition;
+  colors: EffectColors;
+  timeMs: number;
+  canvas: CssSize;
+}
+
+/** A frame of the monolith glyph, which a draw writes in place (GlyphFrame). */
+interface MutableGlyphFrame {
+  element: Element;
+  box: Box;
+  unitPx: number;
+  colors: EffectColors;
+  level: number;
+  canvas: CssSize;
 }
 
 /** Creates the canvas renderer; `mountDeck` uses it for the canvas mode by default. */
@@ -485,7 +567,7 @@ export class CanvasRenderer implements Renderer {
   #backgroundId: BackgroundId;
   readonly #cardTargets = new CardTargets();
   /** The targets of a screen-space move's two views, read at one texel per pixel. */
-  readonly #viewTargets = new CardTargets({ mipmaps: false });
+  readonly #viewTargets = new CardTargets({ mipmaps: false, faces: false });
   /** The storage every frame's camera is made on. */
   readonly #cameraStorage = deckCameraStorage();
   #deck: DeckData;
@@ -510,6 +592,8 @@ export class CanvasRenderer implements Renderer {
   #thumbnailBox: Box | null = null;
   /** The background's half-resolution target. */
   #backgroundTarget: Target | null = null;
+  /** The size the background's target has to have, written frame by frame. */
+  readonly #backgroundSize = { width: 0, height: 0 };
   #current: StageSlide | null = null;
   /** A slide being prepared: in the canvas, not shown until it has been painted. */
   #incoming: StageSlide | null = null;
@@ -555,7 +639,35 @@ export class CanvasRenderer implements Renderer {
   #frameTransitionUniforms: Float32Array | null = null;
   /** The block every frame of a screen-space move writes its uniforms into. */
   readonly #transitionUniformBlock = new Float32Array(TRANSITION_UNIFORM_FLOATS);
-  #slabPointer: PointerPosition = CENTER;
+  /** The eased pointer the slab turns toward, written in place frame by frame. */
+  readonly #slabPointer: MutablePointer = { x: CENTER.x, y: CENTER.y };
+  /** The slab's pose and light, and the frames of the hero effects, written draw after draw. */
+  readonly #slabPose: MutableSlabPose = { x: 0, y: 0 };
+  readonly #slabLight: MutablePointer = { x: 0, y: 0 };
+  #slabFrame: MutableSlabFrame | null = null;
+  #glyphFrame: MutableGlyphFrame | null = null;
+  /** The hero's box and the stage rectangle moved by a card target's bleed (#drawSlide). */
+  readonly #movedHero: MutableBox = { x: 0, y: 0, width: 0, height: 0 };
+  readonly #movedStage: MutableBox = { x: 0, y: 0, width: 0, height: 0 };
+  /**
+   * The cards of the frame being recorded, its draws back to front, the thumbnails it draws and
+   * the live cards it leaves out of them: arrays refilled frame after frame.
+   */
+  readonly #frameCardList: DrawnCard[] = [];
+  readonly #frameDrawList: CardDraw[] = [];
+  readonly #thumbnailList: ThumbnailCard[] = [];
+  readonly #liveList: MutablePosition[] = [];
+  readonly #liveFrom: MutablePosition = { slide: 0, step: 0 };
+  readonly #liveTo: MutablePosition = { slide: 0, step: 0 };
+  /** How the running move is going, written frame by frame. */
+  readonly #flightState: MutableFlightState = { travel: 0, energy: 0 };
+  /** The faces of the live cards' targets `#facesTargets`, made again for other targets. */
+  #faces: LiveFaces | null = null;
+  #facesTargets: CardTargetPair | null = null;
+  /** The card #drawComposedCard composes, the layout of its target and its glyph's level. */
+  #composeEnd: MoveEnd | null = null;
+  #composeFrame: CardFrame | null = null;
+  #composeGlyphLevel = FULL_GLYPH_LEVEL;
   /** When the current slide showed; its glyph flickers on from then. */
   #presentedAtMs = 0;
   #lost = false;
@@ -626,9 +738,13 @@ export class CanvasRenderer implements Renderer {
    * Moves to `view`: the move follows from the views (a variant change that a page change
    * replaced moves to the other slide), and a `jump` takes the destination slide's effect
    * between adjacent slides too (`moveForStep`). Resolves once `view` shows at rest. Shows it
-   * at once when the stage cannot animate.
+   * at once when the stage cannot animate. Waits first while the cards' pipelines still build
+   * after the first slide showed (#cardsBuilt).
    */
   async show(view: ViewState, kind: TransitionKind): Promise<void> {
+    if (this.#awaitsCards()) {
+      await this.#cardsBuilt();
+    }
     this.#flights.finish();
     if (this.#overview) {
       await this.setOverview(false, view);
@@ -680,9 +796,12 @@ export class CanvasRenderer implements Renderer {
   /**
    * Flies out from the card shown to the overview (`on`), or back in to it, or straight to the
    * card of `leaveTo`. Changes at once when the stage cannot animate. Resolves once the camera
-   * rests.
+   * rests. Waits first while the cards' pipelines still build, as `show` does.
    */
   async setOverview(on: boolean, leaveTo?: ViewState): Promise<void> {
+    if (this.#awaitsCards()) {
+      await this.#cardsBuilt();
+    }
     this.#flights.finish();
     const current = this.#current;
     if (on) {
@@ -827,16 +946,26 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * The view the stage rests on, in the overview too, for the thumbnails; null while anything
-   * moves, is prepared or cannot draw.
+   * moves, is prepared or cannot draw, the cards' pipelines included: a thumbnail composed
+   * before the card bleed's pipeline is built would keep its target's edge unfaded.
    */
   readonly #restingView = (): ViewState | null => {
     const current = this.#current;
+    const backend = this.#usable();
     return current === null ||
       this.#move !== null ||
       this.#incoming !== null ||
-      this.#usable() === null
+      backend === null ||
+      !backend.cardsReady()
       ? null
       : this.#viewOf(current);
+  };
+
+  /** Lets the thumbnails be captured once the cards' pipelines are built (#restingView). */
+  readonly #onCardsBuilt = (): void => {
+    if (!this.#disposed && !this.#failed) {
+      this.#thumbnails.wake();
+    }
   };
 
   #viewportTooSmall(): boolean {
@@ -884,6 +1013,7 @@ export class CanvasRenderer implements Renderer {
     view.document.addEventListener('visibilitychange', this.#onVisibilityChange);
     view.addEventListener('resize', this.#onViewportResize);
     view.addEventListener('pointermove', this.#onPointerMove, POINTER_LISTENER);
+    backend.cardsBuilt().then(this.#onCardsBuilt, noop);
     this.#requestFrame();
   }
 
@@ -1142,6 +1272,26 @@ export class CanvasRenderer implements Renderer {
 
   // ---------- Waits ----------
 
+  /**
+   * Whether a move or the overview would wait for the cards' pipelines: they still build after
+   * the first slide showed. Never before the first slide, which waits for none of them.
+   */
+  #awaitsCards(): boolean {
+    const backend = this.#usable();
+    return this.#current !== null && backend !== null && !backend.cardsReady();
+  }
+
+  /**
+   * Waits until the cards' pipelines are built, up to CARD_PIPELINES_TIMEOUT_MS, or until the
+   * stage stops.
+   */
+  async #cardsBuilt(): Promise<void> {
+    const backend = this.#usable();
+    if (backend !== null) {
+      await this.#waitFor(backend.cardsBuilt(), CARD_PIPELINES_TIMEOUT_MS);
+    }
+  }
+
   /** Whether `paint` events can arrive: none come while the document is hidden. */
   #canPaint(): boolean {
     return !this.#disposed && this.#canvas !== null && !this.#view.document.hidden;
@@ -1235,9 +1385,14 @@ export class CanvasRenderer implements Renderer {
 
   /** Step `step` of `slide` as one end of a move. */
   #end(slide: StageSlide, step: number): MoveEnd {
+    return { slide, step, pose: this.#poseOf(slide, step) };
+  }
+
+  /** Where step `step` of `slide` stands in the deck's space. */
+  #poseOf(slide: StageSlide, step: number): Pose {
     const space = this.#deckSpace();
     const stack = space.cards[slide.layer.slide.index];
-    return { slide, step, pose: stack?.[step] ?? stack?.[0] ?? space.overview };
+    return stack?.[step] ?? stack?.[0] ?? space.overview;
   }
 
   /** The layout of the live cards' targets: the backing store's density, capped for moves. */
@@ -1298,13 +1453,14 @@ export class CanvasRenderer implements Renderer {
     try {
       screen = this.#readyScreenMove(backend, id, from, to);
       if (screen === null) {
+        // Made and readied as card faces (CardTargets) before the move's first frame.
         const targets = this.#cardTargets.get(backend, this.#liveCardFrame().target);
-        backend.prepareCards([targets.from, targets.to]);
         effect = this.#readyEffect(backend, id, from, to, targets, seed, space.overview);
       }
     } catch (error) {
       failure = { error };
     }
+    const between = from !== null && to !== null;
     this.#move = {
       id,
       camera: screen === null ? cameraMoveOf(id) : id,
@@ -1314,6 +1470,8 @@ export class CanvasRenderer implements Renderer {
       to,
       fromPose,
       toPose,
+      livePoses: between ? { from: fromPose, to: toPose } : null,
+      liveGradients: between ? { from: from.slide.gradient, to: to.slide.gradient } : null,
       seed,
       overview: space.overview,
       durationMs: moveDurationMs(id),
@@ -1722,6 +1880,7 @@ export class CanvasRenderer implements Renderer {
     canvas.requestPaint();
     this.#requestFrame();
     this.#thumbnails.wake();
+    this.#backend?.cardsBuilt().then(this.#onCardsBuilt, noop);
   }
 
   readonly #onBackendError = (error: unknown): void => {
@@ -1815,11 +1974,12 @@ export class CanvasRenderer implements Renderer {
     this.#inFrame = true;
     try {
       const step = this.#background.advance(now);
-      this.#slabPointer = followPointer(
+      followPointer(
         this.#slabPointer,
         this.#background.pointerTarget,
         step,
         SLAB_POINTER_SMOOTHING_MS,
+        this.#slabPointer,
       );
       if (this.#move !== null) {
         // The frame that reaches a move's end takes over its destination (#takeOver).
@@ -1917,50 +2077,73 @@ export class CanvasRenderer implements Renderer {
     }
     const travel = smootherstep(t);
     const camera = deckCamera(this.#cameraPose(move, sample), css, this.#cameraStorage);
-    const faces = { from: targets.from.texture, to: targets.to.texture };
-    let cards: DrawnCard[] = [];
+    const faces = this.#facesOf(targets);
+    const cards = this.#frameCardList;
+    cards.length = 0;
     if (from !== null && to !== null) {
-      cards =
-        move.id === 'card-flip'
-          ? turnedCard(
-              camera,
-              cardFlipFaces(from.pose, t, css),
-              card,
-              faces,
-              energy,
-              to.slide.gradient,
-            )
-          : liveCards(
-              camera,
-              { from: from.pose, to: to.pose },
-              card,
-              faces,
-              { travel, energy },
-              { from: from.slide.gradient, to: to.slide.gradient },
-              effect,
-            );
+      if (move.id === 'card-flip') {
+        turnedCard(
+          camera,
+          cardFlipFaces(from.pose, t, css),
+          card,
+          faces,
+          energy,
+          to.slide.gradient,
+          cards,
+        );
+      } else if (move.livePoses !== null && move.liveGradients !== null) {
+        const state = this.#flightState;
+        state.travel = travel;
+        state.energy = energy;
+        liveCards(camera, move.livePoses, card, faces, state, move.liveGradients, effect, cards);
+      }
     } else if (from !== null) {
-      cards = overviewLiveCard(camera, from.pose, card, faces.from, energy, from.slide.gradient);
+      overviewLiveCard(camera, from.pose, card, faces.from, energy, from.slide.gradient, cards);
     } else if (to !== null) {
-      cards = overviewLiveCard(camera, to.pose, card, faces.to, energy, to.slide.gradient);
+      overviewLiveCard(camera, to.pose, card, faces.to, energy, to.slide.gradient, cards);
     }
     const others = drawsOtherCards(move.camera) ? otherCardsOpacity(move.id, t, energy) : 0;
     if (others > 0) {
-      const live: Position[] = [];
-      for (const end of [from, to]) {
-        if (end !== null) {
-          live.push({ slide: end.slide.layer.slide.index, step: end.step });
-        }
+      const live = this.#liveList;
+      live.length = 0;
+      if (from !== null) {
+        live.push(livePosition(this.#liveFrom, from.slide.layer.slide.index, from.step));
       }
-      cards.push(...this.#thumbnailsSeen(camera, live, others, energy));
+      if (to !== null) {
+        live.push(livePosition(this.#liveTo, to.slide.layer.slide.index, to.step));
+      }
+      this.#appendThumbnailsSeen(camera, live, others, energy, cards);
     }
     const accent =
       move.accents === null
         ? this.#background.accentAt(this.#frameNow)
         : mixAccentUniforms(move.accents.from, move.accents.to, travel);
     this.#frameTone = effect ? toneWeight(t) : null;
-    this.#recordCanvas(frame, backend, accent, drawsOf(cards));
+    this.#recordCanvas(frame, backend, accent, this.#drawsOf(cards));
     this.#frameTone = null;
+  }
+
+  /** The faces of the live cards' `targets`, made once per pair of targets. */
+  #facesOf(targets: CardTargetPair): LiveFaces {
+    if (this.#facesTargets !== targets || this.#faces === null) {
+      this.#faces = { from: targets.from.texture, to: targets.to.texture };
+      this.#facesTargets = targets;
+    }
+    return this.#faces;
+  }
+
+  /**
+   * The draws of `cards`, back to front (byDepth), each as cardDraws lists it: `cards` sorted in
+   * place, and the draws in an array refilled frame after frame.
+   */
+  #drawsOf(cards: DrawnCard[]): CardDraw[] {
+    cards.sort(byDepth);
+    const draws = this.#frameDrawList;
+    draws.length = 0;
+    for (const card of cards) {
+      appendCardDraws(card, draws);
+    }
+    return draws;
   }
 
   /**
@@ -2062,42 +2245,52 @@ export class CanvasRenderer implements Renderer {
   #recordOverview(frame: FrameRecorder, backend: StageBackend): void {
     const css = this.#css;
     const camera = deckCamera(this.#deckSpace().overview, css, this.#cameraStorage);
-    const cards: DrawnCard[] = [];
-    const live: Position[] = [];
+    const cards = this.#frameCardList;
+    cards.length = 0;
+    const live = this.#liveList;
+    live.length = 0;
     const current = this.#current;
     if (current !== null) {
       const card = this.#liveCardFrame();
       const targets = this.#cardTargets.get(backend, card.target);
-      const end = this.#end(current, current.layer.step);
+      const { step } = current.layer;
       if (this.#overviewCard !== targets.from) {
+        const end = this.#end(current, step);
         this.#composeCard(frame, targets.from, card, end, this.#glyphLevel(this.#frameNow));
         this.#overviewCard = targets.from;
       }
-      cards.push(
-        ...overviewLiveCard(
-          camera,
-          end.pose,
-          card,
-          targets.from.texture,
-          REST_ENERGY,
-          current.gradient,
-        ),
+      overviewLiveCard(
+        camera,
+        this.#poseOf(current, step),
+        card,
+        targets.from.texture,
+        REST_ENERGY,
+        current.gradient,
+        cards,
       );
-      live.push({ slide: current.layer.slide.index, step: end.step });
+      live.push(livePosition(this.#liveFrom, current.layer.slide.index, step));
     }
-    cards.push(...this.#thumbnailsSeen(camera, live, OVERVIEW_OPACITY, REST_ENERGY));
-    this.#recordCanvas(frame, backend, this.#background.accentAt(this.#frameNow), drawsOf(cards));
+    this.#appendThumbnailsSeen(camera, live, OVERVIEW_OPACITY, REST_ENERGY, cards);
+    this.#recordCanvas(
+      frame,
+      backend,
+      this.#background.accentAt(this.#frameNow),
+      this.#drawsOf(cards),
+    );
   }
 
-  /** The cards with a thumbnail, but `live`, as `camera` sees them. */
-  #thumbnailsSeen(
+  /** Appends to `into` the cards with a thumbnail, but `live`, as `camera` sees them. */
+  #appendThumbnailsSeen(
     camera: DeckCamera,
     live: readonly Position[],
     opacity: number,
     energy: number,
-  ): DrawnCard[] {
-    const cards = thumbnailCards(this.#thumbnails, this.#deckSpace(), live, this.#gradients);
-    return thumbnailDraws(camera, cards, this.#thumbnailQuad(), opacity, energy);
+    into: DrawnCard[],
+  ): void {
+    const cards = this.#thumbnailList;
+    cards.length = 0;
+    thumbnailCards(this.#thumbnails, this.#deckSpace(), live, this.#gradients, cards);
+    thumbnailDraws(camera, cards, this.#thumbnailQuad(), opacity, energy, into);
   }
 
   /**
@@ -2166,7 +2359,7 @@ export class CanvasRenderer implements Renderer {
   #backgroundTargetOf(backend: StageBackend): Target {
     const css = this.#css;
     const density = css.width > 0 ? this.#backing.width / css.width : 1;
-    const size = backgroundBufferSize(css.width, css.height, density);
+    const size = backgroundBufferSize(css.width, css.height, density, this.#backgroundSize);
     const target = this.#backgroundTarget;
     if (target !== null && target.width === size.width && target.height === size.height) {
       return target;
@@ -2189,13 +2382,38 @@ export class CanvasRenderer implements Renderer {
     end: MoveEnd,
     glyphLevel: number,
   ): void {
-    const { slide, step } = end;
-    frame.pass(target, CLEAR_TRANSPARENT, (pass) => {
-      this.#drawSlide(pass, slide.layer, step, slide.hero, slide.gradient, card, null, glyphLevel);
-    });
+    this.#composeEnd = end;
+    this.#composeFrame = card;
+    this.#composeGlyphLevel = glyphLevel;
+    try {
+      frame.pass(target, CLEAR_TRANSPARENT, this.#drawComposedCard);
+    } finally {
+      this.#composeEnd = null;
+      this.#composeFrame = null;
+    }
     frame.fadeBleed(target, card);
     frame.generateMips(target);
   }
+
+  /** Draws the card #composeCard composes into its target's pass. */
+  readonly #drawComposedCard = (pass: PassRecorder): void => {
+    const end = this.#composeEnd;
+    const card = this.#composeFrame;
+    if (end === null || card === null) {
+      return;
+    }
+    const { slide, step } = end;
+    this.#drawSlide(
+      pass,
+      slide.layer,
+      step,
+      slide.hero,
+      slide.gradient,
+      card,
+      null,
+      this.#composeGlyphLevel,
+    );
+  };
 
   /** Composes a thumbnail as the still frame shows its card: the slab at rest, the glyph lit. */
   readonly #composeThumbnail: CardComposer = (pass, layer, step, frame) => {
@@ -2236,21 +2454,31 @@ export class CanvasRenderer implements Renderer {
     const element = layer.hero;
     // The one condition under which a frame draws a hero, and so builds a glyph's field.
     if (step === HERO_STEP && element !== null && hero !== null) {
-      const box = moved(hero.box, dx, dy);
+      const box = moved(hero.box, dx, dy, this.#movedHero);
       if (layer.variant === 'keynote') {
         const pointer = look?.pointer ?? this.#slabPointer;
-        pass.slab({
+        slabPose(pointer, this.#slabPose);
+        writeLight(pointer, this.#slabLight);
+        const timeMs = look?.timeMs ?? this.#background.timeMs;
+        const frame = (this.#slabFrame ??= {
           element,
           box,
           unitPx: hero.unitPx,
-          pose: slabPose(pointer),
-          light: lightOf(pointer),
+          pose: this.#slabPose,
+          light: this.#slabLight,
           colors: gradient,
-          timeMs: look?.timeMs ?? this.#background.timeMs,
+          timeMs,
           canvas: css,
         });
+        frame.element = element;
+        frame.box = box;
+        frame.unitPx = hero.unitPx;
+        frame.colors = gradient;
+        frame.timeMs = timeMs;
+        frame.canvas = css;
+        pass.slab(frame);
       } else {
-        pass.glyph({
+        const frame = (this.#glyphFrame ??= {
           element,
           box,
           unitPx: hero.unitPx,
@@ -2258,13 +2486,21 @@ export class CanvasRenderer implements Renderer {
           level: glyphLevel,
           canvas: css,
         });
+        frame.element = element;
+        frame.box = box;
+        frame.unitPx = hero.unitPx;
+        frame.colors = gradient;
+        frame.level = glyphLevel;
+        frame.canvas = css;
+        pass.glyph(frame);
       }
     }
     const stepElement = layer.steps[step];
     const snapshot =
       stepElement === undefined ? null : (this.#backend?.store.snapshot(stepElement) ?? null);
     if (snapshot !== null) {
-      pass.composite(snapshot.texture, moved(this.#stageBox, dx, dy), snapshot.extent, css);
+      const box = moved(this.#stageBox, dx, dy, this.#movedStage);
+      pass.composite(snapshot.texture, box, snapshot.extent, css);
     }
   }
 }

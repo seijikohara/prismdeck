@@ -253,6 +253,8 @@ interface Upload {
 let transitionsReady = false;
 /** Whether the fake backend has built the particles effect's pipelines. */
 let effectsReady = false;
+/** The build of the fake backend's card pipelines while it runs; null once they are built. */
+let cardsBuild: PromiseWithResolvers<void> | null = null;
 
 /** A pass recorder that notes each draw of `pass`. */
 function passRecorder(pass: RecordedPass): PassRecorder {
@@ -272,7 +274,8 @@ function passRecorder(pass: RecordedPass): PassRecorder {
     cards(draws) {
       pass.draws.push({
         kind: 'cards',
-        source: draws,
+        // Copied: the stage refills one array of draws frame after frame.
+        source: [...draws],
         cards: draws.flatMap((draw) =>
           draw.kind === 'face'
             ? [
@@ -291,7 +294,7 @@ function passRecorder(pass: RecordedPass): PassRecorder {
       pass.draws.push({ kind: 'transition', source: { id, progress: uniforms[0] } });
     },
     effect(tone, draws) {
-      pass.draws.push({ kind: 'effect', source: { tone, draws } });
+      pass.draws.push({ kind: 'effect', source: { tone, draws: [...draws] } });
     },
   };
 }
@@ -370,6 +373,8 @@ function fakeBackend() {
     setBackground: vi.fn<(background: BackgroundId) => void>(),
     setCardCount: vi.fn<(cards: number) => void>(),
     transitionReady: vi.fn<(id: ScreenTransitionId) => boolean>(() => transitionsReady),
+    cardsReady: vi.fn<() => boolean>(() => cardsBuild === null),
+    cardsBuilt: vi.fn<() => Promise<void>>(() => cardsBuild?.promise ?? Promise.resolve()),
     prepareTransition: vi.fn<(from: Target, to: Target) => void>(),
     /** Notes the frames recorded so far as it readies `faces`. */
     prepareCards: vi.fn<(faces: readonly Target[]) => void>(() => {
@@ -525,6 +530,7 @@ beforeEach(() => {
   autoPaint = true;
   transitionsReady = false;
   effectsReady = false;
+  cardsBuild = null;
   requestedChanges = [];
   installFonts(false);
   requestPaintSpy = vi.fn<(this: HTMLCanvasElement) => void>(requestPaint);
@@ -935,7 +941,7 @@ test.each([
   ['a camera move', false, { transition: 'neon-burn' }],
   ['a particles move', true, { transition: 'particles' }],
 ] as const)(
-  '%s readies the faces of its live cards before its first frame, at each move',
+  '%s draws the faces of its live cards from targets readied as they were made, before its first frame',
   async (_, effects, params) => {
     effectsReady = effects;
     const { renderer, backend } = await mounted({ params });
@@ -944,18 +950,109 @@ test.each([
       const before = backend.frames.length;
       // oxlint-disable-next-line no-await-in-loop -- one move after the other
       await renderer.show(to, move === 0 ? 'step' : 'page');
-      expect(prepareCards).toHaveBeenCalledTimes(move + 1);
+      // The live cards' targets keep their size: made and readied once, for both moves.
+      expect(prepareCards).toHaveBeenCalledTimes(1);
       const faces = new Set<unknown>(
-        (prepareCards.mock.calls[move]?.[0] ?? []).map(({ texture }) => texture),
+        (prepareCards.mock.calls[0]?.[0] ?? []).map(({ texture }) => texture),
       );
       const drawing = backend.frames.slice(before).filter((frame) => facesDrawn(frame).length > 0);
       expect(drawing.length).toBeGreaterThan(0);
       expect(drawing.flatMap(facesDrawn).every((face) => faces.has(face))).toBe(true);
       // Readied outside the frames, before the first that draws a card.
-      expect(backend.readied[move]).toBeLessThanOrEqual(backend.frames.indexOf(drawing[0]!));
+      expect(backend.readied[0]).toBeLessThanOrEqual(backend.frames.indexOf(drawing[0]!));
     }
   },
 );
+
+test('the first slide shows while the cards’ pipelines build; the first move and the thumbnails wait for them', async () => {
+  const build = Promise.withResolvers<void>();
+  cardsBuild = build;
+  const loads = installPrefetchFonts();
+  const { renderer, backend, canvas } = await mounted();
+  // The first slide showed without the cards' pipelines.
+  expect(lastFrameView(backend)).toEqual(view(0));
+  await vi.waitFor(() => {
+    expect(loads).toHaveLength(1);
+  });
+  loads[0]?.settle();
+  // Captures would start CAPTURE_GAP_MS after the prefetch ends; none starts while they build.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(canvas.querySelector('.thumbnail-shelf')).toBeNull();
+  expect(canvas.getAttribute('data-thumbnails')).toMatch(/^0\//);
+
+  let shown = false;
+  const showing = renderer.show(view(1), 'page').then(() => {
+    shown = true;
+  });
+  const framesBefore = backend.frames.length;
+  await tasks(10);
+  expect(shown).toBe(false);
+  expect(canvas.hasAttribute(TRANSITION_ATTRIBUTE)).toBe(false);
+  expect(backend.frames.slice(framesBefore).some(drewCards)).toBe(false);
+
+  cardsBuild = null;
+  build.resolve();
+  await showing;
+  expect(lastFrameView(backend)).toEqual(view(1));
+  expect(backend.frames.slice(framesBefore).some(drewCards)).toBe(true);
+  await vi.waitFor(
+    () => {
+      expect(canvas.getAttribute('data-thumbnails')).not.toMatch(/^0\//);
+    },
+    { timeout: 3000 },
+  );
+});
+
+/**
+ * Replaces ResizeObserver with one whose callbacks the test calls, and returns what reports a
+ * device-pixel content box of `ratio` times the stage's CSS size to every observer, as Chrome
+ * does for a new device pixel ratio.
+ */
+function installResizeObserver(): (ratio: number) => void {
+  const callbacks: ResizeObserverCallback[] = [];
+  class FakeResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      callbacks.push(callback);
+    }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  return (ratio) => {
+    const width = STAGE_SIZE.clientWidth;
+    const height = STAGE_SIZE.clientHeight;
+    const entry = {
+      contentBoxSize: [{ inlineSize: width, blockSize: height }],
+      devicePixelContentBoxSize: [{ inlineSize: width * ratio, blockSize: height * ratio }],
+    };
+    for (const callback of callbacks) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the members the stage reads
+      callback([entry as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    }
+  };
+}
+
+test('the overview after a change of size draws the faces of new targets readied as they were made', async () => {
+  const resize = installResizeObserver();
+  const { renderer, backend } = await mounted();
+  await renderer.setOverview(true);
+  const { prepareCards, createTarget } = backend.backend;
+  const readiedBefore = prepareCards.mock.calls.length;
+  // A new device pixel ratio: the live cards' targets change size in the next overview frame.
+  resize(2);
+  const before = backend.frames.length;
+  await vi.waitFor(() => {
+    expect(backend.frames.length).toBeGreaterThan(before + 1);
+  });
+  const targets: Target[] = createTarget.mock.results.map((result) => result.value);
+  expect(prepareCards.mock.calls.length).toBeGreaterThan(readiedBefore);
+  const readied = new Set(prepareCards.mock.calls.flatMap(([faces]) => faces));
+  const drawnFaces = new Set(backend.frames.slice(before).flatMap(facesDrawn));
+  const liveTargets = targets.filter((target) => drawnFaces.has(target.texture));
+  expect(liveTargets.length).toBeGreaterThan(0);
+  expect(liveTargets.every((target) => readied.has(target))).toBe(true);
+});
 
 test('the live cards of a move glow with their slides’ gradients at the move’s energy', async () => {
   // Slide 2 has an accent pair of its own, so the two cards glow differently.
