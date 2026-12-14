@@ -39,6 +39,7 @@ import {
   layOutFixedStage,
 } from '../../../src/runtime/stage/canvas-renderer.ts';
 import {
+  BACKGROUND_ACCENT_MIX_MS,
   CONTEXT_RESTORE_TIMEOUT_MS,
   FIXED_STAGE_SIZE,
   GEOMETRY_VERSION_ATTRIBUTE,
@@ -228,6 +229,8 @@ interface RecordedDraw {
   readonly source?: unknown;
   /** The faces of the cards drawn and their transforms, copied as the draw was recorded. */
   readonly cards?: readonly CardFace[];
+  /** The background's colors (colorA, colorB, spectrumMix), copied as the draw was recorded. */
+  readonly colors?: readonly number[];
 }
 
 interface CardFace {
@@ -283,8 +286,12 @@ function passRecorder(pass: RecordedPass): PassRecorder {
     composite(source) {
       pass.draws.push({ kind: 'composite', source });
     },
-    background() {
-      pass.draws.push({ kind: 'background' });
+    background(_timeMs, accent) {
+      pass.draws.push({
+        kind: 'background',
+        source: accent,
+        colors: [...accent.colorA, ...accent.colorB, accent.spectrumMix],
+      });
     },
     slab() {
       pass.draws.push({ kind: 'slab' });
@@ -1166,6 +1173,59 @@ test('the live cards of a move glow with their slides’ gradients at the move�
   }
   setHidden(true);
   await done;
+});
+
+test('a background blend between two slides’ colors writes the frames at rest and the frames of a move into one block', async () => {
+  // Frames BLEND_FRAME_MS apart on the clock the renderer reads, so the blend spans many frames.
+  const BLEND_FRAME_MS = 20;
+  /** Frames at rest that run after the blend starts and before the move does. */
+  const REST_FRAMES = 4;
+  let clock = 0;
+  vi.spyOn(window.performance, 'now').mockImplementation(() => clock);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    setTimeout(() => {
+      clock += BLEND_FRAME_MS;
+      callback(clock);
+    }, 0),
+  );
+  expect(BACKGROUND_ACCENT_MIX_MS).toBeGreaterThan(REST_FRAMES * BLEND_FRAME_MS);
+  const deck = makeDeck([{ steps: 2 }, {}]);
+  const [first] = deck.slides;
+  if (first === undefined) {
+    throw new Error('the deck has a first slide');
+  }
+  const { renderer, backend } = await mounted({ deck });
+  // The first slide's colors show at once, though for BACKGROUND_ACCENT_MIX_MS its frames draw
+  // them as a blend from themselves; those frames pass first, so the blend below starts from
+  // the slide's own block.
+  await tasks(BACKGROUND_ACCENT_MIX_MS / BLEND_FRAME_MS);
+  // A deck update that gives the slide shown other colors swaps it in without a move, and the
+  // background blends to them from the colors on screen.
+  const start = backend.frames.length;
+  await renderer.updateDeck(
+    { ...deck, slides: deck.slides.with(0, { ...first, accent: { a: '#00f0e0', b: '#c8ff00' } }) },
+    view(0),
+  );
+  await tasks(REST_FRAMES);
+  // Within the slide shown: the move's frames draw the background's colors, not a pair of its own.
+  await renderer.show(view(0, 1), 'step');
+  await tasks(BACKGROUND_ACCENT_MIX_MS / BLEND_FRAME_MS);
+
+  const drawn = backend.frames.slice(start).flatMap((frame) =>
+    frame.passes
+      .flatMap(({ draws }) => draws)
+      .filter((draw) => draw.kind === 'background')
+      .map((draw) => ({ block: draw.source, colors: draw.colors, moving: drewCards(frame) })),
+  );
+  const from = drawn[0]?.block;
+  const to = drawn.at(-1)?.block;
+  expect(from).not.toBe(to);
+  const between = drawn.filter(({ block }) => block !== from && block !== to);
+  // Every frame between the blend's ends draws in one block, written again each frame.
+  expect(new Set(between.map(({ block }) => block)).size).toBe(1);
+  expect(between.some(({ moving }) => !moving)).toBe(true);
+  expect(between.some(({ moving }) => moving)).toBe(true);
+  expect(new Set(between.map(({ colors }) => String(colors))).size).toBe(between.length);
 });
 
 test('a hidden document ends the running move at its destination', async () => {

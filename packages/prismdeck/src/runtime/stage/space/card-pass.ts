@@ -168,7 +168,9 @@ export function cardFrame(stage: CssSize, density: number): CardFrame {
 
 /**
  * Records kept from frame to frame: `next` hands them out in order from the first after
- * `reset`, and a record made because every kept one is in use joins them (`keep`).
+ * `reset`, and a record made because every kept one is in use joins them (`keep`). Records
+ * beyond a frame's count keep their last references (textures, gradients, views) until a
+ * larger frame writes them, so what they hold is bounded by the largest frame.
  */
 export class Records<T> {
   readonly #kept: T[] = [];
@@ -214,7 +216,8 @@ export interface DeckCameraStorage {
   readonly camera: WritableDeckCamera;
   /**
    * The views that viewCard writes the cards of one frame into, each with a transform of its
-   * own, reused frame after frame; deckCamera frees them for its frame.
+   * own, reused frame after frame; deckCamera frees them for its frame. Views beyond a frame's
+   * count keep their last numbers until a larger frame writes them (Records).
    */
   readonly views: Records<WritableCardView>;
 }
@@ -526,7 +529,8 @@ interface WritableBackDraw {
  * The cards of a frame, in a list refilled frame after frame: `clear` empties it, and each
  * card added is written into a record kept from an earlier frame (Records), so a frame that
  * holds no more cards than one before it makes none. `cards` lists the cards in the order
- * added; the renderer sorts it in place.
+ * added; the renderer sorts it in place. Records beyond a frame's count keep their last
+ * references until a larger frame writes them, bounded by the largest frame.
  */
 export class CardList {
   readonly cards: DrawnCard[] = [];
@@ -620,7 +624,9 @@ export class CardList {
 /**
  * The draws of a frame's cards (CardDraw), in a list refilled frame after frame: `clear`
  * empties it, and each draw added is written, with its glow, into a record of its kind kept
- * from an earlier frame (Records). `draws` lists the draws in the order added.
+ * from an earlier frame (Records). `draws` lists the draws in the order added. Records beyond
+ * a frame's count keep their last references until a larger frame writes them, bounded by the
+ * largest frame.
  */
 export class DrawList {
   readonly draws: CardDraw[] = [];
@@ -817,6 +823,34 @@ export function turnedCard(
 /** Orders cards back to front: the farthest (largest depth) first. */
 export function byDepth(a: { readonly view: CardView }, b: { readonly view: CardView }): number {
   return b.view.depth - a.view.depth;
+}
+
+/**
+ * Sorts `cards` in place back to front, in the order of a stable `cards.sort(byDepth)`: cards
+ * of equal depth keep their order. An insertion sort: its comparisons grow with the pairs of
+ * cards out of depth order, at most n(n − 1)/2 for n cards. Unlike `Array.prototype.sort`, it
+ * copies the cards into no work array and calls no comparator whose returned double V8 boxes.
+ * Returns `cards`.
+ */
+export function sortByDepth<T extends { readonly view: CardView }>(cards: T[]): T[] {
+  for (let index = 1; index < cards.length; index += 1) {
+    const card = cards[index];
+    if (card === undefined) {
+      continue;
+    }
+    const depth = card.view.depth;
+    let at = index;
+    for (; at > 0; at -= 1) {
+      const before = cards[at - 1];
+      // byDepth(before, card) > 0: `card` lies farther than `before`, so it goes first.
+      if (before === undefined || !(depth > before.view.depth)) {
+        break;
+      }
+      cards[at] = before;
+    }
+    cards[at] = card;
+  }
+  return cards;
 }
 
 /**

@@ -38,7 +38,8 @@
  * A frame asks for the camera with cameraAtInto and for a turning card with
  * cardFlipFacesInto, which write the poses they make into poses the caller keeps and work in
  * scratch space of this module, so neither allocates; cameraAt and cardFlipFaces return new
- * poses with the same numbers.
+ * poses, or the end poses themselves where they did (at the ends, and cameraAt where it holds
+ * the camera), with the same numbers.
  */
 import type { PageMoveId } from '../../../deck-data.ts';
 import {

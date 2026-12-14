@@ -487,6 +487,11 @@ interface FrameRecord {
   readonly cardDraws: readonly CardDraw[];
   readonly cards: readonly DrawnCard[];
   readonly thumbnails: readonly ThumbnailCard[];
+  /**
+   * How many of `cards` turn over (DrawnCard.reverse), counted as the frame ends: later frames
+   * write the records of `cards` again.
+   */
+  readonly turned: number;
   /** The move's frames the frame drew (FlightController.frame), and their cameras. */
   readonly samples: readonly FlightFrame[];
   readonly cameras: readonly Pose[];
@@ -524,6 +529,10 @@ function recordFrames(canvas: () => HTMLCanvasElement | null): FrameRecord[] {
       const samples = flights.mock.results
         .slice(since(spies.indexOf(flights)))
         .flatMap(({ value }) => (value === null || value === undefined ? [] : [value]));
+      const cards = [
+        ...added.mock.results.slice(since(4)).map(({ value }) => value),
+        ...turned.mock.results.slice(since(5)).map(({ value }) => value),
+      ];
       records.push({
         made: made() - (before[0] ?? 0),
         moving,
@@ -533,10 +542,8 @@ function recordFrames(canvas: () => HTMLCanvasElement | null): FrameRecord[] {
         accents: backgrounds.mock.calls.slice(since(3)).map((call) => call[4]),
         // flatMap copies the draws out of the array the stage refills next frame.
         cardDraws: draws.mock.calls.slice(since(0)).flatMap((call) => call[2]),
-        cards: [
-          ...added.mock.results.slice(since(4)).map(({ value }) => value),
-          ...turned.mock.results.slice(since(5)).map(({ value }) => value),
-        ],
+        cards,
+        turned: cards.filter((card) => card.reverse !== undefined).length,
         thumbnails: thumbnails.mock.results.slice(since(6)).map(({ value }) => value),
         samples,
         cameras: samples.map((sample) => sample.camera),
@@ -784,6 +791,14 @@ test('the stage backend fades a card target across its bleed, draws faces and ba
  * (expectNothingMade, expectRecordsKept) at rest, through a particles move, through a card
  * flip, through the move into the overview and at rest there, once the thumbnails are
  * captured and the effect's pipelines are built.
+ *
+ * The accent blocks each state draws the background in: every slide of the deck has the same
+ * colors, so no background blend runs. At rest, through the move into the overview and in the
+ * overview, the frames draw the block of the slide's colors. The particles move and the card
+ * flip, each to another slide (the flip to another variant's), draw their two end blocks and
+ * the block the stage keeps for a move's mix of them. The block the stage keeps for a
+ * background blend, which a slide swapped in without a move starts, is checked by the tier 1
+ * renderer test of a background blend (`test/unit/stage/canvas-renderer.test.ts`).
  */
 async function canvasModeFrames(): Promise<void> {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -861,7 +876,7 @@ async function canvasModeFrames(): Promise<void> {
   await renderer.show({ ...keynoteView(1), variant: 'monolith' }, 'variant');
   expect(canvas.getAttribute('data-last-transition')).toBe('card-flip');
   const flip = records.slice(start).filter(({ moving }) => moving);
-  expect(flip.some(({ cards }) => cards.some((card) => card.reverse !== undefined))).toBe(true);
+  expect(flip.some(({ turned: count }) => count > 0)).toBe(true);
   expectNothingMade(flip);
   expectRecordsKept(flip);
 

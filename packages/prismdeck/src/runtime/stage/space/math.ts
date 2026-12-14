@@ -112,8 +112,16 @@ export function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+/**
+ * The length of `v`: `Math.sqrt` of the sum of squares, which V8's optimizing compiler turns
+ * into a square-root instruction, rather than `Math.hypot`, whose double arguments V8 boxes
+ * into new heap numbers where it does not inline the call.
+ */
 export function length(v: Vec3): number {
-  return Math.hypot(v[0], v[1], v[2]);
+  const x = v[0];
+  const y = v[1];
+  const z = v[2];
+  return Math.sqrt(x * x + y * y + z * z);
 }
 
 /** The vector a share `t` of the way from `a` to `b`, component by component; a point or a color. */
@@ -427,7 +435,8 @@ function writeQuatPair(a: Vec3, b: Vec3): void {
 /**
  * Writes the slerp a share `t` of the way between the quaternions at FIRST_AT and SECOND_AT of
  * pairScratch, along the shorter arc, at MADE_AT. Neither need be of unit length; the result
- * is.
+ * is. The norms are `Math.sqrt` of sums of squares, not `Math.hypot`, for the reason length
+ * gives.
  */
 function writeSlerp(t: number): void {
   const q = pairScratch;
@@ -439,12 +448,12 @@ function writeSlerp(t: number): void {
   const b1 = q[SECOND_AT + 1] ?? 0;
   const b2 = q[SECOND_AT + 2] ?? 0;
   const b3 = q[SECOND_AT + 3] ?? 0;
-  const normA = Math.hypot(a0, a1, a2, a3);
+  const normA = Math.sqrt(a0 * a0 + a1 * a1 + a2 * a2 + a3 * a3);
   const ax = a0 / normA;
   const ay = a1 / normA;
   const az = a2 / normA;
   const aw = a3 / normA;
-  const normB = Math.hypot(b0, b1, b2, b3);
+  const normB = Math.sqrt(b0 * b0 + b1 * b1 + b2 * b2 + b3 * b3);
   let bx = b0 / normB;
   let by = b1 / normB;
   let bz = b2 / normB;
@@ -470,7 +479,7 @@ function writeSlerp(t: number): void {
   const y = weightA * ay + weightB * by;
   const z = weightA * az + weightB * bz;
   const w = weightA * aw + weightB * bw;
-  const norm = Math.hypot(x, y, z, w);
+  const norm = Math.sqrt(x * x + y * y + z * z + w * w);
   q[MADE_AT] = x / norm;
   q[MADE_AT + 1] = y / norm;
   q[MADE_AT + 2] = z / norm;

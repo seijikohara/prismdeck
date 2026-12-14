@@ -438,3 +438,52 @@ describe('the output-argument forms', () => {
     }
   });
 });
+
+describe('the rotation math, against the numbers it gave before the output-argument forms', () => {
+  /**
+   * The angles below were computed once by the rotation math before the output-argument
+   * forms, which took its quaternion norms with Math.hypot; the square roots of sums of
+   * squares taken now round differently, by a few units in the last place, within this.
+   */
+  const GOLDEN_TOLERANCE = 1e-12;
+  const TURNED: Vec3 = [0.4, -1.1, 2.3];
+  /** Turned a quarter about y, in gimbal lock: x and z turn about the same axis. */
+  const LOCKED: Vec3 = [0, 90 * DEGREE, 0];
+  const LOCKED_DOWN: Vec3 = [0.3, -90 * DEGREE, -0.8];
+  const FAR: Vec3 = [-2.9, 0.2, -0.7];
+  const SLERPS: readonly (readonly [Vec3, Vec3, number, Vec3])[] = [
+    [TURNED, LOCKED, 0.5, [-0.7367818833535755, 0.10051872760524022, 1.1632181166464244]],
+    [LOCKED, LOCKED_DOWN, 0.25, [0.5499999999999999, 0.7853981633974481, -0.5499999999999999]],
+    [FAR, TURNED, 0.9, [0.39472491236820045, -1.32446704859236, 2.318477289899916]],
+    [TURNED, FAR, -0.2, [0.42250681021724373, -0.6512940283818548, 2.27022917693352]],
+    [LOCKED, TURNED, 1.3, [1.702821726785715, -0.6460530848529373, -2.6803635803938715]],
+  ];
+  const COMPOSITIONS: readonly (readonly [Vec3, Vec3, Vec3])[] = [
+    [TURNED, FAR, [-2.753045718732623, 0.7876844340402287, -2.96625330996734]],
+    [LOCKED, TURNED, [0.19566565156303004, 0.4310111550576816, 1.857037250276155]],
+    [TURNED, LOCKED, [-1.8432648136770104, -0.30702093047691204, 0.36274513884512755]],
+    [LOCKED_DOWN, FAR, [0.23211375190785613, 1.2584124622577477, -2.94934889595518]],
+  ];
+
+  test('slerpRotation and slerpRotationInto give the same angles, in gimbal lock and beyond the ends too', () => {
+    const out: MutableVec3 = [0, 0, 0];
+    for (const [a, b, t, expected] of SLERPS) {
+      expect(vectorError(slerpRotation(a, b, t), expected), `${t}`).toBeLessThanOrEqual(
+        GOLDEN_TOLERANCE,
+      );
+      expect(vectorError(slerpRotationInto(a, b, t, out), expected), `${t}`).toBeLessThanOrEqual(
+        GOLDEN_TOLERANCE,
+      );
+    }
+  });
+
+  test('composeRotation and composeRotationInto give the same angles, in gimbal lock too', () => {
+    const out: MutableVec3 = [0, 0, 0];
+    for (const [a, b, expected] of COMPOSITIONS) {
+      expect(vectorError(composeRotation(a, b), expected)).toBeLessThanOrEqual(GOLDEN_TOLERANCE);
+      expect(vectorError(composeRotationInto(a, b, out), expected)).toBeLessThanOrEqual(
+        GOLDEN_TOLERANCE,
+      );
+    }
+  });
+});

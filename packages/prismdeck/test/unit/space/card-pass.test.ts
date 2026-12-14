@@ -22,6 +22,7 @@ import {
   otherCardsOpacity,
   overviewLiveCard,
   slideGradient,
+  sortByDepth,
   turnedCard,
   viewCard,
 } from '../../../src/runtime/stage/space/card-pass.ts';
@@ -187,6 +188,26 @@ describe('viewCard', () => {
       { view: far, name: 'far' },
     ];
     expect(cards.toSorted(byDepth).map((card) => card.name)).toEqual(['far', 'near']);
+  });
+
+  test('sorts cards in place in the order of a stable sort by depth, equal depths in their order', () => {
+    const transform = new Float32Array(16);
+    const card = (depth: number, name: string): { view: CardView; name: string } => ({
+      view: { transform, front: true, depth, nearest: depth },
+      name,
+    });
+    // Depths with ties, in every rotation and in reverse: nearly sorted, reversed, mixed.
+    const depths = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9];
+    const orders = depths.flatMap((_, shift) => {
+      const rotated = [...depths.slice(shift), ...depths.slice(0, shift)];
+      return [rotated, rotated.toReversed()];
+    });
+    for (const order of [[], [1], ...orders]) {
+      const cards = order.map((depth, index) => card(depth, `${depth}#${index}`));
+      const expected = cards.toSorted(byDepth);
+      expect(sortByDepth(cards)).toBe(cards);
+      expect(cards.map(({ name }) => name)).toEqual(expected.map(({ name }) => name));
+    }
   });
 
   test('writes the transform into the matrix it is given', () => {

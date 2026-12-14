@@ -144,7 +144,6 @@ import {
   type LiveGradients,
   type LivePoses,
   appendCardDraws,
-  byDepth,
   cardFrame,
   deckCamera,
   deckCameraStorage,
@@ -152,6 +151,7 @@ import {
   otherCardsOpacity,
   overviewLiveCard,
   slideGradient,
+  sortByDepth,
   turnedCard,
 } from './space/card-pass.ts';
 import {
@@ -2185,11 +2185,10 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * The draws of `cards`, back to front (byDepth), each as cardDraws lists it: the cards sorted
-   * in place, and the draws in a list refilled frame after frame.
+   * in place (sortByDepth), and the draws in a list refilled frame after frame.
    */
   #drawsOf(cards: CardList): readonly CardDraw[] {
-    const sorted = cards.cards;
-    sorted.sort(byDepth);
+    const sorted = sortByDepth(cards.cards);
     const draws = this.#drawList;
     draws.clear();
     for (let index = 0; index < sorted.length; index += 1) {

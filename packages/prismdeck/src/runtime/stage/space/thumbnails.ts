@@ -182,7 +182,8 @@ interface WritableThumbnailCard extends ThumbnailCard {
  * The thumbnail cards of a frame, in a list refilled frame after frame: `clear` empties it,
  * and each card added is written into a record kept from an earlier frame (Records), so a
  * frame that holds no more cards than one before it makes none. `cards` lists them in the
- * order added.
+ * order added. Records beyond a frame's count keep their last references until a larger
+ * frame writes them, bounded by the largest frame.
  */
 export class ThumbnailList {
   readonly cards: ThumbnailCard[] = [];

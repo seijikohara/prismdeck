@@ -164,6 +164,61 @@ test('cameraAtInto gives the camera of cameraAt, written into the pose it is giv
   }
 });
 
+test('cameraAt and cameraAtInto give the cameras they gave before the output-argument forms', () => {
+  /**
+   * The poses below were computed once by the choreography before the output-argument forms,
+   * whose rotation math took its norms with Math.hypot; the square roots of sums of squares
+   * taken now round differently, by a few units in the last place. Positions and angles lie
+   * within this distance of them, in CSS px and radians.
+   */
+  const GOLDEN_TOLERANCE = 1e-9;
+  const SEED = 0.37;
+  const GOLDEN: readonly (readonly [MoveId, number, Vec3, Vec3])[] = [
+    [
+      'particles',
+      0.37,
+      [-1718.8527538789908, -1511.0585884183304, 5642.602965737242],
+      [0.029066966981390073, -0.027295698850058475, 0.018197132566705652],
+    ],
+    ['particles', -0.2, A.position, A.rotation],
+    [
+      'step-descend',
+      0.6,
+      [-581.383095366351, -1419.9785765341999, 222.70123418126457],
+      [-0.042637858662207574, -0.07451651933686092, 0.037944940557820626],
+    ],
+    ['card-flip', 0.5, A.position, A.rotation],
+    [
+      'grand-tour',
+      0.15,
+      [-458.0241348612692, -1304.2321078867562, 7713.839124047004],
+      [0.04263247833741879, 0.13282040544850926, -0.03122380961145695],
+    ],
+    ['overview-enter', 1.3, B.position, B.rotation],
+    [
+      'overview-leave',
+      0.8,
+      [-140.10619293065457, -1456.4039336952092, -407.2110887476072],
+      [-0.07937259360860781, -0.18471949920415467, 0.06440056765866084],
+    ],
+  ];
+  const out = mutablePose();
+  for (const [move, t, position, rotation] of GOLDEN) {
+    for (const camera of [
+      cameraAt(move, A, B, t, SEED, OVERVIEW),
+      cameraAtInto(move, A, B, t, SEED, OVERVIEW, out),
+    ]) {
+      expect(distance(camera.position, position), `${move} ${t}`).toBeLessThanOrEqual(
+        GOLDEN_TOLERANCE,
+      );
+      expect(distance(camera.rotation, rotation), `${move} ${t}`).toBeLessThanOrEqual(
+        GOLDEN_TOLERANCE,
+      );
+      expect(camera.scale, `${move} ${t}`).toBe(1);
+    }
+  }
+});
+
 test('every move that moves the camera leaves and lands at rest', () => {
   // The screen-space moves hold the camera and cut to the destination as they end.
   const moving = CAMERA_MOVES.flatMap((move) => {
