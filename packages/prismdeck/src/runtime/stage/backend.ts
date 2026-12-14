@@ -101,7 +101,10 @@ export interface EffectState {
   /** Where the two cards stand in the deck. */
   readonly fromPose: Pose;
   readonly toPose: Pose;
-  /** The camera of the move at progress t: the pose each frame of the move draws from. */
+  /**
+   * The camera of the move at progress t: the pose each frame of the move draws from. The pose
+   * may be one the function writes again on its next call, so a frame reads it before then.
+   */
   readonly camera: (t: number) => Pose;
   /** How the card targets hold their cards. */
   readonly frame: CardFrame;

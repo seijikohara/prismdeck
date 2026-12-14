@@ -5,8 +5,9 @@
  * drawn on the device: compositing, the backgrounds under their luminance cap, the hero
  * effects, the cards of the spatial deck with a particles frame of a large deck, and the
  * screen-space transitions. The canvas mode then runs on Chrome's device, at rest, through a
- * particles move and in the overview: tier 1's fake device cannot tell which calls Chrome's
- * WebGPU makes objects with during the frames of the whole stage, nor run its pipelines.
+ * particles move, a card flip and in the overview: tier 1's fake device cannot tell which calls
+ * Chrome's WebGPU makes objects with during the frames of the whole stage, nor run its
+ * pipelines, and the frames show that the stage hands on the records it keeps.
  */
 import { type TestContext, onTestFinished } from 'vitest';
 import { page } from 'vitest/browser';
@@ -14,6 +15,7 @@ import { makeDeck } from '../unit/deck/decks.ts';
 import { BACKGROUND_IDS, type BackgroundId, type DeckData } from '../../src/deck-data.ts';
 import { parseDevParams } from '../../src/runtime/deck/params.ts';
 import { GpuEffectHost } from '../../src/runtime/effects/matter/host.ts';
+import { MatterBlock } from '../../src/runtime/effects/matter/matter-gpu.ts';
 import {
   SCREEN_TRANSITION_IDS,
   type SideColors,
@@ -28,12 +30,19 @@ import {
   CARD_BACK_ALPHA,
   CARD_BACK_RGB,
   type CardDraw,
+  CardList,
   type CardView,
+  type DrawnCard,
   cardFrame,
   deckCamera,
   viewCard,
 } from '../../src/runtime/stage/space/card-pass.ts';
+import {
+  FlightController,
+  type FlightFrame,
+} from '../../src/runtime/stage/space/flight-controller.ts';
 import type { Pose } from '../../src/runtime/stage/space/math.ts';
+import { type ThumbnailCard, ThumbnailList } from '../../src/runtime/stage/space/thumbnails.ts';
 import { BackgroundPass, backgroundKey } from '../../src/runtime/stage/webgpu/background.ts';
 import { createCanvasRenderer } from '../../src/runtime/stage/canvas-renderer.ts';
 import type { ViewState } from '../../src/runtime/stage/types.ts';
@@ -426,8 +435,23 @@ const EFFECT_BUILD_TIMEOUT_MS = 10_000;
 const CANVAS_MODE_VIEWPORT = { width: 1280, height: 800 };
 /** The stage canvas of the canvas-mode part of the cards test, in CSS px. */
 const CANVAS_MODE_STAGE = { width: 480, height: 270 };
-/** The accent blocks a move's background draws in: its two ends and the mix between them. */
+/**
+ * The accent blocks the background of a state's frames draws in: a blend's two ends and the
+ * block the stage writes the mix between them into.
+ */
 const MOVE_ACCENT_BLOCKS = 3;
+/**
+ * The camera poses a move's frames draw from: its two end poses, at its first and last frames,
+ * and the one pose its camera is written into between them.
+ */
+const MOVE_CAMERA_POSES = 3;
+/** The slides of the canvas-mode deck, one step card each. */
+const CANVAS_MODE_SLIDES = 3;
+/**
+ * The card views a frame of the canvas-mode deck writes at most: one per card, and the second
+ * page of a turning card.
+ */
+const CANVAS_MODE_VIEWS = CANVAS_MODE_SLIDES + 1;
 /** Frames of each state of the canvas mode that are checked at rest. */
 const FRAMES_AT_REST = 30;
 /** Longest wait for the thumbnails of the canvas-mode deck. */
@@ -459,6 +483,20 @@ interface FrameRecord {
   readonly passes: readonly GPURenderPassDescriptor[];
   /** The accent blocks the frame drew its background in. */
   readonly accents: readonly AccentUniforms[];
+  /** The card draws the frame handed CardsPass.draw, and the cards and thumbnails it listed. */
+  readonly cardDraws: readonly CardDraw[];
+  readonly cards: readonly DrawnCard[];
+  readonly thumbnails: readonly ThumbnailCard[];
+  /**
+   * How many of `cards` turn over (DrawnCard.reverse), counted as the frame ends: later frames
+   * write the records of `cards` again.
+   */
+  readonly turned: number;
+  /** The move's frames the frame drew (FlightController.frame), and their cameras. */
+  readonly samples: readonly FlightFrame[];
+  readonly cameras: readonly Pose[];
+  /** The camera poses of the particles effect's frames (MatterBlock.camera). */
+  readonly effectCameras: readonly Pose[];
 }
 
 /**
@@ -473,27 +511,51 @@ function recordFrames(canvas: () => HTMLCanvasElement | null): FrameRecord[] {
   const keys = vi.spyOn(PipelineCache.prototype, 'get');
   const passes = vi.spyOn(GPUCommandEncoder.prototype, 'beginRenderPass');
   const backgrounds = vi.spyOn(BackgroundPass.prototype, 'draw');
+  const added = vi.spyOn(CardList.prototype, 'add');
+  const turned = vi.spyOn(CardList.prototype, 'addTurned');
+  const thumbnails = vi.spyOn(ThumbnailList.prototype, 'add');
+  const flights = vi.spyOn(FlightController.prototype, 'frame');
+  const effectCameras = vi.spyOn(MatterBlock.prototype, 'camera');
+  const spies = [draws, keys, passes, backgrounds, added, turned, thumbnails, flights];
   const request = window.requestAnimationFrame.bind(window);
   const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
     request((time) => {
       const moving = canvas()?.hasAttribute('data-transition') ?? false;
-      const before = [made(), draws.mock.calls.length, keys.mock.calls.length];
-      const passesBefore = passes.mock.calls.length;
-      const backgroundsBefore = backgrounds.mock.calls.length;
+      const before = [made(), ...spies.map((spy) => spy.mock.calls.length)];
+      const effectCamerasBefore = effectCameras.mock.calls.length;
+      const since = (index: number): number => before[index + 1] ?? 0;
       callback(time);
+      // Read before the next frame writes the records again.
+      const samples = flights.mock.results
+        .slice(since(spies.indexOf(flights)))
+        .flatMap(({ value }) => (value === null || value === undefined ? [] : [value]));
+      const cards = [
+        ...added.mock.results.slice(since(4)).map(({ value }) => value),
+        ...turned.mock.results.slice(since(5)).map(({ value }) => value),
+      ];
       records.push({
         made: made() - (before[0] ?? 0),
         moving,
-        draws: draws.mock.calls.slice(before[1]).map((call) => call[2]),
-        keys: keys.mock.calls.slice(before[2]).map(([key]) => key),
-        passes: passes.mock.calls.slice(passesBefore).map(([descriptor]) => descriptor),
-        accents: backgrounds.mock.calls.slice(backgroundsBefore).map((call) => call[4]),
+        draws: draws.mock.calls.slice(since(0)).map((call) => call[2]),
+        keys: keys.mock.calls.slice(since(1)).map(([key]) => key),
+        passes: passes.mock.calls.slice(since(2)).map(([descriptor]) => descriptor),
+        accents: backgrounds.mock.calls.slice(since(3)).map((call) => call[4]),
+        // flatMap copies the draws out of the array the stage refills next frame.
+        cardDraws: draws.mock.calls.slice(since(0)).flatMap((call) => call[2]),
+        cards,
+        turned: cards.filter((card) => card.reverse !== undefined).length,
+        thumbnails: thumbnails.mock.results.slice(since(6)).map(({ value }) => value),
+        samples,
+        cameras: samples.map((sample) => sample.camera),
+        effectCameras: effectCameras.mock.calls
+          .slice(effectCamerasBefore)
+          .map(([camera]) => camera.pose),
       });
     }),
   );
   onTestFinished(() => {
     frames.mockRestore();
-    for (const spy of [...makers, draws, keys, passes, backgrounds]) {
+    for (const spy of [...makers, ...spies, effectCameras]) {
       spy.mockRestore();
     }
   });
@@ -555,6 +617,48 @@ function expectNothingMade(records: readonly FrameRecord[]): void {
     (pass) => [...pass.colorAttachments][0]?.view,
   );
   expect([...kept.values()].every((group) => group.size <= 2)).toBe(true);
+}
+
+/** Distinct objects in `perFrame`, each frame's objects one list. */
+function distinct(perFrame: readonly (readonly unknown[])[]): number {
+  return new Set(perFrame.flat()).size;
+}
+
+/** The most objects one list of `perFrame` holds. */
+function most(perFrame: readonly (readonly unknown[])[]): number {
+  return Math.max(0, ...perFrame.map((items) => items.length));
+}
+
+/**
+ * Checks that the frames of `records` hand on the records the stage keeps: the cards they
+ * list, the thumbnails, and the face and plate draws, each no more distinct objects than the
+ * most one frame holds; a glow of its own per draw; at most CANVAS_MODE_VIEWS card views; one
+ * move frame and at most MOVE_CAMERA_POSES camera poses, the particles effect's alike; and at
+ * most MOVE_ACCENT_BLOCKS accent blocks. A frame that made its own would add as many as it
+ * used.
+ */
+function expectRecordsKept(records: readonly FrameRecord[]): void {
+  const cards = records.map((record) => record.cards);
+  expect(distinct(cards)).toBeLessThanOrEqual(most(cards));
+  const thumbnails = records.map((record) => record.thumbnails);
+  expect(distinct(thumbnails)).toBeLessThanOrEqual(most(thumbnails));
+  for (const kind of ['face', 'back'] as const) {
+    const draws = records.map((record) => record.cardDraws.filter((draw) => draw.kind === kind));
+    expect(distinct(draws), `${kind} draws`).toBeLessThanOrEqual(most(draws));
+  }
+  const draws = records.map((record) => record.cardDraws);
+  expect(distinct(records.map((record) => record.cardDraws.map((draw) => draw.glow)))).toBe(
+    distinct(draws),
+  );
+  expect(
+    distinct(records.map((record) => record.cardDraws.map((draw) => draw.view))),
+  ).toBeLessThanOrEqual(CANVAS_MODE_VIEWS);
+  expect(distinct(records.map((record) => record.samples))).toBeLessThanOrEqual(1);
+  expect(distinct(records.map((record) => record.cameras))).toBeLessThanOrEqual(MOVE_CAMERA_POSES);
+  expect(distinct(records.map((record) => record.effectCameras))).toBeLessThanOrEqual(
+    MOVE_CAMERA_POSES,
+  );
+  expect(distinct(records.map((record) => record.accents))).toBeLessThanOrEqual(MOVE_ACCENT_BLOCKS);
 }
 
 /** `card` as the cards test's camera sees it, drawn over `box`. */
@@ -675,17 +779,26 @@ test('the stage backend fades a card target across its bleed, draws faces and ba
   backend.dispose();
 
   // The canvas mode of a deck whose first slide carries the keynote slab, frame by frame: at
-  // rest, through a particles move, into the overview and at rest there, no animation frame
-  // makes a GPU object, each state's frames draw with the draws arrays, the pipeline keys and
-  // the pass descriptors of its first frame, and the move's background mixes its accents into
-  // one kept block.
+  // rest, through a particles move, a card flip, into the overview and at rest there, no
+  // animation frame makes a GPU object, each state's frames draw with the draws arrays, the
+  // pipeline keys and the pass descriptors of its first frame, and they hand on the cards,
+  // the draws, the camera poses and the accent blocks the stage keeps.
   await canvasModeFrames();
 });
 
 /**
  * Runs the canvas mode in this window at CANVAS_MODE_VIEWPORT and checks its frames
- * (expectNothingMade) at rest, through a particles move, through the move into the overview and
- * at rest there, once the thumbnails are captured and the effect's pipelines are built.
+ * (expectNothingMade, expectRecordsKept) at rest, through a particles move, through a card
+ * flip, through the move into the overview and at rest there, once the thumbnails are
+ * captured and the effect's pipelines are built.
+ *
+ * The accent blocks each state draws the background in: every slide of the deck has the same
+ * colors, so no background blend runs. At rest, through the move into the overview and in the
+ * overview, the frames draw the block of the slide's colors. The particles move and the card
+ * flip, each to another slide (the flip to another variant's), draw their two end blocks and
+ * the block the stage keeps for a move's mix of them. The block the stage keeps for a
+ * background blend, which a slide swapped in without a move starts, is checked by the tier 1
+ * renderer test of a background blend (`test/unit/stage/canvas-renderer.test.ts`).
  */
 async function canvasModeFrames(): Promise<void> {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -702,7 +815,7 @@ async function canvasModeFrames(): Promise<void> {
     root.remove();
     style.remove();
   });
-  const base = makeDeck([{}, {}, {}]);
+  const base = makeDeck(Array.from({ length: CANVAS_MODE_SLIDES }, () => ({})));
   const [first] = base.slides;
   if (first === undefined) {
     throw new Error('the deck has a first slide');
@@ -742,29 +855,44 @@ async function canvasModeFrames(): Promise<void> {
 
   let start = records.length;
   await framesPass(records, FRAMES_AT_REST);
-  expectNothingMade(records.slice(start));
+  const rest = records.slice(start);
+  expectNothingMade(rest);
+  expectRecordsKept(rest);
 
   start = records.length;
   await renderer.show(keynoteView(1), 'page');
   expect(canvas.getAttribute('data-last-transition')).toBe('particles');
   const move = records.slice(start).filter(({ moving }) => moving);
   expect(move.some(({ draws }) => draws.length > 0)).toBe(true);
+  expect(move.some(({ cameras }) => cameras.length > 0)).toBe(true);
+  expect(move.some(({ effectCameras: drawn }) => drawn.length > 0)).toBe(true);
   expectNothingMade(move);
+  expectRecordsKept(move);
   // The background of a move between two slides mixes their accents into one block the stage
   // keeps: the frames draw in that block and the two ends, never in a block of their own.
-  const accents = move.flatMap(({ accents: drawn }) => drawn);
-  expect(accents.length).toBeGreaterThan(MOVE_ACCENT_BLOCKS);
-  expect(new Set(accents).size).toBeLessThanOrEqual(MOVE_ACCENT_BLOCKS);
+  expect(move.flatMap(({ accents: drawn }) => drawn).length).toBeGreaterThan(MOVE_ACCENT_BLOCKS);
+
+  start = records.length;
+  await renderer.show({ ...keynoteView(1), variant: 'monolith' }, 'variant');
+  expect(canvas.getAttribute('data-last-transition')).toBe('card-flip');
+  const flip = records.slice(start).filter(({ moving }) => moving);
+  expect(flip.some(({ turned: count }) => count > 0)).toBe(true);
+  expectNothingMade(flip);
+  expectRecordsKept(flip);
 
   start = records.length;
   await renderer.setOverview(true);
-  expectNothingMade(records.slice(start).filter(({ moving }) => moving));
+  const enter = records.slice(start).filter(({ moving }) => moving);
+  expect(enter.some(({ thumbnails }) => thumbnails.length > 0)).toBe(true);
+  expectNothingMade(enter);
+  expectRecordsKept(enter);
 
   start = records.length;
   await framesPass(records, FRAMES_AT_REST);
   const overview = records.slice(start);
   expect(overview.every(({ draws }) => draws.length > 0)).toBe(true);
   expectNothingMade(overview);
+  expectRecordsKept(overview);
   expect(failures).toEqual([]);
 }
 

@@ -1,6 +1,10 @@
 import { PRESETS } from '../../../src/config/presets.ts';
 import type { AccentPair } from '../../../src/deck-data.ts';
-import { accentUniforms, mixAccentUniforms } from '../../../src/runtime/stage/accent-uniforms.ts';
+import {
+  accentUniforms,
+  accentUniformsBlock,
+  mixAccentUniforms,
+} from '../../../src/runtime/stage/accent-uniforms.ts';
 import {
   BackgroundMotion,
   CENTER,
@@ -107,6 +111,48 @@ test('the motion shows the first colors at once and blends later ones from the s
   expect(motion.target).toEqual(to);
   motion.recolor(ONE, true, 3000, false);
   expect(motion.accentAt(3000)).toEqual(accentUniforms(ONE, true));
+});
+
+test('the blend writes the colors between its ends into the block a frame keeps', () => {
+  const motion = new BackgroundMotion();
+  const block = accentUniformsBlock();
+  expect(motion.accentAt(0, block)).toBeNull();
+  motion.recolor(ONE, false, 0, true);
+  const from = accentUniforms(ONE, false);
+  expect(motion.accentAt(0, block)).toEqual(from);
+  expect(motion.accentAt(0, block)).not.toBe(block);
+  motion.recolor(TWO, false, 1000, true);
+  const to = accentUniforms(TWO, false);
+  for (const share of [0.25, 0.5, 0.75]) {
+    const now = 1000 + BACKGROUND_ACCENT_MIX_MS * share;
+    expect(motion.accentAt(now, block)).toBe(block);
+    expect(block).toEqual(mixAccentUniforms(from, to, accentMixProgress(now - 1000)));
+  }
+  const end = motion.accentAt(1000 + BACKGROUND_ACCENT_MIX_MS, block);
+  expect(end).not.toBe(block);
+  expect(end).toEqual(to);
+});
+
+test('a blend cut short starts from a block of its own, which no frame writes over', () => {
+  const motion = new BackgroundMotion();
+  const block = accentUniformsBlock();
+  motion.recolor(ONE, false, 0, true);
+  motion.recolor(TWO, false, 1000, true);
+  const half = 1000 + BACKGROUND_ACCENT_MIX_MS / 2;
+  const onScreen = mixAccentUniforms(
+    accentUniforms(ONE, false),
+    accentUniforms(TWO, false),
+    accentMixProgress(BACKGROUND_ACCENT_MIX_MS / 2),
+  );
+  expect(motion.accentAt(half, block)).toBe(block);
+  // The blend to ONE again starts from the colors on screen, in a block the motion keeps.
+  motion.recolor(ONE, true, half, true);
+  const start = motion.accentAt(half, block);
+  expect(start).not.toBe(block);
+  expect(start).toEqual(onScreen);
+  // A later frame writes the block it keeps; the blend's start stays as it was.
+  motion.accentAt(half + BACKGROUND_ACCENT_MIX_MS / 4, block);
+  expect(motion.accentAt(half, block)).toEqual(onScreen);
 });
 
 test('the motion advances by the frame step, capped, and restarts after a pause', () => {

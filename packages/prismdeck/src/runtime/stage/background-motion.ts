@@ -4,7 +4,12 @@
  * the blend from one slide's accent to the next.
  */
 import type { AccentPair } from '../../deck-data.ts';
-import { type AccentUniforms, accentUniforms, mixAccentUniforms } from './accent-uniforms.ts';
+import {
+  type AccentUniforms,
+  type WritableAccentUniforms,
+  accentUniforms,
+  mixAccentUniforms,
+} from './accent-uniforms.ts';
 import {
   BACKGROUND_ACCENT_MIX_MS,
   BACKGROUND_RESOLUTION_SCALE,
@@ -111,9 +116,9 @@ export class BackgroundMotion {
 
   /**
    * Blends to the colors of a slide (`spectrum` is the slide's `spectrum` flag) from time
-   * `now`. A blend cut short continues from the colors on screen; without `blend`, and for the
-   * first slide, the colors change at once. Returns false when the colors are the target
-   * already.
+   * `now`. A blend cut short continues from the colors on screen, which the new blend keeps in
+   * a block of its own; without `blend`, and for the first slide, the colors change at once.
+   * Returns false when the colors are the target already.
    */
   recolor(accent: AccentPair, spectrum: boolean, now: number, blend: boolean): boolean {
     const key = `${accent.a} ${accent.b} ${String(spectrum)}`;
@@ -128,15 +133,20 @@ export class BackgroundMotion {
     return true;
   }
 
-  /** The colors at time `now`, or null before the first slide. */
-  accentAt(now: number): AccentUniforms | null {
+  /**
+   * The colors at time `now`, or null before the first slide. At either end of a blend they are
+   * the blend's own block, which stays as it is. Between them they are written into `into`
+   * when it is given, so a frame that keeps `into` allocates nothing; a new block without it,
+   * for a caller that keeps the colors beyond the frame, such as a move that starts from them.
+   */
+  accentAt(now: number, into?: WritableAccentUniforms): AccentUniforms | null {
     if (this.#to === null) {
       return null;
     }
     if (this.#from === null) {
       return this.#to;
     }
-    return mixAccentUniforms(this.#from, this.#to, accentMixProgress(now - this.#mixStartMs));
+    return mixAccentUniforms(this.#from, this.#to, accentMixProgress(now - this.#mixStartMs), into);
   }
 
   /** Sets where the pointer is; the eased pointer follows it as frames advance. */

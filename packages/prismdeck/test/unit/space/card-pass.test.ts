@@ -5,9 +5,12 @@ import { CAMERA_NEAR_W, CARD_BLEED } from '../../../src/runtime/stage/constants.
 import { deckPerspectivePx } from '../../../src/runtime/stage/space/arrangement.ts';
 import {
   type CardGlow,
+  CardList,
   type CardView,
   CardTargets,
+  DrawList,
   NEAR_FADE_W,
+  appendCardDraws,
   byDepth,
   cardDraws,
   cardFrame,
@@ -19,6 +22,7 @@ import {
   otherCardsOpacity,
   overviewLiveCard,
   slideGradient,
+  sortByDepth,
   turnedCard,
   viewCard,
 } from '../../../src/runtime/stage/space/card-pass.ts';
@@ -186,6 +190,26 @@ describe('viewCard', () => {
     expect(cards.toSorted(byDepth).map((card) => card.name)).toEqual(['far', 'near']);
   });
 
+  test('sorts cards in place in the order of a stable sort by depth, equal depths in their order', () => {
+    const transform = new Float32Array(16);
+    const card = (depth: number, name: string): { view: CardView; name: string } => ({
+      view: { transform, front: true, depth, nearest: depth },
+      name,
+    });
+    // Depths with ties, in every rotation and in reverse: nearly sorted, reversed, mixed.
+    const depths = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9];
+    const orders = depths.flatMap((_, shift) => {
+      const rotated = [...depths.slice(shift), ...depths.slice(0, shift)];
+      return [rotated, rotated.toReversed()];
+    });
+    for (const order of [[], [1], ...orders]) {
+      const cards = order.map((depth, index) => card(depth, `${depth}#${index}`));
+      const expected = cards.toSorted(byDepth);
+      expect(sortByDepth(cards)).toBe(cards);
+      expect(cards.map(({ name }) => name)).toEqual(expected.map(({ name }) => name));
+    }
+  });
+
   test('writes the transform into the matrix it is given', () => {
     const out = new Float32Array(16);
     expect(viewCard(deckCamera(CAMERA, STAGE), CAMERA, undefined, out)?.transform).toBe(out);
@@ -212,9 +236,23 @@ describe('viewCard', () => {
     expect(second.pose).toBe(secondPose);
     expect(second.projection).toBe(first.projection);
     expect(second.view).toBe(first.view);
-    // The next frame starts over with the first matrix.
-    expect(viewCard(second, CAMERA)?.transform).toBe(near?.transform);
+    // The next frame starts over with the first view and its matrix.
+    const again = viewCard(second, CAMERA);
+    expect(again).toBe(near);
+    expect(again?.transform).toBe(near?.transform);
+    expect(again).toEqual(viewCard(deckCamera(secondPose, STAGE), CAMERA));
     expect([...second.view.inverse]).toEqual([...cameraView(seen([50, 0, 0])).inverse]);
+  });
+
+  test('a card out of view takes a view of the storage too, so the next frame finds it kept', () => {
+    const storage = deckCameraStorage();
+    const behind = seen([0, 0, PERSPECTIVE_PX * 2]);
+    const first = deckCamera(CAMERA, STAGE, storage);
+    expect(viewCard(first, behind)).toBeNull();
+    const shown = viewCard(first, CAMERA);
+    const second = deckCamera(CAMERA, STAGE, storage);
+    expect(viewCard(second, CAMERA)).not.toBe(shown);
+    expect(viewCard(second, CAMERA)).toBe(shown);
   });
 });
 
@@ -445,8 +483,8 @@ describe('liveCards', () => {
       liveCards(camera, poses, frame, faces, state, GRADIENTS, true).map((card) => card.mask),
     ).toEqual(['from', 'to']);
     expect(
-      liveCards(camera, poses, frame, faces, state, GRADIENTS).some((card) => 'mask' in card),
-    ).toBe(false);
+      liveCards(camera, poses, frame, faces, state, GRADIENTS).map((card) => card.mask),
+    ).toEqual([undefined, undefined]);
   });
 });
 
@@ -484,6 +522,70 @@ describe('overviewLiveCard and turnedCard', () => {
     expect(turnedCard(camera, { from: behind, to: behind }, frame, faces, 1, RED_GREEN)).toEqual(
       [],
     );
+  });
+});
+
+describe('CardList and DrawList', () => {
+  const camera = deckCamera(CAMERA, STAGE);
+  const frame = cardFrame(STAGE, 1);
+  const faces = { from: FROM, to: TO };
+  const ahead = seen([0, 0, -PERSPECTIVE_PX]);
+  const turned = { from: ahead, to: seen([0, 0, -PERSPECTIVE_PX], [0, 180 * DEGREE, 0]) };
+
+  test('write the cards and draws of each frame into the records of the frames before', () => {
+    const cards = new CardList();
+    const draws = new DrawList();
+    /** One frame: a move's live cards, then a card flip's card, then their draws. */
+    const frameOf = (energy: number, masked: boolean) => {
+      cards.clear();
+      const state = { travel: 0.3, energy };
+      liveCards(camera, { from: CAMERA, to: ahead }, frame, faces, state, GRADIENTS, masked, cards);
+      turnedCard(camera, turned, frame, faces, energy, RED_GREEN, cards);
+      draws.clear();
+      for (const card of cards.cards) {
+        appendCardDraws(card, draws);
+      }
+      return {
+        cards: [...cards.cards],
+        reverses: cards.cards.map((card) => card.reverse),
+        draws: [...draws.draws],
+        glows: draws.draws.map((draw) => draw.glow),
+      };
+    };
+    const first = frameOf(0.6, true);
+    const second = frameOf(0.4, false);
+    expect(second.cards).toHaveLength(3);
+    second.cards.forEach((card, index) => expect(card).toBe(first.cards[index]));
+    second.reverses.forEach((reverse, index) => expect(reverse).toBe(first.reverses[index]));
+    second.draws.forEach((draw, index) => expect(draw).toBe(first.draws[index]));
+    second.glows.forEach((glow, index) => expect(glow).toBe(first.glows[index]));
+    // Written again, the records hold what fresh ones would.
+    expect(second.cards).toEqual([
+      ...liveCards(
+        camera,
+        { from: CAMERA, to: ahead },
+        frame,
+        faces,
+        { travel: 0.3, energy: 0.4 },
+        GRADIENTS,
+      ),
+      ...turnedCard(camera, turned, frame, faces, 0.4, RED_GREEN),
+    ]);
+    expect(second.draws).toEqual(second.cards.flatMap(cardDraws));
+    expect(second.cards.map((card) => card.mask)).toEqual([undefined, undefined, undefined]);
+  });
+
+  test('make a record only for a card or a draw beyond those of every frame before', () => {
+    const cards = new CardList();
+    cards.clear();
+    overviewLiveCard(camera, ahead, frame, FROM, 0, RED_GREEN, cards);
+    const [kept] = cards.cards;
+    cards.clear();
+    overviewLiveCard(camera, CAMERA, frame, FROM, 0, RED_GREEN, cards);
+    overviewLiveCard(camera, ahead, frame, TO, 0, RED_GREEN, cards);
+    expect(cards.cards[0]).toBe(kept);
+    expect(cards.cards[1]).not.toBe(kept);
+    expect(cards.cards.map((card) => card.face)).toEqual([FROM, TO]);
   });
 });
 

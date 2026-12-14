@@ -133,6 +133,8 @@ const PREPARE_ENTRIES = [
 ] as const;
 type PrepareEntry = (typeof PREPARE_ENTRIES)[number];
 const ADVANCE = 'advance';
+/** The compute pass of each frame's steps: one descriptor, so a frame allocates none. */
+const SIMULATE_PASS: GPUComputePassDescriptor = { label: 'particles simulate' };
 
 /** The particles' shaders, each after the shared chunk, the Matter block and the common head. */
 const HEAD = [SHARED, BLOCK, COMMON];
@@ -452,7 +454,7 @@ class ParticlesEffect implements MatterEffect {
     if (count === 0) {
       return;
     }
-    const pass = encoder.beginComputePass({ label: 'particles simulate' });
+    const pass = encoder.beginComputePass(SIMULATE_PASS);
     pass.setPipeline(this.#computePipeline(SIMULATE_PROGRAM, ADVANCE));
     pass.setBindGroup(0, move.simulateGroup);
     pass.dispatchWorkgroups(Math.ceil(move.capacity / PARTICLE_WORKGROUP));

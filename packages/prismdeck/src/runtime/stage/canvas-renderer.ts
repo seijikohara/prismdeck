@@ -16,11 +16,16 @@
  * once the backend has built the cards' pipelines too. Those build after the first slide
  * shows, and a move or the overview asked for meanwhile waits for them.
  *
- * A frame reuses what it hands on: the arrays of its cards and draws, refilled and sorted in
- * place, the frames of the hero effects and the eased pointer, written in place, and bound
- * callbacks for its passes, so the frames' own code allocates no array or callback. The poses
- * of a move's camera, the cards' views and draws and a blend of colors are still made frame by
- * frame.
+ * A frame reuses what it hands on: the lists of its cards, thumbnails and draws, refilled
+ * frame after frame into records they keep and sorted in place; the cards' views, written into
+ * the camera's storage; the poses of a move's camera and of a turning card, the background's
+ * blended colors, the frames of the hero effects and the eased pointer, written in place; and
+ * bound callbacks for its passes. So the code of a frame at rest, during a move and in the
+ * overview makes no object. A move keeps the colors it starts from in a block of its own, made
+ * as it starts. What an allocation profile of a frame still shows comes from the platform (the
+ * objects WebGPU returns for a frame's encoders, passes and views, the GPU timer's readback,
+ * `webgpu/timer.ts`) and from V8, which boxes a number passed to or returned from a function it
+ * does not inline into a new heap number.
  *
  * Every step card of every slide stands in one 3D space (`space/arrangement.ts`), and a change
  * of view moves the camera from one card to the other (`space/flight-controller.ts`): within a
@@ -130,15 +135,15 @@ import { type DeckSpace, arrange } from './space/arrangement.ts';
 import {
   type CardDraw,
   type CardFrame,
+  CardList,
   type CardTargetPair,
   CardTargets,
   type DeckCamera,
-  type DrawnCard,
+  DrawList,
   type LiveFaces,
   type LiveGradients,
   type LivePoses,
   appendCardDraws,
-  byDepth,
   cardFrame,
   deckCamera,
   deckCameraStorage,
@@ -146,6 +151,7 @@ import {
   otherCardsOpacity,
   overviewLiveCard,
   slideGradient,
+  sortByDepth,
   turnedCard,
 } from './space/card-pass.ts';
 import {
@@ -154,12 +160,18 @@ import {
   type PageMovePick,
   transitionFrameSize,
 } from './space/flight-controller.ts';
-import { cameraAt, cardFlipFaces, drawsOtherCards, smootherstep } from './space/flights.ts';
-import type { Pose } from './space/math.ts';
+import {
+  cameraAtInto,
+  cardFacesStorage,
+  cardFlipFacesInto,
+  drawsOtherCards,
+  smootherstep,
+} from './space/flights.ts';
+import { type Pose, mutablePose } from './space/math.ts';
 import { studioOf } from './space/studio.ts';
 import {
   type CardComposer,
-  type ThumbnailCard,
+  ThumbnailList,
   type ThumbnailStudio,
   Thumbnails,
   thumbnailCards,
@@ -639,6 +651,8 @@ export class CanvasRenderer implements Renderer {
   #frameAccent: AccentUniforms | null = null;
   /** The accent a move's frame mixes its ends into, written again each frame. */
   readonly #moveAccent = accentUniformsBlock();
+  /** The accent a frame reads from the background's blend (accentAt), written again each frame. */
+  readonly #blendAccent = accentUniformsBlock();
   /** The end of a screen-space move whose view the pass being recorded draws. */
   #frameView: MoveEnd | null = null;
   /** The transition the canvas pass of a screen-space move draws, and its uniform block. */
@@ -658,16 +672,24 @@ export class CanvasRenderer implements Renderer {
   readonly #movedStage: MutableBox = { x: 0, y: 0, width: 0, height: 0 };
   /**
    * The cards of the frame being recorded, its draws back to front, the thumbnails it draws and
-   * the live cards it leaves out of them: arrays refilled frame after frame.
+   * the live cards it leaves out of them: lists refilled frame after frame, the first three
+   * into records they keep.
    */
-  readonly #frameCardList: DrawnCard[] = [];
-  readonly #frameDrawList: CardDraw[] = [];
-  readonly #thumbnailList: ThumbnailCard[] = [];
+  readonly #cardList = new CardList();
+  readonly #drawList = new DrawList();
+  readonly #thumbnailList = new ThumbnailList();
   readonly #liveList: MutablePosition[] = [];
   readonly #liveFrom: MutablePosition = { slide: 0, step: 0 };
   readonly #liveTo: MutablePosition = { slide: 0, step: 0 };
   /** How the running move is going, written frame by frame. */
   readonly #flightState: MutableFlightState = { travel: 0, energy: 0 };
+  /** The poses of a card flip's two pages (cardFlipFacesInto), written frame by frame. */
+  readonly #flipFaces = cardFacesStorage();
+  /**
+   * The camera of a screen-space move that flies the swoop arc (#cameraPose), written frame by
+   * frame.
+   */
+  readonly #swoopCamera = mutablePose();
   /** The faces of the live cards' targets `#facesTargets`, made again for other targets. */
   #faces: LiveFaces | null = null;
   #facesTargets: CardTargetPair | null = null;
@@ -1554,6 +1576,8 @@ export class CanvasRenderer implements Renderer {
     const fromPose = from.pose;
     const toPose = to.pose;
     const camera = cameraMoveOf(id);
+    // The pose each of the move's frames writes the effect's camera into.
+    const effectCamera = mutablePose();
     const state: EffectState = {
       id,
       from: targets.from,
@@ -1561,7 +1585,7 @@ export class CanvasRenderer implements Renderer {
       fromPose,
       toPose,
       // The camera the flight controller flies for the move, as a function of the progress.
-      camera: (t) => cameraAt(camera, fromPose, toPose, t, seed, overview),
+      camera: (t) => cameraAtInto(camera, fromPose, toPose, t, seed, overview, effectCamera),
       frame: card,
       stage: this.#css,
       seed,
@@ -1577,7 +1601,8 @@ export class CanvasRenderer implements Renderer {
 
   /**
    * The background's colors from those on screen now to those of `to`, when `to` is another
-   * slide than the current one; null otherwise.
+   * slide than the current one; null otherwise. The colors on screen go into a block of the
+   * move's own (accentAt without a block to write into), as the move reads them every frame.
    */
   #accentsTo(to: MoveEnd | null): RunningMove['accents'] {
     const current = this.#current;
@@ -1646,13 +1671,22 @@ export class CanvasRenderer implements Renderer {
   }
 
   /**
-   * The camera of `move` at `sample`: the controller's, or the swoop arc for a screen-space
-   * move that flies the camera because its transition could not draw as it started.
+   * The camera of `move` at `sample`: the controller's, or the swoop arc, written into a pose
+   * the renderer keeps, for a screen-space move that flies the camera because its transition
+   * could not draw as it started.
    */
   #cameraPose(move: RunningMove, sample: FlightFrame): Pose {
     return move.camera === move.id
       ? sample.camera
-      : cameraAt(move.camera, move.fromPose, move.toPose, sample.t, move.seed, move.overview);
+      : cameraAtInto(
+          move.camera,
+          move.fromPose,
+          move.toPose,
+          sample.t,
+          move.seed,
+          move.overview,
+          this.#swoopCamera,
+        );
   }
 
   // ---------- Events ----------
@@ -2048,9 +2082,14 @@ export class CanvasRenderer implements Renderer {
       this.#recordOverview(frame, backend);
     } else {
       this.#frameGlyphLevel = this.#glyphLevel(this.#frameNow);
-      this.#recordCanvas(frame, backend, this.#background.accentAt(this.#frameNow), null);
+      this.#recordCanvas(frame, backend, this.#blendAccentAt(this.#frameNow), null);
     }
   };
+
+  /** The background's colors at `now`, a blend between slides written into a kept block. */
+  #blendAccentAt(now: number): AccentUniforms | null {
+    return this.#background.accentAt(now, this.#blendAccent);
+  }
 
   /** The brightness of the current slide's glyph: its entry flicker since it showed. */
   #glyphLevel(now: number): number {
@@ -2090,13 +2129,13 @@ export class CanvasRenderer implements Renderer {
     const travel = smootherstep(t);
     const camera = deckCamera(this.#cameraPose(move, sample), css, this.#cameraStorage);
     const faces = this.#facesOf(targets);
-    const cards = this.#frameCardList;
-    cards.length = 0;
+    const cards = this.#cardList;
+    cards.clear();
     if (from !== null && to !== null) {
       if (move.id === 'card-flip') {
         turnedCard(
           camera,
-          cardFlipFaces(from.pose, t, css),
+          cardFlipFacesInto(from.pose, t, css, this.#flipFaces),
           card,
           faces,
           energy,
@@ -2128,7 +2167,7 @@ export class CanvasRenderer implements Renderer {
     }
     const accent =
       move.accents === null
-        ? this.#background.accentAt(this.#frameNow)
+        ? this.#blendAccentAt(this.#frameNow)
         : mixAccentUniforms(move.accents.from, move.accents.to, travel, this.#moveAccent);
     this.#frameTone = effect ? toneWeight(t) : null;
     this.#recordCanvas(frame, backend, accent, this.#drawsOf(cards));
@@ -2145,17 +2184,20 @@ export class CanvasRenderer implements Renderer {
   }
 
   /**
-   * The draws of `cards`, back to front (byDepth), each as cardDraws lists it: `cards` sorted in
-   * place, and the draws in an array refilled frame after frame.
+   * The draws of `cards`, back to front (byDepth), each as cardDraws lists it: the cards sorted
+   * in place (sortByDepth), and the draws in a list refilled frame after frame.
    */
-  #drawsOf(cards: DrawnCard[]): CardDraw[] {
-    cards.sort(byDepth);
-    const draws = this.#frameDrawList;
-    draws.length = 0;
-    for (const card of cards) {
-      appendCardDraws(card, draws);
+  #drawsOf(cards: CardList): readonly CardDraw[] {
+    const sorted = sortByDepth(cards.cards);
+    const draws = this.#drawList;
+    draws.clear();
+    for (let index = 0; index < sorted.length; index += 1) {
+      const card = sorted[index];
+      if (card !== undefined) {
+        appendCardDraws(card, draws);
+      }
     }
-    return draws;
+    return draws.draws;
   }
 
   /**
@@ -2175,7 +2217,7 @@ export class CanvasRenderer implements Renderer {
     if (from === null || to === null) {
       return;
     }
-    const shown = this.#background.accentAt(this.#frameNow);
+    const shown = this.#blendAccentAt(this.#frameNow);
     const level = this.#glyphLevel(this.#frameNow);
     const toLevel = to.slide === this.#current ? level : ignitionLevel(sample.t, move.durationMs);
     this.#recordView(frame, backend, screen.views.from, from, move.accents?.from ?? shown, level);
@@ -2257,8 +2299,8 @@ export class CanvasRenderer implements Renderer {
   #recordOverview(frame: FrameRecorder, backend: StageBackend): void {
     const css = this.#css;
     const camera = deckCamera(this.#deckSpace().overview, css, this.#cameraStorage);
-    const cards = this.#frameCardList;
-    cards.length = 0;
+    const cards = this.#cardList;
+    cards.clear();
     const live = this.#liveList;
     live.length = 0;
     const current = this.#current;
@@ -2283,25 +2325,26 @@ export class CanvasRenderer implements Renderer {
       live.push(livePosition(this.#liveFrom, current.layer.slide.index, step));
     }
     this.#appendThumbnailsSeen(camera, live, OVERVIEW_OPACITY, REST_ENERGY, cards);
-    this.#recordCanvas(
-      frame,
-      backend,
-      this.#background.accentAt(this.#frameNow),
-      this.#drawsOf(cards),
-    );
+    this.#recordCanvas(frame, backend, this.#blendAccentAt(this.#frameNow), this.#drawsOf(cards));
   }
 
-  /** Appends to `into` the cards with a thumbnail, but `live`, as `camera` sees them. */
+  /** Adds to `into` the cards with a thumbnail, but `live`, as `camera` sees them. */
   #appendThumbnailsSeen(
     camera: DeckCamera,
     live: readonly Position[],
     opacity: number,
     energy: number,
-    into: DrawnCard[],
+    into: CardList,
   ): void {
-    const cards = this.#thumbnailList;
-    cards.length = 0;
-    thumbnailCards(this.#thumbnails, this.#deckSpace(), live, this.#gradients, cards);
+    const thumbnails = this.#thumbnailList;
+    thumbnails.clear();
+    const cards = thumbnailCards(
+      this.#thumbnails,
+      this.#deckSpace(),
+      live,
+      this.#gradients,
+      thumbnails,
+    );
     thumbnailDraws(camera, cards, this.#thumbnailQuad(), opacity, energy, into);
   }
 

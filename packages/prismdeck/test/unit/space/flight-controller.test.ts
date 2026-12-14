@@ -123,6 +123,26 @@ describe('FlightController', () => {
     },
   );
 
+  test('writes every frame of every move into one frame and one camera pose', () => {
+    const { controller } = controllerOf();
+    controller.start('particles', FROM, TO, { move: 'particles', seed: 0.25 });
+    const first = controller.frame(START_MS);
+    const camera = controller.frame(START_MS + durationOf('particles') / 4)?.camera;
+    for (const share of [0.3, 0.5, 0.8]) {
+      const now = START_MS + durationOf('particles') * share;
+      const sample = controller.frame(now);
+      expect(sample).toBe(first);
+      expect(sample?.camera).toBe(camera);
+      expect(sample?.camera).toEqual(cameraAt('particles', FROM, TO, share, 0.25, OVERVIEW));
+    }
+    controller.start('step-descend', FROM, TO);
+    controller.frame(START_MS);
+    const descent = controller.frame(START_MS + durationOf('step-descend') / 2);
+    expect(descent).toBe(first);
+    expect(descent?.camera).toBe(camera);
+    expect(descent?.camera).toEqual(cameraAt('step-descend', FROM, TO, 0.5, 0, OVERVIEW));
+  });
+
   test.each(ALL_MOVES)('freeze holds %s at the given progress', (move) => {
     const { controller } = controllerOf({ freeze: 0.3 });
     const ends = vi.fn<() => void>();

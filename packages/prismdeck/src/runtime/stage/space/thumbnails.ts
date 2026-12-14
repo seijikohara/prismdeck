@@ -44,8 +44,10 @@ import type { ViewState } from '../types.ts';
 import type { DeckSpace } from './arrangement.ts';
 import {
   type CardFrame,
+  CardList,
   type DeckCamera,
   type DrawnCard,
+  Records,
   cardFrame,
   viewCard,
 } from './card-pass.ts';
@@ -169,10 +171,52 @@ export interface ThumbnailCard {
   readonly gradient: EffectColors;
 }
 
+/** A ThumbnailCard that a ThumbnailList writes again each frame. */
+interface WritableThumbnailCard extends ThumbnailCard {
+  pose: Pose;
+  texture: GPUTexture;
+  gradient: EffectColors;
+}
+
+/**
+ * The thumbnail cards of a frame, in a list refilled frame after frame: `clear` empties it,
+ * and each card added is written into a record kept from an earlier frame (Records), so a
+ * frame that holds no more cards than one before it makes none. `cards` lists them in the
+ * order added. Records beyond a frame's count keep their last references until a larger
+ * frame writes them, bounded by the largest frame.
+ */
+export class ThumbnailList {
+  readonly cards: ThumbnailCard[] = [];
+  readonly #records = new Records<WritableThumbnailCard>();
+
+  /** Empties the list for the next frame: the cards handed out before are void then. */
+  clear(): void {
+    this.cards.length = 0;
+    this.#records.reset();
+  }
+
+  /**
+   * Adds the card at `pose` drawn from `texture`, its edge glowing in `gradient`. Returns the
+   * card's record.
+   */
+  add(pose: Pose, texture: GPUTexture, gradient: EffectColors): ThumbnailCard {
+    const card = this.#records.next() ?? this.#records.keep({ pose, texture, gradient });
+    card.pose = pose;
+    card.texture = texture;
+    card.gradient = gradient;
+    this.cards.push(card);
+    return card;
+  }
+}
+
+/** The poses of a slide missing from the space: none. */
+const NO_POSES: readonly Pose[] = [];
+
 /** Whether `live` holds step `step` of slide `slide`. */
 function isLive(live: readonly Position[], slide: number, step: number): boolean {
-  for (const card of live) {
-    if (card.slide === slide && card.step === step) {
+  for (let index = 0; index < live.length; index += 1) {
+    const card = live[index];
+    if (card !== undefined && card.slide === slide && card.step === step) {
       return true;
     }
   }
@@ -181,19 +225,19 @@ function isLive(live: readonly Position[], slide: number, step: number): boolean
 
 /**
  * The cards of `space` that have a thumbnail in `set`, but `live` (a move's live cards), each
- * with its slide's gradient in `gradients` (slideGradient, one per slide). Appended to `into`,
- * a new array when it is not given, which is returned.
+ * with its slide's gradient in `gradients` (slideGradient, one per slide). Added to `into`, a
+ * new list when it is not given, whose cards are returned.
  */
 export function thumbnailCards(
   set: Pick<ThumbnailSet, 'texture'>,
   space: DeckSpace,
   live: readonly Position[],
   gradients: readonly EffectColors[],
-  into: ThumbnailCard[] = [],
-): ThumbnailCard[] {
+  into: ThumbnailList = new ThumbnailList(),
+): readonly ThumbnailCard[] {
   const stacks = space.cards;
   for (let slide = 0; slide < stacks.length; slide += 1) {
-    const stack = stacks[slide] ?? [];
+    const stack = stacks[slide] ?? NO_POSES;
     for (let step = 0; step < stack.length; step += 1) {
       const pose = stack[step];
       if (pose === undefined || isLive(live, slide, step)) {
@@ -202,17 +246,17 @@ export function thumbnailCards(
       const texture = set.texture(slide, step);
       const gradient = gradients[slide];
       if (texture !== null && gradient !== undefined) {
-        into.push({ pose, texture, gradient });
+        into.add(pose, texture, gradient);
       }
     }
   }
-  return into;
+  return into.cards;
 }
 
 /**
  * `cards` as `camera` sees them, drawn over `box` (thumbnailFrame's quad), face and back at
  * `opacity`, the edge of each glowing with its gradient at `energy`, the move's energy; a card
- * out of view is left out. Appended to `into`, a new array when it is not given, which is
+ * out of view is left out. Added to `into`, a new list when it is not given, whose cards are
  * returned.
  */
 export function thumbnailDraws(
@@ -221,16 +265,16 @@ export function thumbnailDraws(
   box: Box,
   opacity: number,
   energy: number,
-  into: DrawnCard[] = [],
-): DrawnCard[] {
-  for (const card of cards) {
-    const view = viewCard(camera, card.pose, box);
-    if (view !== null) {
-      const glow = { strength: energy, gradient: card.gradient };
-      into.push({ view, face: card.texture, box, opacity, back: opacity, glow });
+  into: CardList = new CardList(),
+): readonly DrawnCard[] {
+  for (let index = 0; index < cards.length; index += 1) {
+    const card = cards[index];
+    const view = card === undefined ? null : viewCard(camera, card.pose, box);
+    if (card !== undefined && view !== null) {
+      into.add(view, card.texture, box, opacity, opacity, energy, card.gradient);
     }
   }
-  return into;
+  return into.cards;
 }
 
 /** The GPU side of a capture, on the stage backend (`studio.ts`). */

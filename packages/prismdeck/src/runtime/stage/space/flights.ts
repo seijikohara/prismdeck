@@ -34,6 +34,12 @@
  * Every move eases with smootherstep, so the camera leaves and lands at rest, and returns
  * the end poses themselves at t ≤ 0 and t ≥ 1. The energy of every move, which the card
  * edges glow with, is 0 at both ends.
+ *
+ * A frame asks for the camera with cameraAtInto and for a turning card with
+ * cardFlipFacesInto, which write the poses they make into poses the caller keeps and work in
+ * scratch space of this module, so neither allocates; cameraAt and cardFlipFaces return new
+ * poses, or the end poses themselves where they did (at the ends, and cameraAt where it holds
+ * the camera), with the same numbers.
  */
 import type { PageMoveId } from '../../../deck-data.ts';
 import {
@@ -46,20 +52,25 @@ import type { CssSize } from '../backend.ts';
 import { CARD_BLEED } from '../constants.ts';
 import {
   DEGREE,
+  type MutablePose,
+  type MutableVec3,
   type Pose,
   type Vec3,
-  add,
+  addInto,
   clamp01,
-  composePose,
-  composeRotation,
+  composePoseInto,
+  composeRotationInto,
+  copyPose,
+  copyVec3,
   dot,
   length,
-  lerpPose,
-  lerpVec3,
-  rotateVector,
-  scaled,
-  slerpRotation,
-  subtract,
+  lerpPoseInto,
+  lerpVec3Into,
+  mutablePose,
+  rotateVectorInto,
+  scaledInto,
+  slerpRotationInto,
+  subtractInto,
 } from './math.ts';
 
 /** The camera paths of page moves. */
@@ -68,8 +79,18 @@ type FlightId = 'swoop';
 /** Any move the camera can make. */
 type MoveId = PageMoveId | FixedMoveId;
 
-/** Where the camera is at progress t of a move from `from` to `to`. */
-type Choreography = (from: Pose, to: Pose, t: number, seed: number, overview: Pose) => Pose;
+/**
+ * Where the camera is at progress t of a move from `from` to `to`: `from`, `to` or `overview`
+ * itself, or `out`, written. `out` is none of them.
+ */
+type Choreography = (
+  from: Pose,
+  to: Pose,
+  t: number,
+  seed: number,
+  overview: Pose,
+  out: MutablePose,
+) => Pose;
 
 /** A camera's axis in its own frame back away from what it sees. */
 const BACK: Vec3 = [0, 0, 1];
@@ -225,58 +246,93 @@ export function drawsOtherCards(move: MoveId): boolean {
   return move !== 'card-flip' && !inScreenSpace(move);
 }
 
-/** `rotation` turned in its own frame like CSS `rotateX(pitch) rotateY(yaw) rotateZ(roll)`. */
-function turned(rotation: Vec3, pitch: number, yaw: number, roll: number): Vec3 {
-  return composeRotation(rotation, [pitch, yaw, roll]);
-}
+/**
+ * Scratch space of the choreographies: vectors that each call writes and reads before it
+ * returns, so no call allocates.
+ */
+const offsetScratch: MutableVec3 = [0, 0, 0];
+const turnScratch: MutableVec3 = [0, 0, 0];
+const backScratch: MutableVec3 = [0, 0, 0];
+const axisScratch: MutableVec3 = [0, 0, 0];
+const focusScratch: MutableVec3 = [0, 0, 0];
 
-/** A camera with `rotation` that sees `focus` at the stage's center, `distance` before it. */
-function looking(focus: Vec3, distance: number, rotation: Vec3, scale: number): Pose {
-  return {
-    position: add(focus, rotateVector(rotation, scaled(BACK, distance))),
-    rotation,
-    scale,
-  };
-}
-
-/** Where the swoop stands at a progress, before its own turns (vantageAt). */
-interface Vantage {
-  /** The point the camera looks at: the card it leaves, moving over to the card it flies to. */
-  readonly focus: Vec3;
-  /** The camera's rotation: the end card's, leaning over to the overview's while out. */
-  readonly rotation: Vec3;
-  readonly scale: number;
-  /** The distance from the focus to the overview camera, times how far out the camera is. */
-  readonly out: number;
-  /** A bulge (0..1..0) over the crossing, which the swoop's own turns follow. */
-  readonly middle: number;
+/**
+ * Writes `rotation` turned in its own frame like CSS `rotateX(pitch) rotateY(yaw)
+ * rotateZ(roll)` into `out`, which may be `rotation`, and returns it.
+ */
+function turnedInto(
+  rotation: Vec3,
+  pitch: number,
+  yaw: number,
+  roll: number,
+  out: MutableVec3,
+): MutableVec3 {
+  turnScratch[0] = pitch;
+  turnScratch[1] = yaw;
+  turnScratch[2] = roll;
+  return composeRotationInto(rotation, turnScratch, out);
 }
 
 /**
- * The frame of the swoop at progress t: out toward `overview` over the first VANTAGE_SHARE
- * of the flight, back in over the last VANTAGE_SHARE, across in between.
+ * Writes into `out`, and returns, a camera with `rotation` (which may be `out.rotation`) that
+ * sees `focus` at the stage's center, `distance` before it.
  */
-function vantageAt(from: Pose, to: Pose, t: number, overview: Pose): Vantage {
+function lookingInto(
+  focus: Vec3,
+  distance: number,
+  rotation: Vec3,
+  scale: number,
+  out: MutablePose,
+): MutablePose {
+  copyVec3(rotation, out.rotation);
+  rotateVectorInto(out.rotation, scaledInto(BACK, distance, offsetScratch), offsetScratch);
+  addInto(focus, offsetScratch, out.position);
+  out.scale = scale;
+  return out;
+}
+
+/** Where the swoop stands at a progress, before its own turns (vantageAt), written in place. */
+interface Vantage {
+  /** The point the camera looks at: the card it leaves, moving over to the card it flies to. */
+  readonly focus: MutableVec3;
+  /** The camera's rotation: the end card's, leaning over to the overview's while out. */
+  readonly rotation: MutableVec3;
+  scale: number;
+  /** The distance from the focus to the overview camera, times how far out the camera is. */
+  out: number;
+  /** A bulge (0..1..0) over the crossing, which the swoop's own turns follow. */
+  middle: number;
+}
+
+/** The vantage that every frame of the swoop writes. */
+const vantageScratch: Vantage = {
+  focus: [0, 0, 0],
+  rotation: [0, 0, 0],
+  scale: 1,
+  out: 0,
+  middle: 0,
+};
+
+/**
+ * Writes into `out`, and returns, the frame of the swoop at progress t: out toward `overview`
+ * over the first VANTAGE_SHARE of the flight, back in over the last VANTAGE_SHARE, across in
+ * between.
+ */
+function vantageAt(from: Pose, to: Pose, t: number, overview: Pose, out: Vantage): Vantage {
   const shift = easedOver(t, VANTAGE_SHARE, FOCUS_SHIFT_END);
   const reach =
     t < VANTAGE_SHARE ? easedOver(t, 0, VANTAGE_SHARE) : 1 - easedOver(t, 1 - VANTAGE_SHARE, 1);
-  const focus = lerpVec3(from.position, to.position, shift);
-  const rotation = slerpRotation(
-    slerpRotation(from.rotation, to.rotation, shift),
-    overview.rotation,
-    reach,
-  );
-  return {
-    focus,
-    rotation,
-    scale: from.scale + (to.scale - from.scale) * shift,
-    out: length(subtract(overview.position, focus)) * reach,
-    middle: bulge((t - VANTAGE_SHARE) / (1 - 2 * VANTAGE_SHARE)),
-  };
+  lerpVec3Into(from.position, to.position, shift, out.focus);
+  slerpRotationInto(from.rotation, to.rotation, shift, out.rotation);
+  slerpRotationInto(out.rotation, overview.rotation, reach, out.rotation);
+  out.scale = from.scale + (to.scale - from.scale) * shift;
+  out.out = length(subtractInto(overview.position, out.focus, offsetScratch)) * reach;
+  out.middle = bulge((t - VANTAGE_SHARE) / (1 - 2 * VANTAGE_SHARE));
+  return out;
 }
 
-const swoop: Choreography = (from, to, t, seed, overview) => {
-  const vantage = vantageAt(from, to, t, overview);
+const swoop: Choreography = (from, to, t, seed, overview, out) => {
+  const vantage = vantageAt(from, to, t, overview, vantageScratch);
   // The seed turns the swing around the view axis: right, down, left or up, or between.
   const side = seed * FULL_TURN;
   const swing = SWOOP_SWING_DEGREES * DEGREE * vantage.middle;
@@ -284,12 +340,8 @@ const swoop: Choreography = (from, to, t, seed, overview) => {
   // (rotateZ) would lean its top rightward, out of the turn, so it rolls the other way. A
   // swing straight up or down takes no bank.
   const bank = -SWOOP_BANK_DEGREES * DEGREE * Math.cos(side) * vantage.middle;
-  return looking(
-    vantage.focus,
-    SWOOP_REACH * vantage.out,
-    turned(vantage.rotation, swing * Math.sin(side), swing * Math.cos(side), bank),
-    vantage.scale,
-  );
+  turnedInto(vantage.rotation, swing * Math.sin(side), swing * Math.cos(side), bank, out.rotation);
+  return lookingInto(vantage.focus, SWOOP_REACH * vantage.out, out.rotation, vantage.scale, out);
 };
 
 const FLIGHTS: Readonly<Record<FlightId, Choreography>> = { swoop };
@@ -297,53 +349,56 @@ const FLIGHTS: Readonly<Record<FlightId, Choreography>> = { swoop };
 /** The camera holds on the card it leaves until the move ends. */
 const hold: Choreography = (from) => from;
 
-const stepDescend: Choreography = (from, to, t) => {
+const stepDescend: Choreography = (from, to, t, _seed, _overview, out) => {
   const eased = smootherstep(t);
-  const base = lerpPose(from, to, eased);
-  const span = length(subtract(to.position, from.position));
+  lerpPoseInto(from, to, eased, out);
+  const span = length(subtractInto(to.position, from.position, offsetScratch));
   const easeBack = STEP_DESCEND_PULL_BACK * span * Math.sin(HALF_TURN * eased);
-  return {
-    position: add(base.position, rotateVector(base.rotation, scaled(BACK, easeBack))),
-    rotation: base.rotation,
-    scale: base.scale,
-  };
+  rotateVectorInto(out.rotation, scaledInto(BACK, easeBack, offsetScratch), offsetScratch);
+  addInto(out.position, offsetScratch, out.position);
+  return out;
 };
 
 /**
- * The camera on its way from `card` (u = 0) out to `overview` (u = 1): it looks at a focus
- * that moves from the card to the overview's view axis, level with the card, from a
- * distance that grows to the overview's over GRAND_TOUR_PULL_SHARE of the way, as it turns
- * to the overview's rotation, so it arrives on the overview itself.
+ * Writes into `out`, and returns, the camera on its way from `card` (u = 0) out to `overview`
+ * (u = 1): it looks at a focus that moves from the card to the overview's view axis, level
+ * with the card, from a distance that grows to the overview's over GRAND_TOUR_PULL_SHARE of
+ * the way, as it turns to the overview's rotation, so it arrives on the overview itself.
  */
-function outToOverview(card: Pose, overview: Pose, u: number): Pose {
+function outToOverview(card: Pose, overview: Pose, u: number, out: MutablePose): MutablePose {
   const eased = smootherstep(u);
-  const back = rotateVector(overview.rotation, BACK);
-  const depth = dot(subtract(overview.position, card.position), back);
-  const onAxis = subtract(overview.position, scaled(back, depth));
-  return looking(
-    lerpVec3(card.position, onAxis, eased),
+  const back = rotateVectorInto(overview.rotation, BACK, backScratch);
+  const depth = dot(subtractInto(overview.position, card.position, offsetScratch), back);
+  const onAxis = subtractInto(overview.position, scaledInto(back, depth, axisScratch), axisScratch);
+  const focus = lerpVec3Into(card.position, onAxis, eased, focusScratch);
+  slerpRotationInto(card.rotation, overview.rotation, eased, out.rotation);
+  return lookingInto(
+    focus,
     depth * easedOver(u, 0, GRAND_TOUR_PULL_SHARE),
-    slerpRotation(card.rotation, overview.rotation, eased),
+    out.rotation,
     card.scale + (overview.scale - card.scale) * eased,
+    out,
   );
 }
 
-const grandTour: Choreography = (from, to, t, _seed, overview) => {
+const grandTour: Choreography = (from, to, t, _seed, overview, out) => {
   if (t < GRAND_TOUR_HOLD_START) {
-    return outToOverview(from, overview, t / GRAND_TOUR_HOLD_START);
+    return outToOverview(from, overview, t / GRAND_TOUR_HOLD_START, out);
   }
   if (t <= GRAND_TOUR_HOLD_END) {
     return overview;
   }
   // The way in is the way out from the `end` card, flown backward.
-  return outToOverview(to, overview, (1 - t) / (1 - GRAND_TOUR_HOLD_END));
+  return outToOverview(to, overview, (1 - t) / (1 - GRAND_TOUR_HOLD_END), out);
 };
 
 /** From the card at `from` out to the overview camera `to`: the grand tour's way out. */
-const overviewEnter: Choreography = (from, to, t) => outToOverview(from, to, t);
+const overviewEnter: Choreography = (from, to, t, _seed, _overview, out) =>
+  outToOverview(from, to, t, out);
 
 /** From the overview camera `from` in to the card at `to`: the grand tour's way in. */
-const overviewLeave: Choreography = (from, to, t) => outToOverview(to, from, 1 - t);
+const overviewLeave: Choreography = (from, to, t, _seed, _overview, out) =>
+  outToOverview(to, from, 1 - t, out);
 
 const FIXED_MOVES: Readonly<Record<FixedMoveId, Choreography>> = {
   'step-descend': stepDescend,
@@ -374,6 +429,7 @@ function choreographyOf(move: MoveId): Choreography {
  * The camera at progress t of `move` from `from` to `to`, with `seed` in [0, 1) and the
  * deck's overview camera `overview`. Returns `from` itself at t ≤ 0 and `to` itself at
  * t ≥ 1. For `overview-enter`, `to` is the overview camera; for `overview-leave`, `from` is.
+ * Allocates the pose it makes; a frame calls cameraAtInto.
  */
 export function cameraAt(
   move: MoveId,
@@ -383,13 +439,30 @@ export function cameraAt(
   seed: number,
   overview: Pose,
 ): Pose {
+  return cameraAtInto(move, from, to, t, seed, overview, mutablePose());
+}
+
+/**
+ * cameraAt, with the pose it makes written into `out`, a pose the caller keeps that is none of
+ * `from`, `to` and `overview`: returns `out`, or one of those poses itself where cameraAt
+ * returns it (the ends, a held camera, the grand tour's hold on the overview).
+ */
+export function cameraAtInto(
+  move: MoveId,
+  from: Pose,
+  to: Pose,
+  t: number,
+  seed: number,
+  overview: Pose,
+  out: MutablePose,
+): Pose {
   if (t <= 0) {
     return from;
   }
   if (t >= 1) {
     return to;
   }
-  return choreographyOf(move)(from, to, t, seed, overview);
+  return choreographyOf(move)(from, to, t, seed, overview, out);
 }
 
 /** The two pages of a card that turns over: the one it turns away and the one on its back. */
@@ -400,22 +473,72 @@ export interface CardFaces {
   readonly to: Pose;
 }
 
+/** CardFaces whose poses cardFlipFacesInto writes in place. */
+export interface MutableCardFaces extends CardFaces {
+  readonly from: MutablePose;
+  readonly to: MutablePose;
+}
+
+/** Faces for cardFlipFacesInto to write into, kept by a renderer across frames. */
+export function cardFacesStorage(): MutableCardFaces {
+  return { from: mutablePose(), to: mutablePose() };
+}
+
+/** The pose in the card's own frame that turnedFace composes the card with, written per call. */
+const turnScratchPose: MutablePose = mutablePose();
+
+/**
+ * Writes into `out` the card at `card` backed away by `recede` and turned by `angle` about its
+ * vertical axis, both in its own frame.
+ */
+function turnedFace(card: Pose, recede: number, angle: number, out: MutablePose): void {
+  const local = turnScratchPose;
+  local.position[0] = 0;
+  local.position[1] = 0;
+  local.position[2] = -recede;
+  local.rotation[0] = 0;
+  local.rotation[1] = angle;
+  local.rotation[2] = 0;
+  local.scale = 1;
+  composePoseInto(card, local, out);
+}
+
 /**
  * The card at `card` turned over by progress t of a card flip on a stage of `stage`: it turns
  * half a turn about its vertical axis (rotateY: its right edge away from the eye) as it backs
  * away by CARD_FLIP_RECEDE of how far the turn brings its nearest edge forward, and comes
  * back. The page it leaves faces the eye until the middle; the other variant's page, back to
  * back with it, after it, the right way round: no page is ever seen mirrored. At t ≤ 0 the
- * page left is at `card` itself, at t ≥ 1 the other page.
+ * page left is at `card` itself, at t ≥ 1 the other page. Allocates the poses it makes; a
+ * frame calls cardFlipFacesInto.
  */
 export function cardFlipFaces(card: Pose, t: number, stage: CssSize): CardFaces {
+  const faces = cardFlipFacesInto(card, t, stage, cardFacesStorage());
+  return { from: t <= 0 ? card : faces.from, to: t >= 1 ? card : faces.to };
+}
+
+/**
+ * cardFlipFaces written into `out`, which the caller keeps, and returned; where cardFlipFaces
+ * returns `card` itself, `out` holds a copy of it.
+ */
+export function cardFlipFacesInto(
+  card: Pose,
+  t: number,
+  stage: CssSize,
+  out: MutableCardFaces,
+): MutableCardFaces {
   const turn = HALF_TURN * smootherstep(clamp01(t));
   const reach = stage.width / 2 + CARD_BLEED * stage.height;
   const recede = CARD_FLIP_RECEDE * reach * Math.sin(turn);
-  const face = (angle: number): Pose =>
-    composePose(card, { position: [0, 0, -recede], rotation: [0, angle, 0], scale: 1 });
-  return {
-    from: t <= 0 ? card : face(turn),
-    to: t >= 1 ? card : face(turn - HALF_TURN),
-  };
+  if (t <= 0) {
+    copyPose(card, out.from);
+  } else {
+    turnedFace(card, recede, turn, out.from);
+  }
+  if (t >= 1) {
+    copyPose(card, out.to);
+  } else {
+    turnedFace(card, recede, turn - HALF_TURN, out.to);
+  }
+  return out;
 }

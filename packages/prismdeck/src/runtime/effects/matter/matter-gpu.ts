@@ -11,12 +11,14 @@ import { CAMERA_NEAR_W } from '../../stage/constants.ts';
 import type { CardFrame, DeckCamera } from '../../stage/space/card-pass.ts';
 import {
   type Mat4,
+  type MutableVec3,
   type Pose,
   type Vec3,
-  inversePose,
+  inversePoseInto,
   multiply,
+  mutablePose,
   poseMatrix,
-  rotateVector,
+  rotateVectorInto,
   translation,
 } from '../../stage/space/math.ts';
 
@@ -116,11 +118,22 @@ export function cellMapUsage(): GPUTextureUsageFlags {
 /** Floats of a 4×4 matrix. */
 const MAT4_FLOATS = 16;
 
+/** Scratch space of viewProjection, written by each call, so a frame allocates nothing. */
+const centerScratch = new Float32Array(MAT4_FLOATS);
+const centeredScratch = new Float32Array(MAT4_FLOATS);
+const inverseScratch = new Float32Array(MAT4_FLOATS);
+const inversePoseScratch = mutablePose();
+
 /** Canvas CSS px (homogeneous) from the world, through `camera`, into `out`. */
-function viewProjection(camera: DeckCamera, out: Mat4 = new Float32Array(MAT4_FLOATS)): Mat4 {
+function viewProjection(camera: DeckCamera, out: Mat4): Mat4 {
   const { stage } = camera;
-  const centered = multiply(camera.projection, translation(stage.width / 2, stage.height / 2));
-  return multiply(centered, poseMatrix(inversePose(camera.pose)), out);
+  const centered = multiply(
+    camera.projection,
+    translation(stage.width / 2, stage.height / 2, 0, centerScratch),
+    centeredScratch,
+  );
+  const inverse = poseMatrix(inversePoseInto(camera.pose, inversePoseScratch), inverseScratch);
+  return multiply(centered, inverse, out);
 }
 
 /**
@@ -160,6 +173,13 @@ function cardUvMatrix(
 const SCREEN_RIGHT: Vec3 = [1, 0, 0];
 const SCREEN_DOWN: Vec3 = [0, 1, 0];
 
+/** Writes the 3 components of `v` into `floats` at `at`. */
+function writeVec3(floats: Float32Array, at: number, v: Vec3): void {
+  floats[at] = v[0];
+  floats[at + 1] = v[1];
+  floats[at + 2] = v[2];
+}
+
 /**
  * The Matter block of the particles effect, packed as matter-block.wgsl lays it out, in one
  * buffer reused move after move: `cards` writes what a move fixes, `camera` what each frame
@@ -170,6 +190,8 @@ export class MatterBlock {
   readonly floats: Float32Array = new Float32Array(this.#block);
   readonly words: Uint32Array = new Uint32Array(this.#block);
   readonly #matrix = new Float32Array(MAT4_FLOATS);
+  /** A screen axis turned into the world, written again for each frame's camera. */
+  readonly #axis: MutableVec3 = [0, 0, 0];
 
   /** Sets both cards' uv matrices, the stage's size (stage.xy) and the depth range. */
   cards(fromPose: Pose, toPose: Pose, stage: CssSize, frame: Pick<CardFrame, 'box'>): void {
@@ -182,12 +204,16 @@ export class MatterBlock {
     floats[MATTER_AT.depth + 1] = LAYER_DEPTH_TERMS[1] ?? 0;
   }
 
-  /** Sets the frame's camera: its view projection and its screen axes in the world. */
+  /**
+   * Sets the frame's camera: its view projection and its screen axes in the world, through
+   * matrices and vectors kept for it, so a frame allocates nothing.
+   */
   camera(camera: DeckCamera): void {
     const { floats } = this;
+    const { rotation } = camera.pose;
     floats.set(viewProjection(camera, this.#matrix), MATTER_AT.viewProjection);
-    floats.set(rotateVector(camera.pose.rotation, SCREEN_RIGHT), MATTER_AT.cameraRight);
-    floats.set(rotateVector(camera.pose.rotation, SCREEN_DOWN), MATTER_AT.cameraDown);
+    writeVec3(floats, MATTER_AT.cameraRight, rotateVectorInto(rotation, SCREEN_RIGHT, this.#axis));
+    writeVec3(floats, MATTER_AT.cameraDown, rotateVectorInto(rotation, SCREEN_DOWN, this.#axis));
   }
 
   /** Writes the block into `buffer` on `queue`. */
