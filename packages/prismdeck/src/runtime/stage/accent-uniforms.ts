@@ -5,7 +5,7 @@
 import { PRESETS } from '../../config/presets.ts';
 import type { AccentPair } from '../../deck-data.ts';
 import { type Vec3, hexToLinear, luminance } from './color.ts';
-import { clamp01, lerpVec3 } from './space/math.ts';
+import { type MutableVec3, clamp01, lerpVec3, lerpVec3Into } from './space/math.ts';
 
 /** The colors one frame of the background is drawn with. */
 export interface AccentUniforms {
@@ -22,8 +22,8 @@ export interface AccentUniforms {
 
 /** AccentUniforms whose colors and mix mixAccentUniforms writes in place. */
 export interface WritableAccentUniforms extends AccentUniforms {
-  readonly colorA: [number, number, number];
-  readonly colorB: [number, number, number];
+  readonly colorA: MutableVec3;
+  readonly colorB: MutableVec3;
   spectrumMix: number;
 }
 
@@ -53,13 +53,6 @@ export function accentUniforms(accent: AccentPair, spectrum: boolean): AccentUni
     colorB: unitLuminance(accent.b),
     spectrumMix: spectrum ? 1 : 0,
   };
-}
-
-/** Writes `from` to `to` at `t` into `out`, channel by channel. */
-function lerpVec3Into(from: Vec3, to: Vec3, t: number, out: [number, number, number]): void {
-  out[0] = lerp(from[0], to[0], t);
-  out[1] = lerp(from[1], to[1], t);
-  out[2] = lerp(from[2], to[2], t);
 }
 
 /**

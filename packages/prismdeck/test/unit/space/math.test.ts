@@ -2,24 +2,44 @@ import type { CssSize } from '../../../src/runtime/stage/backend.ts';
 import {
   DEGREE,
   type Mat4,
+  type MutableVec3,
   type Pose,
   type Vec3,
+  add,
+  addInto,
   angleBetween,
   cameraView,
   cardTransform,
   composePose,
+  composePoseInto,
   composeRotation,
+  composeRotationInto,
+  copyPose,
   inversePose,
+  inversePoseInto,
   lerpPose,
+  lerpPoseInto,
+  lerpVec3,
+  lerpVec3Into,
   multiply,
+  mutablePose,
   perspective,
+  pointOf,
+  pointOfInto,
   poseMatrix,
   projectPoint,
   rotateVector,
+  rotateVectorInto,
   rotationX,
   rotationY,
   rotationZ,
+  scaled,
+  scaledInto,
   screenProjection,
+  slerpRotation,
+  slerpRotationInto,
+  subtract,
+  subtractInto,
   translation,
 } from '../../../src/runtime/stage/space/math.ts';
 
@@ -337,5 +357,84 @@ describe('lerpPose', () => {
     const end: Pose = { position: [0, 0, 0], rotation: [0, 0, 350 * DEGREE], scale: 1 };
     const half = lerpPose(start, end, 0.5).rotation;
     expect(angleBetween(half, [0, 0, -5 * DEGREE])).toBeLessThan(ANGLE_TOLERANCE);
+  });
+});
+
+describe('the output-argument forms', () => {
+  /** Poses of every kind: turned on every axis, in gimbal lock, unturned, scaled. */
+  const POSES: readonly Pose[] = [
+    { position: [120, -340, 560], rotation: [0.4, -1.1, 2.3], scale: 1 },
+    { position: [-2000, 75.5, -12], rotation: [0, 90 * DEGREE, 0], scale: 0.5 },
+    { position: [0, 0, 0], rotation: [0, 0, 0], scale: 2.5 },
+    { position: [3.25, 1e4, -7e3], rotation: [-2.9, 0.2, -0.7], scale: 1.75 },
+  ];
+  /** Progress values: the ends, between them, and beyond them. */
+  const SHARES = [0, 0.25, 0.5, 0.9, 1, -0.2, 1.3];
+  const pairs = POSES.flatMap((a) => POSES.map((b) => [a, b] as const));
+
+  test('the vector forms give the numbers of the allocating forms, written into the vector they are given', () => {
+    for (const [a, b] of pairs) {
+      const out: MutableVec3 = [0, 0, 0];
+      expect(addInto(a.position, b.position, out)).toBe(out);
+      expect(out).toEqual(add(a.position, b.position));
+      expect(subtractInto(a.position, b.position, out)).toBe(out);
+      expect(out).toEqual(subtract(a.position, b.position));
+      expect(scaledInto(a.position, b.scale, out)).toBe(out);
+      expect(out).toEqual(scaled(a.position, b.scale));
+      for (const t of SHARES) {
+        expect(lerpVec3Into(a.position, b.position, t, out)).toBe(out);
+        expect(out).toEqual(lerpVec3(a.position, b.position, t));
+      }
+    }
+  });
+
+  test('the rotation forms give the numbers of the allocating forms, written into the vector they are given', () => {
+    for (const [a, b] of pairs) {
+      const out: MutableVec3 = [0, 0, 0];
+      expect(rotateVectorInto(a.rotation, b.position, out)).toBe(out);
+      expect(out).toEqual(rotateVector(a.rotation, b.position));
+      expect(composeRotationInto(a.rotation, b.rotation, out)).toBe(out);
+      expect(out).toEqual(composeRotation(a.rotation, b.rotation));
+      for (const t of SHARES) {
+        expect(slerpRotationInto(a.rotation, b.rotation, t, out)).toBe(out);
+        expect(out).toEqual(slerpRotation(a.rotation, b.rotation, t));
+      }
+    }
+  });
+
+  test('the pose forms give the numbers of the allocating forms, written into the pose they are given', () => {
+    for (const [a, b] of pairs) {
+      const out = mutablePose();
+      const point: MutableVec3 = [0, 0, 0];
+      expect(pointOfInto(a, b.position, point)).toBe(point);
+      expect(point).toEqual(pointOf(a, b.position));
+      expect(composePoseInto(a, b, out)).toBe(out);
+      expect(out).toEqual(composePose(a, b));
+      expect(inversePoseInto(a, out)).toBe(out);
+      expect(out).toEqual(inversePose(a));
+      for (const t of SHARES) {
+        expect(lerpPoseInto(a, b, t, out)).toBe(out);
+        expect(out).toEqual(lerpPose(a, b, t));
+      }
+      expect(copyPose(a, out)).toBe(out);
+      expect(out).toEqual(a);
+    }
+  });
+
+  test('read every input before they write, so the output may be an input where they say so', () => {
+    for (const [a, b] of pairs) {
+      const position: MutableVec3 = [...b.position];
+      expect(rotateVectorInto(a.rotation, position, position)).toEqual(
+        rotateVector(a.rotation, b.position),
+      );
+      const rotation: MutableVec3 = [...a.rotation];
+      expect(composeRotationInto(rotation, b.rotation, rotation)).toEqual(
+        composeRotation(a.rotation, b.rotation),
+      );
+      const second = copyPose(b, mutablePose());
+      expect(composePoseInto(a, second, second)).toEqual(composePose(a, b));
+      const first = copyPose(a, mutablePose());
+      expect(lerpPoseInto(first, b, 0.5, first)).toEqual(lerpPose(a, b, 0.5));
+    }
   });
 });

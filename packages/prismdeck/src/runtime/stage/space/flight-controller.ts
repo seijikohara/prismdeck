@@ -14,6 +14,9 @@
  * A move's clock starts at its first frame, so time spent before that frame (preparing a
  * slide, waiting for a paint) does not skip part of the move. `?freeze=` holds every move at
  * one progress and never ends it. The deck's overview camera is read as each move starts.
+ *
+ * `frame` writes each frame into one FlightFrame and its camera into one pose, both kept by
+ * the controller, so a frame allocates nothing.
  */
 import type { EffectChoice, PageMoveId } from '../../../deck-data.ts';
 import {
@@ -27,8 +30,8 @@ import type { Picker } from '../../deck/picker.ts';
 import type { CssSize } from '../backend.ts';
 import { TRANSITION_MAX_PIXEL_RATIO } from '../constants.ts';
 import type { TexelSize } from '../texels.ts';
-import { cameraAt, moveEnergy } from './flights.ts';
-import { clamp01, type Pose } from './math.ts';
+import { cameraAtInto, moveEnergy } from './flights.ts';
+import { type MutablePose, type Pose, clamp01, mutablePose } from './math.ts';
 
 export type { TexelSize };
 
@@ -82,6 +85,13 @@ export interface FlightFrame {
   readonly t: number;
 }
 
+/** The FlightFrame that `frame` writes again each frame. */
+interface MutableFlightFrame extends FlightFrame {
+  camera: Pose;
+  energy: number;
+  t: number;
+}
+
 interface RunningMove {
   readonly move: MoveId;
   readonly from: Pose;
@@ -106,6 +116,9 @@ export class FlightController {
   readonly #overview: () => Pose;
   readonly #listeners: (() => void)[] = [];
   #running: RunningMove | null = null;
+  /** The pose `frame` writes the camera into, and the frame it returns: written each frame. */
+  readonly #camera: MutablePose = mutablePose();
+  readonly #sample: MutableFlightFrame = { camera: this.#camera, energy: 0, t: 0 };
 
   constructor(options: FlightControllerOptions) {
     this.#picker = options.picker;
@@ -192,7 +205,10 @@ export class FlightController {
   /**
    * The running move at time `now` (ms), or null while none runs. The first frame of a move
    * starts its clock. The frame that reaches the end returns the destination at t = 1 and
-   * ends the move, so its `onEnd` listeners run before this returns.
+   * ends the move, so its `onEnd` listeners run before this returns. Every call returns the
+   * same object, written again, whose camera is a pose the move started with (an end, the
+   * overview camera) or one pose the controller writes again (cameraAtInto): a frame holds
+   * until `frame` is called next.
    */
   frame(now: number): FlightFrame | null {
     const running = this.#running;
@@ -201,11 +217,18 @@ export class FlightController {
     }
     running.startMs ??= now;
     const t = this.#freeze ?? clamp01((now - running.startMs) / Math.max(running.durationMs, 1));
-    const sample: FlightFrame = {
-      camera: cameraAt(running.move, running.from, running.to, t, running.seed, running.overview),
-      energy: moveEnergy(running.move, t),
+    const sample = this.#sample;
+    sample.camera = cameraAtInto(
+      running.move,
+      running.from,
+      running.to,
       t,
-    };
+      running.seed,
+      running.overview,
+      this.#camera,
+    );
+    sample.energy = moveEnergy(running.move, t);
+    sample.t = t;
     if (this.#freeze === null && t >= 1) {
       this.finish();
     }

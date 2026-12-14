@@ -24,6 +24,14 @@
  * not drawn (viewCard returns null), and one whose nearest corner is nearer than NEAR_FADE_W
  * fades out toward that limit (nearFade), so a card that comes near the eye fades rather than
  * pops. No depth buffer orders the cards: the caller draws them back to front (byDepth).
+ *
+ * A frame reuses the objects it hands the backend: a camera made on DeckCameraStorage writes
+ * each card's view into a record kept with its own matrix, a CardList writes the cards of a
+ * frame into records it keeps, and a DrawList writes their draws, glows included, into
+ * records it keeps. Each is refilled from its first record frame after frame and grows only
+ * when a frame holds more than any frame before it, so a frame allocates none of them. The
+ * records of a frame are void once the next frame refills them; the backend reads them during
+ * its call only (`PassRecorder.cards`).
  */
 import { PRESETS } from '../../../config/presets.ts';
 import type { PageMoveId, SlideData } from '../../../deck-data.ts';
@@ -158,55 +166,75 @@ export function cardFrame(stage: CssSize, density: number): CardFrame {
   };
 }
 
+/**
+ * Records kept from frame to frame: `next` hands them out in order from the first after
+ * `reset`, and a record made because every kept one is in use joins them (`keep`).
+ */
+export class Records<T> {
+  readonly #kept: T[] = [];
+  #used = 0;
+
+  /** Frees every record for the next frame: the records handed out before are void then. */
+  reset(): void {
+    this.#used = 0;
+  }
+
+  /** The next kept record, now in use; undefined while every kept record is in use. */
+  next(): T | undefined {
+    const record = this.#kept[this.#used];
+    if (record !== undefined) {
+      this.#used += 1;
+    }
+    return record;
+  }
+
+  /** Keeps `record`, made because every kept record was in use, as in use; returns it. */
+  keep(record: T): T {
+    this.#kept.push(record);
+    this.#used += 1;
+    return record;
+  }
+}
+
 /** A DeckCamera whose fields deckCamera writes again each frame. */
 type WritableDeckCamera = { -readonly [Key in keyof DeckCamera]: DeckCamera[Key] };
 
-/** What a camera made every frame writes into, so that a frame allocates no matrix. */
+/** A CardView whose fields viewCard writes again each frame, over a matrix of its own. */
+interface WritableCardView extends CardView {
+  front: boolean;
+  depth: number;
+  nearest: number;
+}
+
+/** What a camera made every frame writes into, so that a frame allocates no matrix and no view. */
 export interface DeckCameraStorage {
   readonly projection: Mat4;
   readonly view: CameraView;
-  /** The camera deckCamera writes and returns, holding `projection`, `view` and `matrices`. */
+  /** The camera deckCamera writes and returns, holding `projection`, `view` and `views`. */
   readonly camera: WritableDeckCamera;
-  /** The matrices that viewCard writes the cards of one frame into, reused frame after frame. */
-  readonly matrices: {
-    /** Frees every matrix for the next frame: the views of the frame before are void then. */
-    reset(): void;
-    /** A matrix no card of this frame uses yet; made only when every kept one is in use. */
-    next(): Mat4;
-  };
+  /**
+   * The views that viewCard writes the cards of one frame into, each with a transform of its
+   * own, reused frame after frame; deckCamera frees them for its frame.
+   */
+  readonly views: Records<WritableCardView>;
 }
 
 /** Storage for deckCamera, kept by a renderer across frames. */
 export function deckCameraStorage(): DeckCameraStorage {
-  const kept: Mat4[] = [];
-  let used = 0;
   const projection = new Float32Array(MAT4_FLOATS);
   const view = cameraView(ORIGIN);
-  const matrices: DeckCameraStorage['matrices'] = {
-    reset() {
-      used = 0;
-    },
-    next() {
-      let matrix = kept[used];
-      if (matrix === undefined) {
-        matrix = new Float32Array(MAT4_FLOATS);
-        kept.push(matrix);
-      }
-      used += 1;
-      return matrix;
-    },
-  };
+  const views = new Records<WritableCardView>();
   return {
     projection,
     view,
-    matrices,
+    views,
     camera: {
       pose: ORIGIN,
       stage: { width: 0, height: 0 },
       perspectivePx: 0,
       projection,
       view,
-      matrices,
+      views,
     },
   };
 }
@@ -222,16 +250,16 @@ export interface DeckCamera {
   /** cameraView of the pose, shared by every card of the frame. */
   readonly view: CameraView;
   /**
-   * The matrices viewCard writes each card's transform into when no matrix is given; without
-   * them, it makes a matrix per card.
+   * The views viewCard writes each card into when no matrix is given; without them, it makes
+   * a view and a matrix per card.
    */
-  readonly matrices?: DeckCameraStorage['matrices'];
+  readonly views?: Records<WritableCardView>;
 }
 
 /**
  * The camera at `pose` on `stage`. With `storage`, the camera is `storage.camera`, written
- * again: it writes its projection and view into `storage` and hands viewCard its matrices,
- * freed for this frame; the camera and the card views of the frame before are void then.
+ * again: it writes its projection and view into `storage` and hands viewCard its views, freed
+ * for this frame; the camera and the card views of the frame before are void then.
  */
 export function deckCamera(pose: Pose, stage: CssSize, storage?: DeckCameraStorage): DeckCamera {
   const perspectivePx = deckPerspectivePx(stage);
@@ -244,7 +272,7 @@ export function deckCamera(pose: Pose, stage: CssSize, storage?: DeckCameraStora
       view: cameraView(pose),
     };
   }
-  storage.matrices.reset();
+  storage.views.reset();
   screenProjection(stage, perspectivePx, storage.projection);
   cameraView(pose, storage.view);
   const camera = storage.camera;
@@ -275,23 +303,27 @@ function depthAt(transform: Mat4, x: number, y: number): number {
  * The card at `card` (the size of the stage) as `camera` sees it, drawn over `drawn` (a box of
  * its unit square: the stage rectangle, or that grown by the bleed); null when a corner of
  * `drawn` lies nearer the eye than CAMERA_NEAR_W, or behind it. The depth is that of the stage
- * rectangle's center. The transform goes into `transform` when given, else into the next of
- * the camera's matrices when it has them, so a caller that keeps one matrix per card, or a
- * camera on reused storage, allocates no matrix per frame.
+ * rectangle's center. With `transform`, the transform goes into it and the view is a new
+ * object. Without it, a camera on reused storage writes the view, transform included, into
+ * the next of its views, so it allocates nothing per frame; a camera without storage makes a
+ * view and a matrix.
  */
 export function viewCard(
   camera: DeckCamera,
   card: Pose,
   drawn: Box = UNIT_BOX,
-  transform: Mat4 | undefined = camera.matrices?.next(),
+  transform?: Mat4,
 ): CardView | null {
+  const views = transform === undefined ? camera.views : undefined;
+  // A view made because every kept one is in use is kept too, also for a card out of view.
+  const record = views === undefined ? undefined : (views.next() ?? views.keep(blankView()));
   const matrix = cardTransform(
     camera.projection,
     camera.stage,
     camera.view,
     card,
     camera.stage,
-    transform,
+    transform ?? record?.transform ?? new Float32Array(MAT4_FLOATS),
   );
   let nearest = Number.POSITIVE_INFINITY;
   for (let corner = 0; corner < CORNERS; corner += 1) {
@@ -302,13 +334,21 @@ export function viewCard(
   if (nearest < CAMERA_NEAR_W) {
     return null;
   }
-  return {
-    transform: matrix,
-    front: facesTheEye(matrix),
-    // w runs linearly over the square, so its center's is the mean of its corners'.
-    depth: depthAt(matrix, SQUARE_CENTER, SQUARE_CENTER),
-    nearest,
-  };
+  const front = facesTheEye(matrix);
+  // w runs linearly over the square, so its center's is the mean of its corners'.
+  const depth = depthAt(matrix, SQUARE_CENTER, SQUARE_CENTER);
+  if (record === undefined) {
+    return { transform: matrix, front, depth, nearest };
+  }
+  record.front = front;
+  record.depth = depth;
+  record.nearest = nearest;
+  return record;
+}
+
+/** A view for a camera's storage to keep, before viewCard first writes it. */
+function blankView(): WritableCardView {
+  return { transform: new Float32Array(MAT4_FLOATS), front: true, depth: 0, nearest: 0 };
 }
 
 /**
@@ -405,9 +445,15 @@ export interface DrawnCard {
    * The page on its back, for a card that turns over: its texture and the card as seen with
    * that page's side to the front. Without it the back is the plate alone.
    */
-  readonly reverse?: { readonly view: CardView; readonly face: GPUTexture };
+  readonly reverse?: CardReverse | undefined;
   /** The cells its face hides in a move that draws an effect layer (liveCards). */
-  readonly mask?: CardMaskSide;
+  readonly mask?: CardMaskSide | undefined;
+}
+
+/** The page on the back of a card that turns over (DrawnCard.reverse). */
+interface CardReverse {
+  readonly view: CardView;
+  readonly face: GPUTexture;
 }
 
 /** One draw of a card: a page through a view, or the plate of its back. */
@@ -421,7 +467,7 @@ export type CardDraw =
       /** The edge glow drawn under the face. */
       readonly glow: CardGlow;
       /** Hides the cells of the frame's effect that are not on this card. */
-      readonly mask?: CardMaskSide;
+      readonly mask?: CardMaskSide | undefined;
     }
   | {
       readonly kind: 'back';
@@ -431,6 +477,210 @@ export type CardDraw =
       /** The edge glow drawn under the plate. */
       readonly glow: CardGlow;
     };
+
+/** A CardGlow that a kept record writes again each frame. */
+interface WritableGlow extends CardGlow {
+  strength: number;
+  gradient: EffectColors;
+}
+
+/** A DrawnCard that a CardList writes again each frame. */
+interface WritableDrawnCard extends DrawnCard {
+  view: CardView;
+  face: GPUTexture;
+  box: Box;
+  opacity: number;
+  back: number;
+  readonly glow: WritableGlow;
+  reverse: CardReverse | undefined;
+  mask: CardMaskSide | undefined;
+}
+
+/** A CardReverse that a CardList writes again each frame. */
+interface WritableReverse extends CardReverse {
+  view: CardView;
+  face: GPUTexture;
+}
+
+/** The draw of a card's face (CardDraw) that a DrawList writes again each frame. */
+interface WritableFaceDraw {
+  readonly kind: 'face';
+  face: GPUTexture;
+  view: CardView;
+  box: Box;
+  opacity: number;
+  readonly glow: WritableGlow;
+  mask: CardMaskSide | undefined;
+}
+
+/** The draw of a card's plate (CardDraw) that a DrawList writes again each frame. */
+interface WritableBackDraw {
+  readonly kind: 'back';
+  view: CardView;
+  box: Box;
+  strength: number;
+  readonly glow: WritableGlow;
+}
+
+/**
+ * The cards of a frame, in a list refilled frame after frame: `clear` empties it, and each
+ * card added is written into a record kept from an earlier frame (Records), so a frame that
+ * holds no more cards than one before it makes none. `cards` lists the cards in the order
+ * added; the renderer sorts it in place.
+ */
+export class CardList {
+  readonly cards: DrawnCard[] = [];
+  readonly #records = new Records<WritableDrawnCard>();
+  readonly #reverses = new Records<WritableReverse>();
+
+  /** Empties the list for the next frame: the cards handed out before are void then. */
+  clear(): void {
+    this.cards.length = 0;
+    this.#records.reset();
+    this.#reverses.reset();
+  }
+
+  /**
+   * Adds a card seen through `view` with `face` over `box` at `opacity`, its back at `back`,
+   * its edge glowing with `gradient` at `glow`, hiding the cells of side `mask` when given.
+   * Returns the card's record.
+   */
+  add(
+    view: CardView,
+    face: GPUTexture,
+    box: Box,
+    opacity: number,
+    back: number,
+    glow: number,
+    gradient: EffectColors,
+    mask?: CardMaskSide,
+  ): DrawnCard {
+    return this.#add(view, face, box, opacity, back, glow, gradient, mask);
+  }
+
+  /**
+   * Adds a card that turns over: as `add`, in full, with the page `reverseFace` on its back,
+   * seen with that side to the front through `reverseView`. Returns the card's record.
+   */
+  addTurned(
+    view: CardView,
+    face: GPUTexture,
+    box: Box,
+    back: number,
+    glow: number,
+    gradient: EffectColors,
+    reverseView: CardView,
+    reverseFace: GPUTexture,
+  ): DrawnCard {
+    const card = this.#add(view, face, box, 1, back, glow, gradient, undefined);
+    const reverse =
+      this.#reverses.next() ?? this.#reverses.keep({ view: reverseView, face: reverseFace });
+    reverse.view = reverseView;
+    reverse.face = reverseFace;
+    card.reverse = reverse;
+    return card;
+  }
+
+  #add(
+    view: CardView,
+    face: GPUTexture,
+    box: Box,
+    opacity: number,
+    back: number,
+    glow: number,
+    gradient: EffectColors,
+    mask: CardMaskSide | undefined,
+  ): WritableDrawnCard {
+    const card =
+      this.#records.next() ??
+      this.#records.keep({
+        view,
+        face,
+        box,
+        opacity,
+        back,
+        glow: { strength: glow, gradient },
+        reverse: undefined,
+        mask,
+      });
+    card.view = view;
+    card.face = face;
+    card.box = box;
+    card.opacity = opacity;
+    card.back = back;
+    card.glow.strength = glow;
+    card.glow.gradient = gradient;
+    card.reverse = undefined;
+    card.mask = mask;
+    this.cards.push(card);
+    return card;
+  }
+}
+
+/**
+ * The draws of a frame's cards (CardDraw), in a list refilled frame after frame: `clear`
+ * empties it, and each draw added is written, with its glow, into a record of its kind kept
+ * from an earlier frame (Records). `draws` lists the draws in the order added.
+ */
+export class DrawList {
+  readonly draws: CardDraw[] = [];
+  readonly #faces = new Records<WritableFaceDraw>();
+  readonly #backs = new Records<WritableBackDraw>();
+
+  /** Empties the list for the next frame: the draws handed out before are void then. */
+  clear(): void {
+    this.draws.length = 0;
+    this.#faces.reset();
+    this.#backs.reset();
+  }
+
+  /**
+   * Adds the draw of `face` through `view` over `box` at `opacity`, over its edge glow in
+   * `gradient` at `glow`, hiding the cells of side `mask` when given.
+   */
+  face(
+    face: GPUTexture,
+    view: CardView,
+    box: Box,
+    opacity: number,
+    glow: number,
+    gradient: EffectColors,
+    mask: CardMaskSide | undefined,
+  ): void {
+    const draw =
+      this.#faces.next() ??
+      this.#faces.keep({
+        kind: 'face',
+        face,
+        view,
+        box,
+        opacity,
+        glow: { strength: glow, gradient },
+        mask,
+      });
+    draw.face = face;
+    draw.view = view;
+    draw.box = box;
+    draw.opacity = opacity;
+    draw.glow.strength = glow;
+    draw.glow.gradient = gradient;
+    draw.mask = mask;
+    this.draws.push(draw);
+  }
+
+  /** Adds the draw of the plate seen through `view` over `box` at `strength`, over its glow. */
+  back(view: CardView, box: Box, strength: number, glow: number, gradient: EffectColors): void {
+    const draw =
+      this.#backs.next() ??
+      this.#backs.keep({ kind: 'back', view, box, strength, glow: { strength: glow, gradient } });
+    draw.view = view;
+    draw.box = box;
+    draw.strength = strength;
+    draw.glow.strength = glow;
+    draw.glow.gradient = gradient;
+    this.draws.push(draw);
+  }
+}
 
 /** The textures of a move's two live cards: the card it leaves and the card it flies to. */
 export interface LiveFaces {
@@ -456,8 +706,8 @@ export interface LivePoses {
  * each at the energy times its opacity, and the edge of each glowing with its gradient in
  * `gradients` at the energy. A card out of view or at no opacity is left out. In a
  * move that draws an effect layer (`masked`), the card left hides the cells that have
- * departed and the card flown to those that have not arrived yet. The cards are appended to
- * `into`, a new array when it is not given, which is returned.
+ * departed and the card flown to those that have not arrived yet. The cards are added to
+ * `into`, a new list when it is not given, whose cards are returned.
  */
 export function liveCards(
   camera: DeckCamera,
@@ -467,8 +717,8 @@ export function liveCards(
   state: FlightState,
   gradients: LiveGradients,
   masked = false,
-  into: DrawnCard[] = [],
-): DrawnCard[] {
+  into: CardList = new CardList(),
+): readonly DrawnCard[] {
   appendLiveCard(
     into,
     camera,
@@ -491,16 +741,16 @@ export function liveCards(
     gradients.to,
     masked ? 'to' : undefined,
   );
-  return into;
+  return into.cards;
 }
 
 /**
- * Appends to `into` the live card at `pose` with `face` at `opacity` (liveCardOpacities), its
+ * Adds to `into` the live card at `pose` with `face` at `opacity` (liveCardOpacities), its
  * back at `energy` times its opacity and its edge glowing with `gradient` at `energy`, hiding
  * the cells of side `mask` when given; nothing when it is out of view or at no opacity.
  */
 function appendLiveCard(
-  into: DrawnCard[],
+  into: CardList,
   camera: DeckCamera,
   pose: Pose,
   frame: Pick<CardFrame, 'box'>,
@@ -514,23 +764,15 @@ function appendLiveCard(
   if (view === null || !(opacity > 0)) {
     return;
   }
-  const card = {
-    view,
-    face,
-    box: frame.box,
-    opacity,
-    back: energy * opacity,
-    glow: { strength: energy, gradient },
-  };
-  into.push(mask === undefined ? card : { ...card, mask });
+  into.add(view, face, frame.box, opacity, energy * opacity, energy, gradient, mask);
 }
 
 /**
  * The one live card of a move into or out of the overview as `camera` sees it: the card the
  * camera leaves for the overview, or the card it flies to from there, in full the whole way,
  * as the overview shows it, its back at `energy` and its edge glowing with `gradient` at
- * `energy`. Nothing while it is out of view. Appended to `into`, a new array when it is not
- * given, which is returned.
+ * `energy`. Nothing while it is out of view. Added to `into`, a new list when it is not
+ * given, whose cards are returned.
  */
 export function overviewLiveCard(
   camera: DeckCamera,
@@ -539,20 +781,13 @@ export function overviewLiveCard(
   face: GPUTexture,
   energy: number,
   gradient: EffectColors,
-  into: DrawnCard[] = [],
-): DrawnCard[] {
+  into: CardList = new CardList(),
+): readonly DrawnCard[] {
   const view = viewCard(camera, pose, frame.box);
   if (view !== null) {
-    into.push({
-      view,
-      face,
-      box: frame.box,
-      opacity: 1,
-      back: energy,
-      glow: { strength: energy, gradient },
-    });
+    into.add(view, face, frame.box, 1, energy, energy, gradient);
   }
-  return into;
+  return into.cards;
 }
 
 /**
@@ -560,7 +795,7 @@ export function overviewLiveCard(
  * `poses.from` and the other variant's page on its back at `poses.to` (cardFlipFaces), each
  * in full on the side that faces the eye, over its plate at `energy`, its edge glowing with
  * `gradient` (the slide's, in either variant) at `energy`. Nothing while the card is out of
- * view. Appended to `into`, a new array when it is not given, which is returned.
+ * view. Added to `into`, a new list when it is not given, whose cards are returned.
  */
 export function turnedCard(
   camera: DeckCamera,
@@ -569,22 +804,14 @@ export function turnedCard(
   faces: LiveFaces,
   energy: number,
   gradient: EffectColors,
-  into: DrawnCard[] = [],
-): DrawnCard[] {
+  into: CardList = new CardList(),
+): readonly DrawnCard[] {
   const view = viewCard(camera, poses.from, frame.box);
   const reverse = viewCard(camera, poses.to, frame.box);
   if (view !== null && reverse !== null) {
-    into.push({
-      view,
-      face: faces.from,
-      box: frame.box,
-      opacity: 1,
-      back: energy,
-      glow: { strength: energy, gradient },
-      reverse: { view: reverse, face: faces.to },
-    });
+    into.addTurned(view, faces.from, frame.box, energy, energy, gradient, reverse, faces.to);
   }
-  return into;
+  return into.cards;
 }
 
 /** Orders cards back to front: the farthest (largest depth) first. */
@@ -601,36 +828,35 @@ export function byDepth(a: { readonly view: CardView }, b: { readonly view: Card
  * goes with the topmost draw, at the card's glow times its opacity, so a faint card glows
  * faintly; the plate under a turned card's page draws none.
  */
-export function cardDraws(card: DrawnCard): CardDraw[] {
-  return appendCardDraws(card, []);
+export function cardDraws(card: DrawnCard): readonly CardDraw[] {
+  return appendCardDraws(card, new DrawList());
 }
 
-/** Appends the draws of `card` (cardDraws) to `into`, and returns it. */
-export function appendCardDraws(card: DrawnCard, into: CardDraw[]): CardDraw[] {
+/** Adds the draws of `card` (cardDraws) to `into`, and returns its draws. */
+export function appendCardDraws(card: DrawnCard, into: DrawList): readonly CardDraw[] {
   const fade = nearFade(card.view.nearest);
   const { box } = card;
   const back = card.back * fade;
   const opacity = card.opacity * fade;
-  const glow: CardGlow = { strength: card.glow.strength * opacity, gradient: card.glow.gradient };
+  const glow = card.glow.strength * opacity;
+  const gradient = card.glow.gradient;
   const front = card.view.front;
   const reverse = card.reverse;
   if (!front && reverse === undefined) {
     if (back > 0) {
-      into.push({ kind: 'back', view: card.view, box, strength: back, glow });
+      into.back(card.view, box, back, glow, gradient);
     }
-    return into;
+    return into.draws;
   }
   const shownView = front ? card.view : (reverse?.view ?? card.view);
   const shownFace = front ? card.face : (reverse?.face ?? card.face);
   if (reverse !== undefined && back > 0) {
-    const under: CardGlow = { strength: 0, gradient: card.glow.gradient };
-    into.push({ kind: 'back', view: shownView, box, strength: back, glow: under });
+    into.back(shownView, box, back, 0, gradient);
   }
   if (opacity > 0) {
-    const face = { kind: 'face', face: shownFace, view: shownView, box, opacity, glow } as const;
-    into.push(card.mask === undefined ? face : { ...face, mask: card.mask });
+    into.face(shownFace, shownView, box, opacity, glow, gradient, card.mask);
   }
-  return into;
+  return into.draws;
 }
 
 /** The two targets a move composes its live cards into. */

@@ -44,7 +44,11 @@ import {
   GEOMETRY_VERSION_ATTRIBUTE,
 } from '../../../src/runtime/stage/constants.ts';
 import { FallbackRequested } from '../../../src/runtime/stage/failover-renderer.ts';
-import { type CardGlow, slideGradient } from '../../../src/runtime/stage/space/card-pass.ts';
+import {
+  type CardDraw,
+  type CardGlow,
+  slideGradient,
+} from '../../../src/runtime/stage/space/card-pass.ts';
 import { moveEnergy } from '../../../src/runtime/stage/space/flights.ts';
 import { Thumbnails } from '../../../src/runtime/stage/space/thumbnails.ts';
 import { textureExtent } from '../../../src/runtime/stage/texels.ts';
@@ -256,6 +260,23 @@ let effectsReady = false;
 /** The build of the fake backend's card pipelines while it runs; null once they are built. */
 let cardsBuild: PromiseWithResolvers<void> | null = null;
 
+/** A copy of `draw` as it is now: the stage writes its records of draws again each frame. */
+function copyDraw(draw: CardDraw): CardDraw {
+  const glow = { strength: draw.glow.strength, gradient: draw.glow.gradient };
+  if (draw.kind === 'back') {
+    return { kind: 'back', view: draw.view, box: draw.box, strength: draw.strength, glow };
+  }
+  return {
+    kind: 'face',
+    face: draw.face,
+    view: draw.view,
+    box: draw.box,
+    opacity: draw.opacity,
+    glow,
+    mask: draw.mask,
+  };
+}
+
 /** A pass recorder that notes each draw of `pass`. */
 function passRecorder(pass: RecordedPass): PassRecorder {
   return {
@@ -274,8 +295,8 @@ function passRecorder(pass: RecordedPass): PassRecorder {
     cards(draws) {
       pass.draws.push({
         kind: 'cards',
-        // Copied: the stage refills one array of draws frame after frame.
-        source: [...draws],
+        // Copied: the stage refills one array of draws, and its records, frame after frame.
+        source: draws.map(copyDraw),
         cards: draws.flatMap((draw) =>
           draw.kind === 'face'
             ? [
@@ -294,7 +315,7 @@ function passRecorder(pass: RecordedPass): PassRecorder {
       pass.draws.push({ kind: 'transition', source: { id, progress: uniforms[0] } });
     },
     effect(tone, draws) {
-      pass.draws.push({ kind: 'effect', source: { tone, draws: [...draws] } });
+      pass.draws.push({ kind: 'effect', source: { tone, draws: draws.map(copyDraw) } });
     },
   };
 }

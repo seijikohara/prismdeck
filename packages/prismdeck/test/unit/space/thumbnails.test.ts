@@ -22,8 +22,10 @@ import {
   deckPerspectivePx,
 } from '../../../src/runtime/stage/space/arrangement.ts';
 import {
+  CardList,
   cardFrame,
   deckCamera,
+  deckCameraStorage,
   slideGradient,
 } from '../../../src/runtime/stage/space/card-pass.ts';
 import { NO_TURN, type Pose } from '../../../src/runtime/stage/space/math.ts';
@@ -31,6 +33,7 @@ import {
   type CardComposer,
   THUMBNAILS_ATTRIBUTE,
   THUMBNAIL_SHELF_CLASS,
+  ThumbnailList,
   type ThumbnailSet,
   type ThumbnailStudio,
   Thumbnails,
@@ -402,6 +405,37 @@ describe('thumbnailCards and thumbnailDraws', () => {
       glow: { strength: 0.4, gradient },
     });
     expect(thumbnailDraws(camera, [ahead], box, 1, 0)[0]?.glow.strength).toBe(0);
+  });
+
+  test('frame after frame, list and draw the cards in the records of the frames before', () => {
+    const storage = deckCameraStorage();
+    const { box } = thumbnailFrame(STAGE, CARDS);
+    const thumbnails = new ThumbnailList();
+    const cards = new CardList();
+    const camera = { position: [0, 0, 0] as const, rotation: NO_TURN, scale: 1 };
+    /** One frame of the overview's other cards, with the cards of `live` left out. */
+    const frameOf = (live: readonly Position[], opacity: number) => {
+      thumbnails.clear();
+      cards.clear();
+      const listed = thumbnailCards(everyCard, LINE_SPACE, live, GRADIENTS, thumbnails);
+      thumbnailDraws(deckCamera(camera, STAGE, storage), listed, box, opacity, 0, cards);
+      return {
+        listed: [...listed],
+        drawn: [...cards.cards],
+        views: cards.cards.map((card) => card.view),
+      };
+    };
+    const first = frameOf([{ slide: 0, step: 0 }], 1);
+    const second = frameOf([{ slide: 1, step: 0 }], 0.5);
+    expect(second.listed).toHaveLength(first.listed.length);
+    second.listed.forEach((card, index) => expect(card).toBe(first.listed[index]));
+    expect(second.drawn.length).toBeGreaterThan(0);
+    second.drawn.forEach((card, index) => expect(card).toBe(first.drawn[index]));
+    second.views.forEach((view, index) => expect(view).toBe(first.views[index]));
+    // Written again, the records hold what fresh ones would.
+    const fresh = thumbnailCards(everyCard, LINE_SPACE, [{ slide: 1, step: 0 }], GRADIENTS);
+    expect(second.listed).toEqual(fresh);
+    expect(second.drawn).toEqual(thumbnailDraws(deckCamera(camera, STAGE), fresh, box, 0.5, 0));
   });
 });
 

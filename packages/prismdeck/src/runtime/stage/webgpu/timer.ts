@@ -6,6 +6,13 @@
  * readback goes untimed, and so does a frame none of whose passes renders into the canvas.
  * Each timed frame with valid timestamps (`frameGpuTime`) is reported as the User Timing
  * measure GPU_FRAME_MEASURE, which performance tests read and DevTools shows.
+ *
+ * The timer reads the timestamps as 32-bit words, so reading them makes no BigInt, and it
+ * keeps the readbacks' callbacks and the measure's options. Each readback still makes what
+ * the platform's APIs return per call: the promise of `GPUBuffer.mapAsync` and the one its
+ * `then` returns, which is how WebGPU reports that a mapping is done or failed; the
+ * ArrayBuffer of `getMappedRange`, a new one for each mapping, detached by `unmap`, and the
+ * one Uint32Array view that reads it; and the entry that `performance.measure` returns.
  */
 
 /**
@@ -24,16 +31,20 @@ const QUERIES_PER_PASS = 2;
 const QUERIES_PER_SLOT = QUERIES_PER_PASS * TIMED_PASSES_PER_FRAME;
 /** Bytes of one timestamp, a u64 of nanoseconds. */
 const TIMESTAMP_BYTES = 8;
+/** A timestamp read as 32-bit words: its low word, then its high word (little-endian). */
+const WORDS_PER_TIMESTAMP = 2;
+/** The weight of a timestamp's high word: 2³². */
+const HIGH_WORD = 2 ** 32;
 const SLOT_BYTES = QUERIES_PER_SLOT * TIMESTAMP_BYTES;
 /** `resolveQuerySet` writes at offsets that are multiples of this. */
 const QUERY_RESOLVE_ALIGNMENT = 256;
 const SLOT_STRIDE = Math.ceil(SLOT_BYTES / QUERY_RESOLVE_ALIGNMENT) * QUERY_RESOLVE_ALIGNMENT;
 const NANOSECONDS_PER_MS = 1e6;
 /**
- * What `resolveQuerySet` writes for a query that no pass wrote. Chrome 158 now and then reads
- * back the first of two passes without its end.
+ * What `resolveQuerySet` writes in both words of a query that no pass wrote. Chrome 158 now
+ * and then reads back the first of two passes without its end.
  */
-const UNWRITTEN_TIMESTAMP = 0n;
+const UNWRITTEN_WORD = 0;
 
 /** A frame being timed: its slot, its passes so far, and whether one rendered into the canvas. */
 export interface TimedFrame {
@@ -45,42 +56,57 @@ export interface TimedFrame {
 /** Where a timed pass renders: the canvas, or one of the backend's targets. */
 export type TimedPassTarget = 'canvas' | 'target';
 
-/** Whether `begin` to `end` (ns) is a valid span: both written, not running backwards. */
-function validSpan(begin: bigint | undefined, end: bigint | undefined): boolean {
-  return (
-    begin !== undefined &&
-    end !== undefined &&
-    begin !== UNWRITTEN_TIMESTAMP &&
-    end !== UNWRITTEN_TIMESTAMP &&
-    end >= begin
-  );
+/**
+ * Whether timestamps `begin` to `end` (indices into `words`, two words per timestamp) are a
+ * valid span: both present and written, not running backwards.
+ */
+function validSpan(words: Uint32Array, begin: number, end: number): boolean {
+  const beginLow = words[WORDS_PER_TIMESTAMP * begin];
+  const beginHigh = words[WORDS_PER_TIMESTAMP * begin + 1];
+  const endLow = words[WORDS_PER_TIMESTAMP * end];
+  const endHigh = words[WORDS_PER_TIMESTAMP * end + 1];
+  if (
+    beginLow === undefined ||
+    beginHigh === undefined ||
+    endLow === undefined ||
+    endHigh === undefined
+  ) {
+    return false;
+  }
+  if (
+    (beginLow === UNWRITTEN_WORD && beginHigh === UNWRITTEN_WORD) ||
+    (endLow === UNWRITTEN_WORD && endHigh === UNWRITTEN_WORD)
+  ) {
+    return false;
+  }
+  return endHigh > beginHigh || (endHigh === beginHigh && endLow >= beginLow);
 }
 
 /**
- * The GPU time of a frame of `passes` passes from its timestamps (the beginning and the end of
- * each pass, in order): from the beginning of the first pass to the end of the last. Null when
- * the frame has no pass, or any pass's span is unwritten, missing or runs backwards. Chrome
+ * The GPU time of a frame of `passes` passes, in ms, from its timestamps (the beginning and the
+ * end of each pass, in order), each a u64 of nanoseconds as two 32-bit words of `words`, the
+ * low word first: from the beginning of the first pass to the end of the last. Null when the
+ * frame has no pass, or any pass's span is unwritten, missing or runs backwards. Chrome
  * quantizes timestamps (65,536 ns on Chrome 158), so a valid frame shorter than that is 0 ms.
  */
-export function frameGpuTime(
-  timestamps: BigUint64Array,
-  passes: number,
-): { readonly ms: number } | null {
+export function frameGpuTime(words: Uint32Array, passes: number): number | null {
   if (passes === 0) {
     return null;
   }
   for (let pass = 0; pass < passes; pass += 1) {
     const at = QUERIES_PER_PASS * pass;
-    if (!validSpan(timestamps[at], timestamps[at + 1])) {
+    if (!validSpan(words, at, at + 1)) {
       return null;
     }
   }
-  const begin = timestamps[0];
-  const end = timestamps[QUERIES_PER_PASS * passes - 1];
-  if (begin === undefined || end === undefined || !validSpan(begin, end)) {
+  const last = QUERIES_PER_PASS * passes - 1;
+  if (!validSpan(words, 0, last)) {
     return null;
   }
-  return { ms: Number(end - begin) / NANOSECONDS_PER_MS };
+  // The span is shorter than 2⁵³ ns by far, so the difference is exact in a double.
+  const high = (words[WORDS_PER_TIMESTAMP * last + 1] ?? 0) - (words[1] ?? 0);
+  const low = (words[WORDS_PER_TIMESTAMP * last] ?? 0) - (words[0] ?? 0);
+  return (high * HIGH_WORD + low) / NANOSECONDS_PER_MS;
 }
 
 /** Whether `frame` is read back and reported: it has a pass and reaches the canvas. */
@@ -104,12 +130,8 @@ export class GpuTimer {
   readonly #writes: readonly (readonly GPURenderPassTimestampWrites[])[];
   /** When each slot's frame was submitted (`performance.now()`), set by `read`. */
   readonly #submittedAt: number[];
-  /**
-   * The timestamps of the readback being reported, copied out of its mapped range: one slot's
-   * worth, shared by the slots, as the callback that copies a readback in reads it before it
-   * returns.
-   */
-  readonly #timestamps = new BigUint64Array(QUERIES_PER_SLOT);
+  /** The options of the measure of a timed frame, written again for each report. */
+  readonly #measure = { start: 0, duration: 0 };
   /** The callbacks of each slot's readback, made once so that a frame makes none. */
   readonly #onMapped: readonly (() => void)[];
   readonly #onFailed: readonly (() => void)[];
@@ -208,7 +230,8 @@ export class GpuTimer {
    * After the submit at `submittedAt` (`performance.now()`): reads `frame` back and reports its
    * time as GPU_FRAME_MEASURE. A frame without a pass, one that does not reach the canvas, one
    * whose readback fails (a lost device), or one whose timestamps are invalid reports nothing.
-   * The readback's callbacks are its slot's, made once.
+   * The readback's callbacks are its slot's, made once; the promises of the mapping are
+   * WebGPU's.
    */
   read(frame: TimedFrame, submittedAt: number): void {
     const read = this.#read[frame.slot];
@@ -230,8 +253,8 @@ export class GpuTimer {
   }
 
   /**
-   * Copies the mapped timestamps of `slot`'s frame into the kept array, frees the slot and
-   * reports the frame's time.
+   * Reads the frame time of `slot`'s frame from its mapped timestamps, through one view of the
+   * mapped range made for this mapping, unmaps them, frees the slot and reports the time.
    */
   #report(slot: number): void {
     const frame = this.#frames[slot];
@@ -241,16 +264,18 @@ export class GpuTimer {
     }
     const passes = frame.passes;
     const count = QUERIES_PER_PASS * passes;
-    this.#timestamps.set(new BigUint64Array(read.getMappedRange(0, count * TIMESTAMP_BYTES)));
+    const time = frameGpuTime(
+      new Uint32Array(read.getMappedRange(0, count * TIMESTAMP_BYTES)),
+      passes,
+    );
     read.unmap();
     this.cancel(frame);
-    const time = frameGpuTime(this.#timestamps, passes);
     if (time !== null) {
+      const measure = this.#measure;
+      measure.start = this.#submittedAt[slot] ?? 0;
+      measure.duration = time;
       performance.clearMeasures(GPU_FRAME_MEASURE);
-      performance.measure(GPU_FRAME_MEASURE, {
-        start: this.#submittedAt[slot] ?? 0,
-        duration: time.ms,
-      });
+      performance.measure(GPU_FRAME_MEASURE, measure);
     }
   }
 

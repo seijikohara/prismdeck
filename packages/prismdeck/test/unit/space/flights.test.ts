@@ -11,7 +11,10 @@ import { arrange, deckPerspectivePx } from '../../../src/runtime/stage/space/arr
 import {
   VANTAGE_SHARE,
   cameraAt,
+  cameraAtInto,
+  cardFacesStorage,
   cardFlipFaces,
+  cardFlipFacesInto,
   drawsOtherCards,
   flightEnergy,
   grandTourEnergy,
@@ -27,6 +30,7 @@ import {
   cameraView,
   cardTransform,
   dot,
+  mutablePose,
   projectPoint,
   rotateVector,
   screenProjection,
@@ -139,6 +143,23 @@ test('every move starts and ends exactly on its poses', () => {
     for (const seed of SEEDS) {
       expect(cameraAt(move, A, B, 0, seed, OVERVIEW)).toEqual(A);
       expect(cameraAt(move, A, B, 1, seed, OVERVIEW)).toEqual(B);
+    }
+  }
+});
+
+test('cameraAtInto gives the camera of cameraAt, written into the pose it is given, every frame', () => {
+  const out = mutablePose();
+  const ends = new Set<Pose>([A, B, OVERVIEW]);
+  for (const move of ALL_MOVES) {
+    for (const seed of SEEDS) {
+      for (const t of [-0.5, 0, ...progresses(40), 1, 1.5]) {
+        const into = cameraAtInto(move, A, B, t, seed, OVERVIEW, out);
+        const made = cameraAt(move, A, B, t, seed, OVERVIEW);
+        // Where cameraAt returns a pose it was given (an end, a held camera, the grand tour's
+        // hold), so does cameraAtInto; otherwise it returns the pose it wrote.
+        expect(into, `${move} ${t}`).toBe(ends.has(made) ? made : out);
+        expect(into, `${move} ${t}`).toEqual(made);
+      }
     }
   }
 });
@@ -423,6 +444,17 @@ describe('card-flip', () => {
       );
     });
     expect(Math.max(...errors)).toBeLessThan(1e-6);
+  });
+
+  test('cardFlipFacesInto writes the faces of cardFlipFaces into the faces it is given', () => {
+    const out = cardFacesStorage();
+    for (const t of [-0.5, 0, ...progresses(30), 1, 1.5]) {
+      const into = cardFlipFacesInto(A, t, WIDE, out);
+      expect(into).toBe(out);
+      expect(into.from).toBe(out.from);
+      expect(into.to).toBe(out.to);
+      expect(into).toEqual(cardFlipFaces(A, t, WIDE));
+    }
   });
 
   test('backs away as it turns, so no corner comes nearer the eye than at rest', () => {
