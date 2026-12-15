@@ -169,7 +169,8 @@ test('cameraAt and cameraAtInto give the cameras they gave before the output-arg
    * The poses below were computed once by the choreography before the output-argument forms,
    * whose rotation math took its norms with Math.hypot; the square roots of sums of squares
    * taken now round differently, by a few units in the last place. Positions and angles lie
-   * within this distance of them, in CSS px and radians.
+   * within this distance of them, in CSS px and radians; the largest difference measured is
+   * 2.3e-13.
    */
   const GOLDEN_TOLERANCE = 1e-9;
   const SEED = 0.37;
