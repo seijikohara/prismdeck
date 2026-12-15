@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-15
+
+### Fixes
+
+- markdown: compile comments, leading blank lines, note images and end-slide effects as documented (#20) (f229fbd)
+- cli: empty outside output folders and fix script and release check edge cases (#22) (c8d8e87)
+- presenter: follow a change of the URL hash (#23) (4a0b491)
+- markdown: warn about a comment that opens mid-line and runs past its line (#24) (524d926)
+- runtime: fix key, pointer and overview edge cases (#26) (975ed4f)
+- dev: fix dev server and hot update edge cases (#27) (42f280f)
+- effects: bound the particles move and free the WebGPU effect resources (#28) (88acd20)
+
+### Performance
+
+- stage: remove per-frame allocations and in-frame GPU objects from the canvas mode (#29) (0001cd7)
+- stage: reuse the timer readback, thumbnail lookup, deck camera and accent block per frame (#30) (c3d8d9d)
+- stage: reuse the card records, camera poses, accent block and timer readback per frame (#31) (faf7cb1)
+
+### Other
+
+- docs(runtime): correct comments that misstate the code (#19) (4595dd6)
+- refactor(config): check configuration keys at compile time and share duplicated helpers (#21) (05cfe98)
+- test: make tests fail on the behavior they name and remove their temporary directories (#25) (16109a1)
+- chore: name the maintainer as the copyright holder in the license (#32) (691d36d)
+- docs(stage): state the NaN case of sortByDepth, the measured golden differences and the end poses of the flights (#33) (9677cbe)
+
 ## [0.4.0] - 2026-12-10
 
 ### Features
