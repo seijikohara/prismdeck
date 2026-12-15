@@ -2,6 +2,8 @@
 
 Creates a [prismdeck](https://www.npmjs.com/package/prismdeck) project: a deck of spatial slides from Markdown, drawn with WebGPU and HTML in Canvas.
 
+![prismdeck moving between three slides with the particles, neon-burn and pixel-disintegrate page moves](https://github.com/user-attachments/assets/1bacf88e-c549-43d6-a9f5-0e07dd298c72)
+
 ## Usage
 
 ```sh
