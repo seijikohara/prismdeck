@@ -8,6 +8,8 @@ Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
 
 **Demo:** [seijikohara.github.io/prismdeck](https://seijikohara.github.io/prismdeck/) is the documentation deck of `site/`, built with prismdeck: it explains prismdeck and uses the features it explains wherever a slide can show them. Its presenter screen, with the speaker notes, is at [`/presenter/`](https://seijikohara.github.io/prismdeck/presenter/). The deck needs a browser that runs HTML in Canvas and WebGPU, such as Chrome 157 or later (see [Browser support](#browser-support)).
 
+![prismdeck moving between three slides with the particles, neon-burn and pixel-disintegrate page moves](https://github.com/user-attachments/assets/1bacf88e-c549-43d6-a9f5-0e07dd298c72)
+
 ## What it is
 
 prismdeck builds spatial decks from Markdown. A spatial deck places the slide cards in one 3D space and moves between slides with camera flights and GPU effects.

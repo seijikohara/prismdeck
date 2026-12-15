@@ -2,6 +2,8 @@
 
 Spatial presentation decks from Markdown, drawn with WebGPU and HTML in Canvas.
 
+![prismdeck moving between three slides with the particles, neon-burn and pixel-disintegrate page moves](https://github.com/user-attachments/assets/1bacf88e-c549-43d6-a9f5-0e07dd298c72)
+
 prismdeck builds a deck from `slides.md` and an optional `deck.config.ts`. The deck places the slide cards in one 3D space and moves between slides with camera flights and GPU effects. The slides stay real HTML, which HTML in Canvas draws into WebGPU textures.
 
 This package holds:
