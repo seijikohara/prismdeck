@@ -826,11 +826,12 @@ export function byDepth(a: { readonly view: CardView }, b: { readonly view: Card
 }
 
 /**
- * Sorts `cards` in place back to front, in the order of a stable `cards.sort(byDepth)`: cards
- * of equal depth keep their order. An insertion sort: its comparisons grow with the pairs of
- * cards out of depth order, at most n(n − 1)/2 for n cards. Unlike `Array.prototype.sort`, it
- * copies the cards into no work array and calls no comparator whose returned double V8 boxes.
- * Returns `cards`.
+ * Sorts `cards` in place back to front, in the order of a stable `cards.sort(byDepth)` when no
+ * depth is NaN: cards of equal depth keep their order. A NaN depth makes `byDepth`
+ * inconsistent, so the two sorts can then place cards differently. An insertion sort: its
+ * comparisons grow with the pairs of cards out of depth order, at most n(n − 1)/2 for n cards.
+ * Unlike `Array.prototype.sort`, it copies the cards into no work array and calls no comparator
+ * whose returned double V8 boxes. Returns `cards`.
  */
 export function sortByDepth<T extends { readonly view: CardView }>(cards: T[]): T[] {
   for (let index = 1; index < cards.length; index += 1) {

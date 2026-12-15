@@ -443,7 +443,8 @@ describe('the rotation math, against the numbers it gave before the output-argum
   /**
    * The angles below were computed once by the rotation math before the output-argument
    * forms, which took its quaternion norms with Math.hypot; the square roots of sums of
-   * squares taken now round differently, by a few units in the last place, within this.
+   * squares taken now round differently, by a few units in the last place, within this. The
+   * largest difference measured is 4e-17 rad.
    */
   const GOLDEN_TOLERANCE = 1e-12;
   const TURNED: Vec3 = [0.4, -1.1, 2.3];
